@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Photo } from "./Photo";
 import { PhotoGallery } from "./PhotoGallery";
 import { ReadMore } from "./ReadMore";
@@ -9,7 +10,7 @@ import type { getProfile } from "@/lib/public";
 type Profile = NonNullable<Awaited<ReturnType<typeof getProfile>>>;
 
 /** Banner + identity block of the photographer page. */
-export function ProfileHeader({ p, subtitle, intro }: { p: Profile; subtitle?: string; intro?: string | null }) {
+export function ProfileHeader({ p, subtitle, intro }: { p: Profile; subtitle?: ReactNode; intro?: string | null }) {
   const avatar = p.profilePhoto ?? p.logo;
   const tel = telHref(p.phone);
   const wa = whatsappHref(p.whatsapp, `Hi ${p.name}, I found you on PhonePhotography.in.`);
@@ -18,7 +19,7 @@ export function ProfileHeader({ p, subtitle, intro }: { p: Profile; subtitle?: s
 
   return (
     <>
-      <Photo src={p.banner} alt={`${p.name} banner`} className="h-48 sm:h-72" priority />
+      <Photo wide src={p.banner} alt={`${p.name} banner`} className="h-48 sm:h-72" priority />
       <div className="container-page">
         <header className="-mt-12 sm:-mt-14">
           <div className="flex items-end gap-3">
@@ -30,7 +31,7 @@ export function ProfileHeader({ p, subtitle, intro }: { p: Profile; subtitle?: s
                 {p.name}
                 <VerifiedBadge />
               </h1>
-              <p className="mb-2 text-sm text-muted">{[subtitle, place].filter(Boolean).join(" · ")}</p>
+              <p className="mb-2 text-sm text-muted">{subtitle}{subtitle && place ? " · " : null}{place}</p>
               {brands.length > 0 && (
                 <ul className="mb-3 flex flex-wrap gap-2" aria-label="Smartphones used">
                   {brands.map((b) => <li key={b.brand} className="badge"><span className="font-semibold">{b.brand}:</span> {b.models.join(", ")}</li>)}

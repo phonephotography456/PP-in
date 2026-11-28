@@ -1,11 +1,12 @@
 import "server-only";
 import { and, asc, count, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import {
-  cities, homepageBanners, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones,
+  blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones,
   photographers, photographerServices, portfolioImages, portfolioSegments, serviceReviews,
   services, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { asAdmin } from "@/lib/admin";
+import { findBlogPost, findLandingPage } from "@/lib/cms";
 
 type PhotographerStatus = (typeof photographers.status.enumValues)[number];
 type PackageStatus = (typeof packages.status.enumValues)[number];
@@ -246,5 +247,36 @@ export const getHomepage = () =>
     const locations = { states: stateRows, cities: cityRows };
     return { banners, featured, options, sections, serviceList, locations };
   });
+
+// ---------- Content (CMS) ----------
+export const getBlogList = () =>
+  asAdmin((tx) => tx
+    .select({ id: blogPosts.id, title: blogPosts.title, slug: blogPosts.slug, status: blogPosts.status, isIndexable: blogPosts.isIndexable, updatedAt: blogPosts.updatedAt })
+    .from(blogPosts)
+    .orderBy(desc(blogPosts.updatedAt)));
+
+export const getBlogForEdit = (id: string) => asAdmin((tx) => findBlogPost(tx, eq(blogPosts.id, id)));
+
+export const getLandingList = () =>
+  asAdmin((tx) => tx
+    .select({ id: landingPages.id, name: landingPages.name, slug: landingPages.slug, status: landingPages.status, isIndexable: landingPages.isIndexable, updatedAt: landingPages.updatedAt })
+    .from(landingPages)
+    .orderBy(desc(landingPages.updatedAt)));
+
+export const getLandingForEdit = (id: string) => asAdmin((tx) => findLandingPage(tx, eq(landingPages.id, id)));
+
+/** Existing master data for the landing page filter pickers (inactive rows are labelled, so a saved choice is never lost). */
+export const getLandingOptions = () =>
+  asAdmin(async (tx) => {
+    const [svc, st, ci, br, mo] = await Promise.all([
+      tx.select({ id: services.id, name: services.name, active: sql<boolean>`${services.status} = 'active'` }).from(services).orderBy(asc(services.sortOrder), asc(services.name)),
+      tx.select({ id: states.id, name: states.name, active: states.isActive }).from(states).orderBy(asc(states.sortOrder), asc(states.name)),
+      tx.select({ id: cities.id, stateId: cities.stateId, name: cities.name, active: cities.isActive }).from(cities).orderBy(asc(cities.sortOrder), asc(cities.name)),
+      tx.select({ id: smartphoneBrands.id, name: smartphoneBrands.name, active: sql<boolean>`${smartphoneBrands.status} = 'active'` }).from(smartphoneBrands).orderBy(asc(smartphoneBrands.sortOrder), asc(smartphoneBrands.name)),
+      tx.select({ id: smartphoneModels.id, brandId: smartphoneModels.brandId, name: smartphoneModels.name, active: sql<boolean>`${smartphoneModels.status} = 'active'` }).from(smartphoneModels).orderBy(asc(smartphoneModels.sortOrder), asc(smartphoneModels.name)),
+    ]);
+    return { services: svc, states: st, cities: ci, brands: br, models: mo };
+  });
+export type LandingOptions = Awaited<ReturnType<typeof getLandingOptions>>;
 
 export type { PhotographerStatus, PackageStatus, ReviewStatus, ImageStatus };

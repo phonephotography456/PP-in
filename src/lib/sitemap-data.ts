@@ -9,6 +9,21 @@ import { withAnon } from "@/db/with-anon";
  */
 export async function getSitemapData() {
   await connection();
+  return readSitemapData();
+}
+
+/**
+ * Build-time sample params for the public dynamic routes: the same indexable URLs the sitemap lists, capped so a large
+ * catalogue does not slow the build. These pages get a prerendered shell (heading, banner, intro); any other valid
+ * slug still renders on first request. Cache Components requires at least one entry, so an empty catalogue yields
+ * a placeholder that the route answers with 404.
+ */
+export async function staticParams<K extends string>(pick: (d: Awaited<ReturnType<typeof readSitemapData>>) => Record<K, string>[], placeholder: Record<K, string>) {
+  const list = pick(await readSitemapData()).slice(0, 200);
+  return list.length ? list : [placeholder];
+}
+
+function readSitemapData() {
   return withAnon(async (tx) => {
     // Approved photographers in an active city + state.
     const places = await tx.execute<{ state: string; city: string }>(sql`
@@ -52,7 +67,15 @@ export async function getSitemapData() {
     // Places with approved photographers but no published package yet are listed without a date.
     const withDate = (keys: Iterable<string>, m: Map<string, Date>) => [...new Set(keys)].map((path) => ({ path, updated: m.get(path) }));
 
+    // CMS: published pages that allow indexing. Landing pages are listed only while they have results (sitemap.ts).
+    const blogPosts = await tx.execute<{ slug: string; updated: Date }>(sql`
+      select slug, updated_at as updated from blog_posts where status = 'published' and is_indexable order by published_at desc`);
+    const landingPages = await tx.execute<{ slug: string; updated: Date }>(sql`
+      select slug, updated_at as updated from landing_pages where status = 'published' and is_indexable order by slug`);
+
     return {
+      blogPosts: blogPosts.map((r) => ({ slug: r.slug, updated: new Date(r.updated) })),
+      landingPages: landingPages.map((r) => ({ slug: r.slug, updated: new Date(r.updated) })),
       states: withDate(states, byState),
       cities: withDate(places.map((r) => `${r.state}/${r.city}`), byCity),
       services: entries(byService),

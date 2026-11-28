@@ -10,6 +10,12 @@ import { inr } from "@/lib/format";
 import { breadcrumbJsonLd } from "@/lib/jsonld";
 import { PAGE_SIZE, getCoverage, resolveService, searchPackages } from "@/lib/public";
 import { andList, isFiltered, pageInRange, pageMetadata, pagePath, plural, shareImage, withPage } from "@/lib/seo";
+import { staticParams } from "@/lib/sitemap-data";
+
+// Slugs not prerendered at build (added later) render on their first request (then cached like the rest); the
+// heading is not wrapped in <Suspense> so prerendered pages paint it with the shell. `instant = false` allows that.
+export const instant = false;
+export const generateStaticParams = () => staticParams((d) => d.services.map((s) => ({ service: s.path })), { service: "_" });
 
 export async function generateMetadata({ params, searchParams }: PageProps<"/services/[service]">): Promise<Metadata> {
   const { service } = await params;
@@ -32,10 +38,9 @@ export async function generateMetadata({ params, searchParams }: PageProps<"/ser
 
 export default function ServicePage({ params, searchParams }: PageProps<"/services/[service]">) {
   return (
+    // No boundary around Body: params are static (generateStaticParams), so heading and intro are part of the shell.
     <div className="container-page py-8">
-      <Suspense fallback={<p className="text-sm text-muted">Loading…</p>}>
-        <Body params={params} searchParams={searchParams} />
-      </Suspense>
+      <Body params={params} searchParams={searchParams} />
     </div>
   );
 }

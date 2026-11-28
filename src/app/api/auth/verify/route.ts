@@ -10,7 +10,7 @@ export async function POST(req: Request) {
   const code = otp(b.code);
   if (!addr || !code) return fail("Enter your email and the 6-digit code.");
 
-  const rl = limited(req, "verify", addr);
+  const rl = await limited(req, "verify", addr);
   if (rl) return rl;
 
   const supabase = await createClient();

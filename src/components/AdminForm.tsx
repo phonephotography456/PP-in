@@ -1,5 +1,5 @@
 "use client";
-import { useActionState, useState, type ReactNode } from "react";
+import { startTransition, useActionState, useState, type FormEvent, type ReactNode } from "react";
 import type { Result } from "@/app/admin/actions";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "./ImageUpload";
 
@@ -12,13 +12,24 @@ function Message({ r }: { r: Result }) {
     : <p role="status" className="mt-1 text-xs text-success">{r.ok}</p>;
 }
 
-/** Form bound to an admin server action; shows pending state and the action's error/success message. */
-export function AdminForm({ action, children, submit, className = "grid gap-4", submitClass = "btn-primary" }: {
-  action: Action; children: ReactNode; submit: string; className?: string; submitClass?: string;
+/**
+ * Form bound to an admin server action; shows pending state and the action's error/success message.
+ * `keepValues`: skip React's automatic form reset after the action, so long forms (CMS editors) keep what was typed
+ * after a validation error, and selects keep their saved choice (select defaults only apply on mount).
+ */
+export function AdminForm({ action, children, submit, className = "grid gap-4", submitClass = "btn-primary", keepValues = false }: {
+  action: Action; children: ReactNode; submit: string; className?: string; submitClass?: string; keepValues?: boolean;
 }) {
   const [result, formAction, pending] = useActionState(action, null);
+  const onSubmit = keepValues
+    ? (e: FormEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        startTransition(() => formAction(fd));
+      }
+    : undefined;
   return (
-    <form action={formAction} className={className}>
+    <form action={formAction} onSubmit={onSubmit} className={className}>
       {children}
       <div>
         <button type="submit" disabled={pending} className={`${submitClass} disabled:opacity-60`}>{pending ? "Saving…" : submit}</button>
@@ -28,6 +39,21 @@ export function AdminForm({ action, children, submit, className = "grid gap-4", 
   );
 }
 
+/** Uploads one image to /api/admin/uploads (the server re-validates and re-encodes it). Returns its public URL or an error. */
+export async function uploadAdminImage(file: File): Promise<{ url?: string; error?: string }> {
+  if (!IMAGE_TYPES.includes(file.type)) return { error: "Only JPEG, PNG or WebP." };
+  if (file.size > IMAGE_MAX_BYTES) return { error: "Image is larger than 5 MB." };
+  const body = new FormData();
+  body.set("file", file);
+  try {
+    const res = await fetch("/api/admin/uploads", { method: "POST", body });
+    const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+    return res.ok && data.url ? { url: data.url } : { error: data.error ?? "Upload failed." };
+  } catch {
+    return { error: "Network error." };
+  }
+}
+
 /** Image picker for admin forms: uploads the chosen file to /api/admin/uploads and submits the resulting URL as `name`. */
 export function AdminImageField({ name, defaultUrl, optional = false, round = false }: { name: string; defaultUrl?: string; optional?: boolean; round?: boolean }) {
   const [url, setUrl] = useState(defaultUrl ?? "");
@@ -35,20 +61,11 @@ export function AdminImageField({ name, defaultUrl, optional = false, round = fa
   const [error, setError] = useState("");
 
   async function upload(file: File) {
-    if (!IMAGE_TYPES.includes(file.type)) return setError("Only JPEG, PNG or WebP.");
-    if (file.size > IMAGE_MAX_BYTES) return setError("Image is larger than 5 MB.");
     setBusy(true);
     setError("");
-    const body = new FormData();
-    body.set("file", file);
-    try {
-      const res = await fetch("/api/admin/uploads", { method: "POST", body });
-      const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
-      if (res.ok && data.url) setUrl(data.url);
-      else setError(data.error ?? "Upload failed.");
-    } catch {
-      setError("Network error.");
-    }
+    const r = await uploadAdminImage(file);
+    if (r.url) setUrl(r.url);
+    else setError(r.error ?? "Upload failed.");
     setBusy(false);
   }
 

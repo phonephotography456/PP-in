@@ -39,6 +39,8 @@ export function pageMetadata({ path, title, description, absoluteTitle = false, 
   };
 }
 
+/** Roughly what Google shows of a title before truncating it. */
+export const TITLE_MAX = 60;
 export const withPage = (title: string, page: number) => (page > 1 ? `${title} – Page ${page}` : title);
 export const pagePath = (path: string, page: number) => (page > 1 ? `${path}?page=${page}` : path);
 /** True when any listing filter (other than paging) is set: such URLs are duplicates of the unfiltered page. */

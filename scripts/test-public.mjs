@@ -1,7 +1,9 @@
 // Phase 6 public-website tests against the REAL database (as the `anon` role + RLS) and a production build.
-// Inserts committed fixtures (all named "zzt-<tag>"), starts `next start`, checks pages over HTTP and in headless
-// Chrome (responsive), then deletes every fixture row. Run `npm run build` first.
-//   PW_DIR=<dir>/node_modules/playwright-core node scripts/test-public.mjs
+// Inserts committed fixtures (all named "zzt-<tag>"), starts `next start` (or reuses a server already on TEST_PORT),
+// refreshes the cached public pages the way production does (an admin action in the real admin UI calls updateTag),
+// checks pages over HTTP and in headless Chrome (responsive), then deletes every fixture row and the temporary admin.
+// Run `npm run build` first.
+//   PW_DIR=<dir>/node_modules/playwright-core CHROME_PATH=<chrome.exe> node scripts/test-public.mjs
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -17,6 +19,11 @@ let failed = 0;
 const check = (name, ok, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : "  -> " + extra}`); if (!ok) failed++; };
 const get = async (path) => { const r = await fetch(APP + path, { redirect: "manual" }); return { status: r.status, html: await r.text() }; };
 const has = (html, s) => html.includes(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const API = process.env.NEXT_PUBLIC_SUPABASE_URL, SR = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const hdr = { apikey: SR, Authorization: `Bearer ${SR}`, "Content-Type": "application/json" };
+if (!process.env.PW_DIR) { console.error("PW_DIR (a playwright-core install) is required: the cache refresh and browser checks use Chrome."); process.exit(1); }
+const { chromium } = createRequire(import.meta.url)(process.env.PW_DIR);
 // Not-found streams after the shell (status stays 200, Next adds <meta robots noindex>); the visible 404 UI is asserted in the browser section.
 const isNF = (html) => /name="robots" content="noindex"/.test(html);
 const img = (n) => `https://img.test/${T}/${n}.webp`;
@@ -48,7 +55,8 @@ async function seed() {
   const pkg = async (ph, svc, level, base, offer, status, name) => {
     const [p] = await sql`insert into packages (photographer_id, service_id, level, name, base_price, offer_price, status, short_description, inclusions, detailed_description)
       values (${ph.id}, ${svc}, ${level}, ${name}, ${base}, ${offer}, 'draft', ${`Short ${name}`}, ${`Incl one ${name}\nIncl two ${name}`}, ${`Detail ${name}`}) returning id`;
-    for (let i = 0; i < 3; i++) await sql`insert into package_images (package_id, image_url, alt_text, sort_order) values (${p.id}, ${img(`${name.replace(/\W/g, "")}-${i}`)}, ${`alt ${name} ${i}`}, ${i})`;
+    // One banner image per package (the panel allows exactly one; publishing requires it).
+    await sql`insert into package_images (package_id, image_url, alt_text, sort_order) values (${p.id}, ${img(`${name.replace(/\W/g, "")}-0`)}, ${`alt ${name} 0`}, 0)`;
     if (status !== "draft") await sql`update packages set status = ${status} where id = ${p.id}`;
     return p;
   };
@@ -66,9 +74,9 @@ async function seed() {
   await pkg(A, v1.id, "premium", 40000, 30000, "draft", `ZZTPremiumDraft${T}`); // draft: hidden
   await pkg(A, v2.id, "basic", 3000, 2500, "published", `ZZTBirthdayBasic${T}`);
   await pkg(A, v3.id, "basic", 3000, 2500, "published", `ZZTHiddenSvc${T}`); // inactive service: hidden
-  await pkg(B, v1.id, "basic", 1000, 900, "published", `ZZTPending${T}`); // pending photographer: hidden
-  await pkg(C, v1.id, "basic", 1000, 900, "published", `ZZTRejected${T}`);
-  await pkg(D, v1.id, "basic", 1000, 900, "published", `ZZTOffCity${T}`); // inactive city: hidden from listings
+  await pkg(B, v1.id, "basic", 2500, 1999, "published", `ZZTPending${T}`); // pending photographer: hidden
+  await pkg(C, v1.id, "basic", 2500, 1999, "published", `ZZTRejected${T}`);
+  await pkg(D, v1.id, "basic", 2500, 1999, "published", `ZZTOffCity${T}`); // inactive city: hidden from listings
   await pkg(E, v1.id, "premium", 50000, 50000, "pending_review", `ZZTReview${T}`); // not published: hidden
 
   const seg = async (ph, name, slug) => (await sql`insert into portfolio_segments (photographer_id, name, slug) values (${ph.id}, ${name}, ${slug}) returning id`)[0].id;
@@ -116,10 +124,69 @@ async function cleanup() {
   await sql`delete from services where slug like ${PREFIX + "%"}`;
   await sql`delete from smartphone_brands where slug like ${PREFIX + "%"}`; // cascades models
   await sql`delete from states where slug like ${PREFIX + "%"}`; // cascades cities
+  // Fixtures were deleted with SQL: refresh the cached public pages again (admin action -> updateTag), so later runs and
+  // suites never see links to the deleted fixture pages.
+  if (ids.adminPw) await adminAction(async (page) => {
+    for (const active of ["0", "1"]) { // hide the FAQ section, then show it again: net no change, two updateTags
+      await page.goto(APP + "/admin/homepage", { waitUntil: "load" });
+      await page.waitForTimeout(1500);
+      await page.locator(`form:has(input[name=key][value="faq"]):has(input[name=active][value="${active}"]) button`).click();
+      for (let i = 0; i < 40; i++) { await sleep(250); const [r] = await sql`select is_active from homepage_sections where key = 'faq'`; if ((r?.is_active ?? true) === (active === "1")) break; }
+    }
+  });
+  // Prerendered pages are served stale-while-revalidate: after the tag is expired, the first request still gets the old
+  // copy and triggers the regeneration. Make those first requests here, so the next suite sees the fresh pages.
+  if (ids.adminPw) {
+    for (let round = 0; round < 2; round++) {
+      for (const p of ["/", "/services", "/photographers", "/locations", "/search", "/blog", "/about-us", "/contact-us", "/earn", "/privacy-policy", "/terms-and-conditions"]) await fetch(APP + p).then((r) => r.text(), () => "");
+      await sleep(3000);
+    }
+  }
+  const admins = await sql`select id from auth.users where email like ${PREFIX + "%-admin@example.test"}`;
+  for (const a of admins) await fetch(`${API}/auth/v1/admin/users/${a.id}`, { method: "DELETE", headers: hdr });
+}
+
+/**
+ * Public pages are prerendered and cached ("use cache", 1 h); rows inserted with SQL never reach them by themselves.
+ * In production, content reaches them through an admin action, which calls updateTag. Do exactly that through the real
+ * admin UI: switch the fixture service on for the homepage (a temporary admin account, removed in cleanup()).
+ */
+/** Runs `fn(page)` in Chrome, signed in as this run's temporary admin (created on first use, removed in cleanup()). */
+async function adminAction(fn) {
+  const email = `${T}-admin@example.test`;
+  if (!ids.adminPw) {
+    ids.adminPw = `Zzt-${T}-Pw1`;
+    const u = await (await fetch(`${API}/auth/v1/admin/users`, { method: "POST", headers: hdr, body: JSON.stringify({ email, password: ids.adminPw, email_confirm: true, app_metadata: { role: "admin" } }) })).json();
+    ids.adminUser = u.id;
+  }
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+  try {
+    const ctx = await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": "10.77.0.1" } });
+    const login = await ctx.request.post(APP + "/api/auth/login", { data: { email, password: ids.adminPw, portal: "admin" } });
+    if (!login.ok()) throw new Error("temporary admin login failed: " + login.status());
+    const page = await ctx.newPage();
+    page.on("dialog", (d) => d.accept());
+    await fn(page);
+    await sleep(1000);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function refreshPublicCache() {
+  await adminAction(async (page) => {
+    await page.goto(APP + "/admin/homepage", { waitUntil: "load" });
+    await page.waitForTimeout(1500); // hydration
+    await page.evaluate(() => document.querySelectorAll("details").forEach((d) => { d.open = true; }));
+    await page.locator(`form:has(input[name=id][value="${ids.v1}"]):has(input[name=show][value="1"]) button`).click();
+    let on = false;
+    for (let i = 0; i < 60 && !on; i++) { await sleep(250); on = (await sql`select show_on_home from services where id = ${ids.v1}`)[0].show_on_home; }
+    check("cache refresh: admin switches the fixture service on for the homepage (updateTag)", on);
+  });
 }
 
 // ---------------------------------------------------------------- tests
-const order = (html, parts) => { let at = -1; for (const p of parts) { const i = html.indexOf(p, at + 1); if (i < 0) return `missing "${p}"`; at = i; } return null; };
+const order =(html, parts) => { let at = -1; for (const p of parts) { const i = html.indexOf(p, at + 1); if (i < 0) return `missing "${p}"`; at = i; } return null; };
 const cards = (html) => [...html.matchAll(/<a[^>]*href="([^"]+)"[^>]*class="[^"]*after:absolute[^"]*"/g)].map((m) => m[1]);
 const hrefOfCards = (html) => [...html.matchAll(/<a[^>]*class="[^"]*after:absolute[^"]*"[^>]*href="([^"]+)"|<a[^>]*href="([^"]+)"[^>]*class="[^"]*after:absolute[^"]*"/g)].map((m) => m[1] ?? m[2]);
 
@@ -140,30 +207,57 @@ async function dbVisibility() {
   void pe;
 }
 
+let hiddenSections = new Set();
+/** HTML of the page as rendered in Chrome after `ready()` holds in the page (streamed boundaries applied). */
+async function renderedHtml(path, ready) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+  try {
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(APP + path, { waitUntil: "load" });
+    await page.waitForFunction(ready, null, { timeout: 15000 }).catch(() => {});
+    return await page.content();
+  } finally {
+    await browser.close();
+  }
+}
+
 async function httpTests() {
+  hiddenSections = new Set((await sql`select key from homepage_sections where not is_active`).map((r) => r.key));
   // ---- homepage
-  let home = (await get("/")).html;
-  const deadline = Date.now() + 150_000; // cached master data refreshes within ~1 minute
-  while (!has(home, `ZZT Wedding ${T}`) && Date.now() < deadline) { await new Promise((r) => setTimeout(r, 5000)); home = (await get("/")).html; }
+  // Current layout: banner, filters, location logos, one "<Service> Packages" section per service the admin shows on the
+  // homepage (up to 4 cards: Basic, 2 Standard, Premium, each from a different photographer), Featured Photographers,
+  // Browse States, Become a Photographer, Browse Services, FAQs.
+  const home = (await get("/")).html;
+  const section = (html, name) => new RegExp(`>${name}(<!-- -->)? Packages</h2>`).test(html);
   check("home: shows the active banner heading from the DB", has(home, `ZZT Banner Heading ${T}`) && has(home, "ZZT banner text"));
   check("home: inactive banner not shown", !has(home, `ZZT Inactive Banner ${T}`));
   check("home: banner image from DB", has(home, encodeURIComponent(img("banner"))) || has(home, img("banner")));
-  // The homepage lists the 4 cheapest packages per level, so seeded data can crowd fixtures out of the unfiltered page.
-  // Package assertions use the homepage filtered to this run's own service (same sections, only our fixtures).
-  const homeF = (await get(`/?service=${T}-wedding`)).html;
-  check("home: Basic and Standard sections present, Premium hidden when empty (ORDER is checked in the browser DOM below)", /Basic(<!-- -->)? Packages/.test(homeF) && /Standard(<!-- -->)? Packages/.test(homeF) && !/Premium(<!-- -->)? Packages/.test(homeF));
-  check("home: approved package + featured photographer shown", has(home, `ZZT A ${T}`));
-  check("home: pending/rejected/inactive-city/no-package photographers hidden", ![`ZZT B ${T}`, `ZZT C ${T}`, `ZZT D ${T}`].some((n) => has(home, n)));
-  check("home: inactive featured photographer hidden from Top Photographers", !has(home, `ZZT E ${T}`));
-  check("home: Browse States + Browse Services from DB", has(home, `ZZT State ${T}`) && has(home, `ZZT Wedding ${T}`) && !has(home, `ZZT Off State ${T}`) && !has(home, `ZZT Hidden ${T}`));
-  check("home: no mock content", !has(home, "picsum.photos") && !has(home, "Sagar Neel"));
+  check("home: section for the service the admin switched on, none for the others", section(home, `ZZT Wedding ${T}`) && !section(home, `ZZT Birthday ${T}`) && !section(home, `ZZT Hidden ${T}`));
+  // Seeded data can crowd the unfiltered page, so card assertions use the homepage filtered to this run's service.
+  // A filtered homepage streams its packages in place of the prerendered unfiltered ones, so the raw HTML holds both;
+  // read what the visitor actually sees: the rendered DOM once the stream has been applied.
+  const homeF = await renderedHtml(`/?service=${T}-wedding`, () => document.querySelectorAll("h2").length > 0 && [...document.querySelectorAll("h2")].filter((h) => h.textContent.endsWith(" Packages")).length === 1);
+  check("home ?service=: only that service's section", section(homeF, `ZZT Wedding ${T}`) && (homeF.match(/ Packages<\/h2>/g) ?? []).length === 1);
+  check("home ?service=: approved photographer's package shown", has(homeF, `ZZT A ${T}`) && has(homeF, `ZZTBasic${T}`));
+  check("home ?service=: pending/rejected/inactive-city/unpublished packages hidden", !["ZZTPending", "ZZTRejected", "ZZTOffCity", "ZZTReview", "ZZTPremiumDraft"].some((n) => has(homeF, n)));
+  // Package cards link with ?service=; Featured Photographers cards (also on this page) link to the plain profile.
+  const aCards = hrefOfCards(homeF).filter((h) => h.startsWith(`/photographers/p/${ids.ASlug}?service=`));
+  check("home ?service=: one card per photographer (A's Standard is not repeated next to its Basic)", aCards.length === 1 && !has(homeF, `ZZTStandard${T}`), aCards.join());
+  check("home: Featured Photographers shows the active featured photographer, not the inactive one", has(home, "Featured Photographers") && has(home, `ZZT A ${T}`) && !has(home, `ZZT E ${T}`));
+  check("home: pending/rejected/inactive-city photographers hidden", ![`ZZT B ${T}`, `ZZT C ${T}`, `ZZT D ${T}`].some((n) => has(home, n)));
+  // Sections the admin switched off (Homepage > sections) are not rendered at all.
+  const statesOn = !hiddenSections.has("states"), servicesOn = !hiddenSections.has("services");
+  check(`home: Browse States ${statesOn ? "lists active states with photographers" : "hidden (switched off by admin)"}`, statesOn ? has(home, ">Browse States</h2>") && has(home, `>ZZT State ${T}<`) && !has(home, `>ZZT Off State ${T}<`) : !has(home, ">Browse States</h2>"));
+  check(`home: Browse Services ${servicesOn ? "lists services with published packages" : "hidden (switched off by admin)"}`, servicesOn ? has(home, ">Browse Services</h2>") && has(home, `ZZT Wedding ${T}`) && !has(home, `ZZT Hidden ${T}`) : !has(home, ">Browse Services</h2>"));
+  check("home: no mock content", !has(home, "picsum.photos") && !has(home, "Sagar Neel") && !has(home, "dstudios.in"));
   const bad = hrefOfCards(home).filter((h) => !/^\/photographers\/p\/[^/?]+(\?service=[^/]+)?$/.test(h));
   check("home: every card link opens a photographer page", bad.length === 0, bad.join());
   const pkgLinks = hrefOfCards(homeF).filter((h) => h.includes("?service="));
   check("home: package cards link to the photographer page with ?service=", pkgLinks.includes(`/photographers/p/${ids.ASlug}?service=${T}-wedding`), pkgLinks.join());
   check("home: no per-package detail routes", !/href="\/(packages|package)\//.test(home));
   check("price: discounted package shows offer + struck base + % off", /₹4,500/.test(homeF) && /<s[^>]*>₹6,000<\/s>/.test(homeF) && /25(<!-- -->)?% off/.test(homeF));
-  check("price: no strikethrough when base == offer", !/<s[^>]*>₹12,000<\/s>/.test(homeF) && has(homeF, "₹12,000"));
+  const svcPage = (await get(`/services/${T}-wedding`)).html;
+  check("price: no strikethrough when base == offer", !/<s[^>]*>₹12,000<\/s>/.test(svcPage) && has(svcPage, "₹12,000"));
 
   // ---- search
   const S = async (qs) => (await get(`/search${qs}`)).html;
@@ -238,7 +332,8 @@ async function httpTests() {
   r = await get(pa);
   const html = r.html;
   check("profile: name, about, location", r.status === 200 && has(html, `ZZT A ${T}`) && has(html, `About A ${T}`) && has(html, `ZZT City ${T}`) && has(html, `ZZT State ${T}`));
-  check("profile: banner, profile photo and logo images", [img("A-banner"), img("A-dp"), img("A-logo")].every((u) => has(html, u) || has(html, encodeURIComponent(u))));
+  // The round avatar is the profile photo; the logo is only its fallback when there is no photo.
+  check("profile: banner and profile photo images (logo only as the avatar fallback)", [img("A-banner"), img("A-dp")].every((u) => has(html, u) || has(html, encodeURIComponent(u))) && !has(html, img("A-logo")));
   check("profile: active smartphone models only", has(html, `ZZT Phone ${T}`) && !has(html, `ZZT Old Phone ${T}`) && has(html, `ZZT Brand ${T}`));
   check("profile: phone, WhatsApp and Instagram links", has(html, 'href="tel:+919876543210"') && has(html, "https://wa.me/919876543211") && has(html, "https://instagram.com/zzt"));
   check("profile: no email / user id leaked", !/@example|user_id/.test(html));
@@ -252,12 +347,13 @@ async function httpTests() {
 
   // ---- one page per photographer; ?service= switches the service shown
   const sp = (await get(`${pa}?service=${T}-wedding`)).html;
-  check("profile ?service=wedding: service name + description", has(sp, `ZZT Wedding ${T}`) && has(sp, "Wedding stories on a phone."));
-  check("profile ?service=wedding: Basic and Standard shown, draft Premium replaced by 'Not offered'", has(sp, `ZZTBasic${T}`) && has(sp, `ZZTStandard${T}`) && !has(sp, "ZZTPremiumDraft") && has(sp, "Not offered for this service"));
-  check("profile ?service=wedding: sections ordered Basic < Standard < Premium", order(sp, ['aria-label="Basic package"', 'aria-label="Standard package"', 'aria-label="Premium package"']) === null);
+  check("profile ?service=wedding: '<Service> packages' section", new RegExp(`>ZZT Wedding ${T}(<!-- -->)? packages</h2>`).test(sp));
+  check("profile ?service=wedding: Basic and Standard shown; draft Premium not shown at all (levels not offered are omitted)", has(sp, `ZZTBasic${T}`) && has(sp, `ZZTStandard${T}`) && !has(sp, "ZZTPremiumDraft") && !has(sp, 'aria-label="Premium package"'));
+  check("profile ?service=wedding: sections ordered Basic < Standard", order(sp, ['aria-label="Basic package"', 'aria-label="Standard package"']) === null);
   check("profile ?service=wedding: inclusions + main package image; no description text or thumbnails", has(sp, `Incl one ZZTBasic${T}`) && has(sp, "ZZTBasic" + T.replace(/\W/g, "") + "-0") && !has(sp, `Short ZZTBasic${T}`) && !has(sp, `Detail ZZTBasic${T}`) && !has(sp, "ZZTBasic" + T.replace(/\W/g, "") + "-1"));
   check("profile ?service=wedding: prices (offer, struck base)", has(sp, "₹4,500") && /<s[^>]*>₹6,000<\/s>/.test(sp) && has(sp, "₹12,000") && !/<s[^>]*>₹12,000<\/s>/.test(sp));
-  check("profile ?service=wedding: other services' packages NOT shown, birthday offered as a tab", !has(sp, `ZZTBirthdayBasic${T}`) && has(sp, `href="${pa}?service=${T}-birthday"`) && !has(sp, `href="${pa}?service=${T}-wedding"`));
+  const tab = (slug) => (sp.match(new RegExp(`<a[^>]*href="${pa}\\?service=${T}-${slug}"[^>]*>|<a[^>]*aria-current="true"[^>]*href="${pa}\\?service=${T}-${slug}"[^>]*>`)) ?? [""])[0];
+  check("profile ?service=wedding: other services' packages NOT shown, birthday offered as a tab, wedding tab marked current", !has(sp, `ZZTBirthdayBasic${T}`) && tab("birthday") !== "" && !tab("birthday").includes("aria-current") && tab("wedding").includes("aria-current=\"true\""), `${tab("wedding")} | ${tab("birthday")}`);
   check("profile ?service=wedding: Reviews block, no draft/other-photographer packages", has(sp, ">Reviews<") && !has(sp, "ZZTHiddenSvc") && !has(sp, "ZZTPending") && !has(sp, "ZZTOffCity"));
   check("profile ?service=wedding: no per-package routes", !/href="\/packages?\//.test(sp));
   check("profile ?service=wedding: portfolio = that service's approved images only (not the whole portfolio)", has(sp, "svc-approved") && !has(sp, "gen-approved") && !/svc-pending|svc-rejected|svc-inactive|gen-pending|b-approved/.test(sp));
@@ -286,8 +382,6 @@ async function httpTests() {
 }
 
 async function browserTests() {
-  if (!process.env.PW_DIR) return console.log("SKIP  browser responsive tests (set PW_DIR to a playwright-core install)");
-  const { chromium } = createRequire(import.meta.url)(process.env.PW_DIR);
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
   try {
     const pa = `/photographers/p/${ids.ASlug}`;
@@ -301,15 +395,17 @@ async function browserTests() {
       }
       if (w === 1280) {
         await page.goto(APP + "/", { waitUntil: "load" });
-        await page.waitForFunction(() => document.querySelectorAll("#city").length === 1 && document.body.innerText.includes("Browse Services") && document.body.innerText.includes("Top Photographers") && document.body.innerText.includes("Basic Packages") && document.body.innerText.includes("Standard Packages"));
+        await page.waitForFunction(() => document.querySelectorAll("#city").length === 1 && document.body.innerText.includes("Browse Services") && document.body.innerText.includes("Featured Photographers"));
         const seq = await page.evaluate(() => {
           const els = [...document.querySelectorAll("header, h1, label[for=service], label[for=state], label[for=city], label[for=phone], label[for=price], h2")].filter((e) => !e.closest("[role=menu]"));
           return els.map((e) => (e.tagName === "LABEL" ? "L:" + e.textContent.trim() : e.tagName === "HEADER" ? "HEADER" : e.tagName + ":" + e.textContent.trim().slice(0, 40))).concat(document.querySelector("footer") ? ["FOOTER"] : []);
         });
-        const wantOrder = ["HEADER", "H1:ZZT Banner Heading", "L:Photography service", "L:State", "L:City", "L:Smartphone brand / model", "L:Price range", "H2:Basic Packages", "H2:Standard Packages", "H2:Top Photographers", "H2:Browse States", "H2:Shoot on a smartphone", "H2:Browse Services", "FOOTER"];
+        const SECTION_HEADS = { states: "H2:Browse States", featured: "H2:Featured Photographers", join: "H2:Shoot on a smartphone", services: "H2:Browse Services", faq: "H2:FAQs" };
+        const skip = new Set([...hiddenSections].map((k) => SECTION_HEADS[k]).filter(Boolean)); // admin-hidden sections are not rendered
+        const wantOrder = ["HEADER", "H1:ZZT Banner Heading", "L:Photography service", "L:State", "L:City", "L:Smartphone brand / model", "L:Price range", `H2:ZZT Wedding ${T} Packages`, "H2:Featured Photographers", "H2:Browse States", "H2:Shoot on a smartphone", "H2:Browse Services", "H2:FAQs", "FOOTER"].filter((x) => !skip.has(x));
         let at = -1, miss = null;
-        for (const x of wantOrder) { const i = seq.findIndex((v, k) => k > at && v.startsWith(x)); if (i < 0) { miss = x; break; } at = i; }
-        check("browser: home section order (header, banner, 5 filters, Basic, Standard, Top Photographers, States, Become, Services, footer)", miss === null, `missing/misordered "${miss}" in ${JSON.stringify(seq)}`);
+        for (const x of wantOrder) { const i = seq.findIndex((v, k) => k > at && v.startsWith(x.slice(0, 42))); if (i < 0) { miss = x; break; } at = i; }
+        check("browser: home section order (header, banner, 5 filters, service packages, Featured, States, Become, Services, FAQs, footer)", miss === null, `missing/misordered "${miss}" in ${JSON.stringify(seq)}`);
       }
       if (w === 1280) {
         for (const path of ["/zzt-nope", `/photographers/${T}-state/zzt-nope`, `/services/${T}-hidden`, "/photographers/p/zzt-nope", `/photographers/p/${ids.BSlug}`]) {
@@ -331,13 +427,9 @@ async function browserTests() {
         const h1 = await page.locator("h1").first().innerText();
         check("browser: clicking a package card opens the photographer's page", h1.includes(`ZZT A ${T}`), `${page.url()} h1=${h1}`);
         // Home filters: submit with a service + price navigates with those params.
-        // Master data is cached for ~1 minute: reload until the fixture service is offered by the filter form.
-        for (let i = 0; i < 15; i++) {
-          await page.goto(APP + "/", { waitUntil: "load" });
-          await page.waitForFunction(() => document.querySelectorAll("#city").length === 1);
-          if (await page.locator(`#service option[value="${T}-wedding"]`).count()) break;
-          await page.waitForTimeout(8000);
-        }
+        await page.goto(APP + "/", { waitUntil: "load" });
+        await page.waitForFunction(() => document.querySelectorAll("#city").length === 1);
+        await page.waitForTimeout(1000); // hydration: the city list depends on the selected state
         await page.selectOption("#service", `${T}-wedding`);
         await page.selectOption("#state", `${T}-state`);
         await page.selectOption("#city", `${T}-city`);
@@ -359,8 +451,10 @@ let server;
 try {
   await seed();
   await dbVisibility();
-  server = spawn("npx", ["next", "start", "-p", PORT], { shell: true, stdio: "ignore" });
+  // A server already listening on PORT (e.g. `next dev`, which renders fixtures inserted after the last build) is reused.
+  if (!(await fetch(APP).then(() => true, () => false))) server = spawn("npx", ["next", "start", "-p", PORT], { shell: true, stdio: "ignore" });
   for (let i = 0; i < 60; i++) { try { await fetch(APP); break; } catch { await new Promise((r) => setTimeout(r, 1000)); } }
+  await refreshPublicCache();
   await httpTests();
   await browserTests();
 } catch (e) {

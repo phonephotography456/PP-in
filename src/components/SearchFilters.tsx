@@ -3,11 +3,12 @@ import { useState } from "react";
 import { PRICE_RANGES } from "@/lib/format";
 import type { FilterOptions } from "@/lib/public";
 
-type Values = Partial<Record<"service" | "state" | "city" | "phone" | "price" | "level", string>>;
+export type Values = Partial<Record<"service" | "state" | "city" | "phone" | "price" | "level", string>>;
 
 // Order: Service → State → City → Smartphone brand/model → Price. City options depend on state.
 // `phone` is a model id, or "b:<brand-slug>" for any model of a brand.
-export function SearchFilters({ action, options, values = {}, vertical = false, fixedService }: { action: string; options: FilterOptions; values?: Values; vertical?: boolean; fixedService?: string }) {
+// `budget`: label of a landing page's own price range, offered as price "lp" (see PAGE_BUDGET in Listing.tsx).
+export function SearchFilters({ action, options, values = {}, vertical = false, fixedService, budget }: { action: string; options: FilterOptions; values?: Values; vertical?: boolean; fixedService?: string; budget?: string | null }) {
   const [state, setState] = useState(values.state ?? "");
   const cities = options.cities.filter((c) => c.stateSlug === state);
   const gi = vertical ? "" : " glass-input"; // glossy controls in the horizontal (hero) variant
@@ -53,6 +54,7 @@ export function SearchFilters({ action, options, values = {}, vertical = false, 
         <label className="label" htmlFor="price">Price range</label>
         <select id="price" name="price" defaultValue={values.price ?? ""} className={`input${gi}`}>
           <option value="">Any price</option>
+          {budget && <option value="lp">{budget}</option>}
           {PRICE_RANGES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
         </select>
       </div>

@@ -65,10 +65,10 @@ function intro(place: string, cov: Coverage, service: { name: string } | null, i
  */
 export function PhotographerListingPage({ params, searchParams }: { params: Params; searchParams: SP }) {
   return (
+    // No boundary around Body: with generateStaticParams the params are known at build time, so the heading and intro
+    // render straight into the shell. (A boundary here gets outlined into a script-revealed segment, delaying LCP.)
     <div className="container-page py-8">
-      <Suspense fallback={<p className="text-sm text-muted">Loading photographers…</p>}>
-        <Body params={params} searchParams={searchParams} />
-      </Suspense>
+      <Body params={params} searchParams={searchParams} />
     </div>
   );
 }
@@ -135,7 +135,11 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
 
       <section className="mt-8">
         <h2 className="sr-only">{title}</h2>
-        <PhotographerResults filters={{ state: loc.state.slug, city: citySlug, service: service?.slug }} searchParams={searchParams} basePath={here} />
+        {/* Own boundary: ?page= is request data, so only the grid streams; the heading and intro stay in the prerendered shell. */}
+        {/* Fallback reserves about one card row, so the footer does not jump when the grid streams in (CLS). */}
+        <Suspense fallback={<p className="min-h-[28rem] text-sm text-muted">Loading photographers…</p>}>
+          <PhotographerResults filters={{ state: loc.state.slug, city: citySlug, service: service?.slug }} searchParams={searchParams} basePath={here} />
+        </Suspense>
       </section>
 
       {(service || loc.city) && (

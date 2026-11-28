@@ -9,7 +9,7 @@ export async function POST(req: Request) {
   if (!addr || !code) return fail("Enter your email and the 6-digit code.");
   if (!passwordOk(b.password)) return fail("Password must be 8-72 characters.");
 
-  const rl = limited(req, "reset", addr);
+  const rl = await limited(req, "reset", addr);
   if (rl) return rl;
 
   const supabase = await createClient();

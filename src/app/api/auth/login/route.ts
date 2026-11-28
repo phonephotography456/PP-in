@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   const portal = PORTAL[str(b.portal, 20)];
   if (!addr || !password || !portal) return fail("Enter your email and password.");
 
-  const rl = limited(req, "login", addr);
+  const rl = await limited(req, "login", addr);
   if (rl) return rl;
 
   const supabase = await createClient();

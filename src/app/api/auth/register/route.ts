@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   if (!addr || !passwordOk(b.password)) return fail("Enter a valid email and a password of 8-72 characters.");
   if (!name) return fail(photographer ? "Business name is required." : "Name is required.");
 
-  const rl = limited(req, "register", addr);
+  const rl = await limited(req, "register", addr);
   if (rl) return rl;
 
   const supabase = await createClient();

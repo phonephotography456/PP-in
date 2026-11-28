@@ -28,7 +28,7 @@ export default function EarnPage() {
     <>
       <section className="relative">
         <Photo src={null} alt="Photographer shooting with a smartphone" className="h-[300px] !bg-ink sm:h-[380px]" />
-        <div className="absolute inset-0 bg-gradient-to-t -scrim/65 -scrim/10 to-transparent">
+        <div className="absolute inset-0 bg-gradient-to-t from-scrim/65 via-scrim/10 to-transparent">
           <div className="container-page flex h-full flex-col justify-end pb-10">
             <h1 className="max-w-2xl text-3xl font-extrabold leading-tight tracking-tight text-on-brand sm:text-5xl">Earn with your phone camera.</h1>
             <p className="mt-3 max-w-xl text-on-brand/90 sm:text-lg">List your photography services and get customers across India.</p>

@@ -34,6 +34,9 @@ const userIds = [A.id, B.id, C.id, D.id];
 const listKeys = async (prefix) => ((await s3.send(new ListObjectsV2Command({ Bucket: process.env.R2_BUCKET, Prefix: prefix }))).Contents ?? []).map((o) => o.Key);
 const keyOf = (url) => url.slice(PUB.length + 1);
 const head = (url) => fetch(url, { method: "HEAD" });
+// After a server action Chrome can hold the router's unread prefetch streams open, so "networkidle" may never come:
+// wait for load, give networkidle a short chance, then let React hydrate.
+const go = async (p, path) => { await p.goto(APP + path, { waitUntil: "load" }); await p.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {}); await p.waitForTimeout(1000); };
 /** Remove rows (and their R2 objects) beyond the first `keep` images of a package, so size/format cases do not disturb the cap tests. */
 const dropExtra = async (pkg, keep) => {
   const extra = (await imgs(pkg)).slice(keep);
@@ -66,7 +69,7 @@ const mkPh = async (u, name, status = "approved") => (await sql`insert into phot
 const phA = await mkPh(A, "upa"), phB = await mkPh(B, "upb"), phD = await mkPh(D, "upd");
 const [svc] = await sql`insert into services (name, slug) values ('UpSvc', ${"up-svc-" + tag}) returning id`;
 for (const p of [phA, phB]) await sql`insert into photographer_services (photographer_id, service_id) values (${p.id}, ${svc.id})`;
-const mkPkg = async (p, level, status = "draft") => (await sql`insert into packages (photographer_id, service_id, level, name, base_price, offer_price, status) values (${p.id}, ${svc.id}, ${level}, 'P', 100, 100, ${status}) returning id`)[0];
+const mkPkg = async (p, level, status = "draft") => (await sql`insert into packages (photographer_id, service_id, level, name, base_price, offer_price, status) values (${p.id}, ${svc.id}, ${level}, 'P', 2500, 2500, ${status}) returning id`)[0];
 const pkgA = await mkPkg(phA, "basic"), pkgB = await mkPkg(phB, "basic");
 const [segA] = await sql`insert into portfolio_segments (photographer_id, name, slug) values (${phA.id}, 'SA', 'sa') returning id`;
 const [segB] = await sql`insert into portfolio_segments (photographer_id, name, slug) values (${phB.id}, 'SB', 'sb') returning id`;
@@ -100,30 +103,36 @@ try {
   check("missing file -> 400", r.status() === 400, r.status());
   check("rejected requests stored nothing", (await imgs(pkgA)).length === 0 && (await listKeys(`packages/${phA.id}/`)).length === 0);
 
-  // ---- valid uploads ----
+  // ---- valid uploads (a package holds exactly one banner image: the slot is cleared between cases) ----
+  const clear = (pkg) => dropExtra(pkg, 0);
+  const storedMeta = async (pkg) => sharp(Buffer.from(await (await fetch((await imgs(pkg))[0].image_url)).arrayBuffer())).metadata();
   r = await upload(ctxA, "package", pkgA.id, png);
   const ok1 = await r.json();
-  check("PNG package upload -> 201", r.status() === 201 && ok1.ok, JSON.stringify(ok1));
+  check("PNG banner upload -> 201", r.status() === 201 && ok1.ok, JSON.stringify(ok1));
   const rows = await imgs(pkgA);
   const url1 = rows[0]?.image_url ?? "";
   check("row stored with R2 public URL + secure key (photographer/package/uuid.webp)",
     url1.startsWith(PUB + "/") && new RegExp(`^packages/${phA.id}/${pkgA.id}/[0-9a-f-]{36}\\.webp$`).test(keyOf(url1)), url1);
   const h = await head(url1);
   check("object is publicly readable as image/webp", h.status === 200 && h.headers.get("content-type") === "image/webp", `${h.status} ${h.headers.get("content-type")}`);
+  const meta = await storedMeta(pkgA);
+  check("stored file is WebP re-encoded from the PNG", meta.format === "webp" && meta.width === 800 && meta.height === 600);
   r = await upload(ctxA, "package", pkgA.id, jpg, { type: "image/jpeg", name: "t.jpg" });
-  check("JPEG upload -> 201", r.status() === 201, r.status());
+  const capBody = await r.json();
+  check("second banner while one exists -> 409 and nothing stored", r.status() === 409 && (await imgs(pkgA)).length === 1 && (await listKeys(`packages/${phA.id}/`)).length === 1, `${r.status()} ${capBody.error}`);
+  await clear(pkgA);
+  r = await upload(ctxA, "package", pkgA.id, jpg, { type: "image/jpeg", name: "t.jpg" });
+  check("JPEG upload -> 201 once the slot is free", r.status() === 201, r.status());
+  await clear(pkgA);
   r = await upload(ctxA, "package", pkgA.id, webp, { type: "image/webp", name: "t.webp" });
   check("WebP upload -> 201", r.status() === 201, r.status());
-  const stored = Buffer.from(await (await fetch(url1)).arrayBuffer());
-  const meta = await sharp(stored).metadata();
-  check("stored file is WebP re-encoded from the PNG", meta.format === "webp" && meta.width === 800 && meta.height === 600);
+  await clear(pkgA);
   r = await upload(ctxA, "package", pkgA.id, big, { name: "big.png" });
-  const bigRow = (await imgs(pkgA)).at(-1);
-  const bigMeta = await sharp(Buffer.from(await (await fetch(bigRow.image_url)).arrayBuffer())).metadata();
+  const bigMeta = r.status() === 201 ? await storedMeta(pkgA) : {};
   check("large image downscaled to max 2400px", r.status() === 201 && Math.max(bigMeta.width, bigMeta.height) === 2400, `${r.status()} ${bigMeta.width}`);
-  check("sort order increments", (await imgs(pkgA)).map((x) => x.sort_order).join() === "0,1,2,3");
+  await clear(pkgA);
 
-  // ---- validation ----
+  // ---- validation (empty slot, so only validation can refuse) ----
   r = await upload(ctxA, "package", pkgA.id, Buffer.from("<?php echo 1; ?> not an image"), { type: "image/jpeg", name: "evil.jpg" });
   check("text file renamed .jpg with image/jpeg MIME -> 415", r.status() === 415, r.status());
   r = await upload(ctxA, "package", pkgA.id, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'), { type: "image/png", name: "x.png" });
@@ -134,11 +143,12 @@ try {
   check("truncated/corrupt PNG -> 415", r.status() === 415, r.status());
   r = await upload(ctxA, "package", pkgA.id, Buffer.alloc(0), { name: "empty.png" });
   check("empty file -> rejected (4xx)", r.status() >= 400 && r.status() < 500, r.status());
+  check("refused files stored nothing", (await imgs(pkgA)).length === 0 && (await listKeys(`packages/${phA.id}/`)).length === 0);
   r = await upload(ctxA, "package", pkgA.id, Buffer.concat([png, Buffer.from("<script>alert(1)</script>")]), { name: "poly.png" });
-  const poly = (await imgs(pkgA)).at(-1);
+  const poly = (await imgs(pkgA))[0];
   const polyBytes = r.status() === 201 ? Buffer.from(await (await fetch(poly.image_url)).arrayBuffer()) : Buffer.alloc(0);
   check("PNG with appended payload: stored copy is re-encoded WebP with payload gone", r.status() === 201 && !polyBytes.includes("<script>") && (await sharp(polyBytes).metadata()).format === "webp", r.status());
-  await dropExtra(pkgA, 4); // that last upload was a valid 5th image; drop it so later cases are not affected
+  await clear(pkgA);
 
   // ---- size limits (random bytes: incompressible, MIME claims PNG) ----
   const under = Buffer.concat([png, randomBytes(5 * 1024 * 1024 - png.length)]); // exactly 5 MB
@@ -148,26 +158,28 @@ try {
   check("5 MB + 1 byte -> 413", r.status() === 413, r.status());
   r = await upload(ctxA, "package", pkgA.id, over2, { name: "o2.png" });
   check("8 MB -> 413 (rejected from Content-Length)", r.status() === 413, r.status());
+  check("no row/object stored for oversize files", (await imgs(pkgA)).length === 0 && (await listKeys(`packages/${phA.id}/`)).length === 0, (await listKeys(`packages/${phA.id}/`)).length);
   r = await upload(ctxA, "package", pkgA.id, under, { name: "u.png" });
-  check("exactly 5 MB passes the size check (then fails content validation only if not an image)", r.status() === 201 || r.status() === 415 || r.status() === 409, r.status());
-  await dropExtra(pkgA, 4);
-  check("no row/object stored for oversize files", (await imgs(pkgA)).length === 4 && (await listKeys(`packages/${phA.id}/`)).length === 4, (await listKeys(`packages/${phA.id}/`)).length);
+  check("exactly 5 MB passes the size check (then content validation decides)", r.status() === 201 || r.status() === 415, r.status());
+  await clear(pkgA);
 
-  // ---- package image cap (3-5 rule) ----
-  r = await upload(ctxA, "package", pkgA.id, png);
-  check("5th package image accepted", r.status() === 201, r.status());
-  r = await upload(ctxA, "package", pkgA.id, png);
-  const capBody = await r.json();
-  check("6th package image -> 409 and nothing stored", r.status() === 409 && (await imgs(pkgA)).length === 5 && (await listKeys(`packages/${phA.id}/`)).length === 5, `${r.status()} ${capBody.error}`);
+  // ---- one-banner cap under concurrency ----
+  const race = await Promise.all(Array.from({ length: 3 }, () => upload(ctxA, "package", pkgA.id, png).then((x) => x.status())));
+  check("3 concurrent uploads to an empty package: exactly one stored, the others 409, no orphan object",
+    race.filter((s) => s === 201).length === 1 && race.filter((s) => s === 409).length === 2 && (await imgs(pkgA)).length === 1 && (await listKeys(`packages/${phA.id}/`)).length === 1, race.join());
   const results2 = await Promise.all(Array.from({ length: 3 }, () => upload(ctxA, "package", pkgB.id, png).then((x) => x.status())));
   check("(other photographer's package unaffected by A's context) rejected", results2.every((s) => s === 404), results2.join());
 
-  // ---- moderation: upload to a published package sends it back to review ----
+  // ---- live packages: the banner stays (0022: edits apply immediately, a live package keeps at least one image) ----
   const ctxB = await login(B.email);
-  for (let i = 0; i < 3; i++) await sql`insert into package_images (package_id, image_url, sort_order) values (${pkgB.id}, ${"https://x.test/b" + i}, ${i})`;
+  await sql`insert into package_images (package_id, image_url, sort_order) values (${pkgB.id}, ${"https://x.test/b0"}, 0)`;
   await sql`update packages set status = 'published' where id = ${pkgB.id}`;
   r = await upload(ctxB, "package", pkgB.id, png);
-  check("upload to published package -> 201 and status pending_review", r.status() === 201 && (await sql`select status from packages where id = ${pkgB.id}`)[0].status === "pending_review", r.status());
+  check("published package already has its banner -> 409, still published", r.status() === 409 && (await sql`select status from packages where id = ${pkgB.id}`)[0].status === "published", r.status());
+  const lastErr = await sql`delete from package_images where package_id = ${pkgB.id}`.then(() => "", (e) => e.message);
+  check("the only banner of a live package cannot be removed (DB)", /at least one image/.test(lastErr), lastErr);
+  await sql`update packages set status = 'draft' where id = ${pkgB.id}`;
+  await dropExtra(pkgB, 0);
   await sql`update packages set status = 'inactive' where id = ${pkgB.id}`;
   r = await upload(ctxB, "package", pkgB.id, png);
   check("upload to admin-deactivated package -> 403", r.status() === 403, r.status());
@@ -289,33 +301,40 @@ try {
   check("browser login", login2.ok());
   const page = await bctx.newPage();
   page.on("dialog", (d) => d.accept());
-  await page.goto(APP + "/photographer/services", { waitUntil: "networkidle" });
+  // The banner is managed in the package's Edit dialog: preview + Remove, or the upload control when the slot is empty.
   const tier = page.locator("div.border.border-line.p-4").filter({ has: page.getByText("Basic", { exact: true }) }).first();
-  check("package page shows upload control", (await tier.locator("input[type=file]").count()) === 1);
+  const openEdit = async () => {
+    await go(page, "/photographer/services");
+    await tier.locator("button:text-is('Edit')").click();
+    return page.locator("dialog[open]");
+  };
+  let dlg = await openEdit();
+  check("Edit dialog shows the banner with its Remove control", (await dlg.locator("button:text-is('Remove')").count()) === 1 && (await dlg.locator("img").count()) === 1);
   const victim = (await imgs(pkgA))[0];
   const victimKey = keyOf(victim.image_url);
-  await tier.locator("button:text-is('Remove')").first().click();
-  for (let i = 0; i < 40 && (await imgs(pkgA)).length === 5; i++) await page.waitForTimeout(250);
+  await dlg.locator("button:text-is('Remove')").click();
+  for (let i = 0; i < 40 && (await imgs(pkgA)).length === 1; i++) await page.waitForTimeout(250);
   await page.waitForTimeout(1500);
   const gone = await head(victim.image_url);
-  check("deletePackageImage removes the DB row and the R2 object", (await imgs(pkgA)).length === 4 && !(await listKeys(victimKey)).length && gone.status === 404, `${(await imgs(pkgA)).length} ${gone.status}`);
+  check("deletePackageImage removes the DB row and the R2 object", (await imgs(pkgA)).length === 0 && !(await listKeys(victimKey)).length && gone.status === 404, `${(await imgs(pkgA)).length} ${gone.status}`);
 
-  // UI upload through the file input
-  await page.goto(APP + "/photographer/services", { waitUntil: "networkidle" });
-  await tier.locator("input[type=file]").setInputFiles({ name: "ui.png", mimeType: "image/png", buffer: png });
-  for (let i = 0; i < 40 && (await imgs(pkgA)).length === 4; i++) await page.waitForTimeout(250);
-  check("upload through the form control stores a 5th image", (await imgs(pkgA)).length === 5);
-  await page.goto(APP + "/photographer/services", { waitUntil: "networkidle" });
-  await tier.locator("input[type=file]").setInputFiles({ name: "bad.png", mimeType: "image/png", buffer: Buffer.from("not an image at all") });
-  await page.waitForTimeout(600);
-  check("form control reports an error for a non-image", (await page.locator("[role=alert]").filter({ hasText: /bad\.png|JPEG|image/i }).count()) > 0);
+  // UI upload through the file input (slot now empty)
+  dlg = await openEdit();
+  await dlg.locator("input[type=file]").setInputFiles({ name: "ui.png", mimeType: "image/png", buffer: png });
+  for (let i = 0; i < 40 && (await imgs(pkgA)).length === 0; i++) await page.waitForTimeout(250);
+  check("upload through the form control stores the banner", (await imgs(pkgA)).length === 1);
+  await dropExtra(pkgA, 0);
+  dlg = await openEdit();
+  await dlg.locator("input[type=file]").setInputFiles({ name: "bad.png", mimeType: "image/png", buffer: Buffer.from("not an image at all") });
+  await page.waitForTimeout(1500);
+  check("form control reports an error for a non-image", (await page.locator("[role=alert]").filter({ hasText: /bad\.png|JPEG|image/i }).count()) > 0 && (await imgs(pkgA)).length === 0);
 
   // profile image removal through the real form (user D)
   const dctx = await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": `10.6.${tag % 250}.1` } });
   await dctx.request.post(APP + "/api/auth/login", { data: { email: D.email, password, portal: "photographer" } });
   const dpage = await dctx.newPage();
   dpage.on("dialog", (d) => d.accept());
-  await dpage.goto(APP + "/photographer/profile", { waitUntil: "networkidle" });
+  await go(dpage, "/photographer/profile");
   check("profile page shows 3 image previews with upload controls", (await dpage.locator("section img").count()) === 3 && (await dpage.locator("section input[type=file]").count()) === 3);
   check("previews point at the stored URLs", (await dpage.locator(`section img[src="${(await phRow(phD)).logo_url}"]`).count()) === 1);
   const doomed = await phRow(phD);
@@ -324,7 +343,7 @@ try {
   await bogus.locator("button").click();
   await dpage.waitForTimeout(1200);
   check("removeProfileImage: tampered slot rejected, nothing removed", (await phRow(phD)).banner_url === doomed.banner_url);
-  await dpage.goto(APP + "/photographer/profile", { waitUntil: "networkidle" });
+  await go(dpage, "/photographer/profile");
   await dpage.locator("form", { has: dpage.locator("input[name=slot][value=banner]") }).first().locator("button").click();
   for (let i = 0; i < 40 && (await phRow(phD)).banner_url; i++) await dpage.waitForTimeout(250);
   await dpage.waitForTimeout(1500);
@@ -334,7 +353,7 @@ try {
   const foreignKey = (await listKeys(`packages/${phA.id}/`))[0] ?? (await listKeys(`portfolio/${phA.id}/`))[0];
   check("(setup) found another photographer's object to protect", !!foreignKey);
   await sql`update photographers set logo_url = ${PUB + "/" + foreignKey} where id = ${phD.id}`;
-  await dpage.goto(APP + "/photographer/profile", { waitUntil: "networkidle" });
+  await go(dpage, "/photographer/profile");
   await dpage.locator("form", { has: dpage.locator("input[name=slot][value=logo]") }).first().locator("button").click();
   for (let i = 0; i < 40 && (await phRow(phD)).logo_url; i++) await dpage.waitForTimeout(250);
   await dpage.waitForTimeout(1500);
@@ -343,14 +362,17 @@ try {
   r = await pf(ctxD, "logo", png);
   check("replace never deletes an object owned by another photographer", r.status() === 201 && (await head(PUB + "/" + foreignKey)).status === 200);
   // UI upload through the profile form control
-  await dpage.goto(APP + "/photographer/profile", { waitUntil: "networkidle" });
+  await go(dpage, "/photographer/profile");
   await dpage.locator("section input[type=file]").nth(2).setInputFiles({ name: "ban.png", mimeType: "image/png", buffer: png });
   for (let i = 0; i < 40 && !(await phRow(phD)).banner_url; i++) await dpage.waitForTimeout(250);
   await dpage.waitForTimeout(800);
-  check("profile form upload stores the banner and the preview refreshes", !!(await phRow(phD)).banner_url && (await dpage.locator(`section img[src="${(await phRow(phD)).banner_url}"]`).count()) === 1);
+  const newBanner = (await phRow(phD)).banner_url;
+  let shown = 0;
+  for (let i = 0; i < 40 && !shown; i++) { await dpage.waitForTimeout(250); shown = newBanner ? await dpage.locator(`section img[src="${newBanner}"]`).count() : 0; }
+  check("profile form upload stores the banner and the preview refreshes", !!newBanner && shown === 1);
 
   // portfolio image delete
-  await page.goto(APP + "/photographer/portfolio", { waitUntil: "networkidle" });
+  await go(page, "/photographer/portfolio");
   const [uploaded] = await sql`select * from portfolio_images where segment_id = ${segA.id} and status <> 'inactive' and image_url like ${PUB + "%"} order by created_at limit 1`;
   const delBtn = page.locator("section").first().locator("form", { has: page.locator(`input[name=id][value="${uploaded.id}"]`) }).locator("button");
   await delBtn.click();
@@ -360,18 +382,19 @@ try {
 
   // deleteSegment / deletePackage purge their files
   const segKeys = await listKeys(`portfolio/${phA.id}/${segA2.id}/`);
-  await page.goto(APP + "/photographer/portfolio", { waitUntil: "networkidle" });
+  await go(page, "/photographer/portfolio");
   const secA2 = page.locator("section").filter({ has: page.getByRole("heading", { name: "SA2" }) });
   await secA2.locator("form", { has: page.locator("button:text-is('Delete')") }).first().locator("button").click();
   for (let i = 0; i < 40 && (await sql`select 1 from portfolio_segments where id = ${segA2.id}`).length; i++) await page.waitForTimeout(250);
   await page.waitForTimeout(1500);
   check("deleteSegment purges its R2 files", segKeys.length === 1 && !(await sql`select 1 from portfolio_segments where id = ${segA2.id}`).length && (await listKeys(`portfolio/${phA.id}/${segA2.id}/`)).length === 0, `${segKeys.length}`);
+  check("(setup) banner for the package-delete case", (await upload(ctxA, "package", pkgA.id, png)).status() === 201);
   const pkgKeys = await listKeys(`packages/${phA.id}/${pkgA.id}/`);
-  await page.goto(APP + "/photographer/services", { waitUntil: "networkidle" });
+  await go(page, "/photographer/services");
   await tier.locator("form", { has: page.locator("button:text-is('Delete')") }).first().locator("button").click();
   for (let i = 0; i < 40 && (await sql`select 1 from packages where id = ${pkgA.id}`).length; i++) await page.waitForTimeout(250);
   await page.waitForTimeout(1500);
-  check("deletePackage purges all its R2 files", pkgKeys.length === 5 && (await listKeys(`packages/${phA.id}/`)).length === 0, `${pkgKeys.length} -> ${(await listKeys(`packages/${phA.id}/`)).length}`);
+  check("deletePackage purges its R2 banner", pkgKeys.length === 1 && (await listKeys(`packages/${phA.id}/`)).length === 0, `${pkgKeys.length} -> ${(await listKeys(`packages/${phA.id}/`)).length}`);
 } catch (e) {
   console.error(e);
   results.push(false);

@@ -10,7 +10,7 @@ import { PackageCard } from "@/components/PackageCard";
 import { Photo } from "@/components/Photo";
 import { PhotographerCard } from "@/components/PhotographerCard";
 import { readFilters, type SP } from "@/components/Listing";
-import { getBanner, getFeaturedPhotographers, getFilterOptions, getHiddenSections, getLocationStrip, getServiceShowcase, getStatesWithCounts, type Filters } from "@/lib/public";
+import { getBanner, getFeaturedPhotographers, getFilterOptions, getHiddenSections, getLinkableServices, getLocationStrip, getServiceShowcase, getStatesWithCounts, type Filters } from "@/lib/public";
 import type { HomeSectionKey } from "@/lib/home-sections";
 import { andList, isFiltered, pageMetadata, shareImage } from "@/lib/seo";
 
@@ -34,61 +34,48 @@ export async function generateMetadata({ searchParams }: PageProps<"/">): Promis
 // Order: header, banner, filters, one section per service, Browse States,
 // Become a Photographer, Browse Services, footer (header/footer come from the site layout).
 export default function Home({ searchParams }: PageProps<"/">) {
+  // No <Suspense> around the sections: everything they read is cached, so they render straight into the prerendered
+  // shell. (Boundaries here were outlined into script-revealed segments that appeared one by one and shifted the page.)
+  // Only request data (the filters in ?query) streams, inside the filter bar and the package sections.
   return (
     <>
       <JsonLd data={homeJsonLd()} />
-      <Suspense fallback={<div className="h-[380px] bg-ink sm:h-[480px]" />}>
-        {/* The page keeps one h1 even when the admin hides the banner. */}
-        <Show k="banner" fallback={<h1 className="container-page heading-page pt-10">{HERO_FALLBACK_H1}</h1>}><Hero /></Show>
-      </Suspense>
+      {/* The page keeps one h1 even when the admin hides the banner. */}
+      <Show k="banner" fallback={<h1 className="container-page heading-page pt-10">{HERO_FALLBACK_H1}</h1>}><Hero /></Show>
 
-      <Suspense>
-        <Show k="filters">
-          <section id="filters" className="container-page relative z-10 -mt-8 px-4 sm:px-10">
-            <Suspense fallback={<FiltersFallback action="/#filters" />}>
-              <FiltersBar action="/#filters" searchParams={searchParams} />
-            </Suspense>
-          </section>
-        </Show>
-      </Suspense>
+      <Show k="filters">
+        <section id="filters" className="container-page relative z-10 -mt-8 px-4 sm:px-10">
+          <Suspense fallback={<FiltersFallback action="/#filters" />}>
+            <FiltersBar action="/#filters" searchParams={searchParams} />
+          </Suspense>
+        </section>
+      </Show>
 
-      <Suspense>
-        <Show k="cities"><Cities /></Show>
-      </Suspense>
+      <Show k="cities"><Cities /></Show>
 
-      <Suspense>
-        <Show k="packages"><ServiceSections searchParams={searchParams} /></Show>
-      </Suspense>
+      {/* Fallback = the unfiltered sections (fully cached, so prerendered). A visit without filters sees no swap and
+          the sections below never shift; a filtered visit swaps in the filtered packages. */}
+      <Show k="packages"><Suspense fallback={<ServiceSectionList filters={{}} />}><ServiceSections searchParams={searchParams} /></Suspense></Show>
 
-      <Suspense>
-        <Show k="featured"><Featured /></Show>
-      </Suspense>
+      <Show k="featured"><Featured /></Show>
 
-      <Suspense>
-        <Show k="states"><States /></Show>
-      </Suspense>
+      <Show k="states"><States /></Show>
 
-      <Suspense>
-        <Show k="join">
-          <section className="container-page pt-16">
-            <div className="flex flex-col items-start justify-between gap-4 rounded-3xl bg-brand-soft p-8 sm:flex-row sm:items-center sm:p-10">
-              <div>
-                <h2 className="text-xl font-bold sm:text-2xl">Shoot on a smartphone? Join as a photographer.</h2>
-                <p className="mt-1 text-muted">Create your profile, list packages and get enquiries on WhatsApp.</p>
-              </div>
-              <Link href="/photographer/register" className="btn-primary shrink-0">Become a Photographer</Link>
+      <Show k="join">
+        <section className="container-page pt-16">
+          <div className="flex flex-col items-start justify-between gap-4 rounded-3xl bg-brand-soft p-8 sm:flex-row sm:items-center sm:p-10">
+            <div>
+              <h2 className="text-xl font-bold sm:text-2xl">Shoot on a smartphone? Join as a photographer.</h2>
+              <p className="mt-1 text-muted">Create your profile, list packages and get enquiries on WhatsApp.</p>
             </div>
-          </section>
-        </Show>
-      </Suspense>
+            <Link href="/photographer/register" className="btn-primary shrink-0">Become a Photographer</Link>
+          </div>
+        </section>
+      </Show>
 
-      <Suspense>
-        <Show k="services"><Services /></Show>
-      </Suspense>
+      <Show k="services"><Services /></Show>
 
-      <Suspense>
-        <Show k="faq"><Faq /></Show>
-      </Suspense>
+      <Show k="faq"><Faq /></Show>
     </>
   );
 }
@@ -102,10 +89,10 @@ async function Hero() {
   const b = await getBanner();
   const content = (
     <>
-      <Photo src={b?.imageUrl} alt={b?.heading ?? "PhonePhotography banner"} className={`h-[380px] sm:h-[480px] ${b?.imageUrl ? "" : "!bg-ink"}`} priority />
-      <div className="absolute inset-0 bg-gradient-to-t -scrim/60 -scrim/10 to-transparent">
+      <Photo wide src={b?.imageUrl} alt={b?.heading ?? "PhonePhotography banner"} className={`h-[380px] sm:h-[480px] ${b?.imageUrl ? "" : "!bg-ink"}`} priority />
+      <div className="absolute inset-0 bg-gradient-to-t from-scrim/60 via-scrim/10 to-transparent">
         <div className="container-page flex h-full flex-col justify-end pb-14 sm:pb-16">
-          <h1 className="text-3xl font-extrabold leading-tight tracking-tight text-on-brand sm:whitespace-nowrap sm:text-5xl">{b?.heading || HERO_TITLE}</h1>
+          <h1 className="text-3xl font-extrabold leading-tight tracking-tight text-on-brand text-balance sm:text-5xl">{b?.heading || HERO_TITLE}</h1>
           <p className="mt-3 max-w-xl text-on-brand/90 sm:text-lg">{b?.description || HERO_TEXT}</p>
         </div>
       </div>
@@ -130,14 +117,17 @@ async function Cities() {
 
 // One section per service the admin marked "show on home": 4 packages (1 Basic, 2 Standard, 1 Premium) from different photographers. The filter bar applies to all.
 async function ServiceSections({ searchParams }: { searchParams: SP }) {
-  const [{ page, ...f }, { services }] = await Promise.all([readFilters(searchParams), getFilterOptions()]);
+  const { page, ...f } = await readFilters(searchParams);
   void page;
-  const shown = f.service ? services.filter((s) => s.slug === f.service) : services.filter((s) => s.showOnHome);
-  return shown.map((s) => (
-    <Suspense key={s.slug} fallback={<div className="container-page pt-12 text-sm text-muted">Loading {s.name} packages…</div>}>
-      <ServiceSection name={s.name} slug={s.slug} filters={f} />
-    </Suspense>
-  ));
+  return <ServiceSectionList filters={f} />;
+}
+
+// No per-section boundaries: every read is cached, and boundaries in the prerendered shell get outlined into
+// script-revealed segments that pop in late and shift the page.
+async function ServiceSectionList({ filters }: { filters: Filters }) {
+  const { services } = await getFilterOptions();
+  const shown = filters.service ? services.filter((s) => s.slug === filters.service) : services.filter((s) => s.showOnHome);
+  return shown.map((s) => <ServiceSection key={s.slug} name={s.name} slug={s.slug} filters={filters} />);
 }
 
 async function ServiceSection({ name, slug, filters }: { name: string; slug: string; filters: Filters }) {
@@ -187,7 +177,7 @@ async function States() {
 }
 
 async function Services() {
-  const { services } = await getFilterOptions();
+  const services = await getLinkableServices();
   if (!services.length) return null;
   return (
     <section className="container-page pt-16">

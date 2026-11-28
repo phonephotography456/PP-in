@@ -118,7 +118,7 @@ function Tier({ svc, level, pkg }: { svc: Svc; level: string; pkg?: Pkg }) {
         <div className="mt-3 flex flex-wrap items-start gap-2">
           {(pkg.status === "draft" || pkg.status === "rejected") && <Act action={movePackage} fields={{ id: pkg.id, move: "submit" }} label="Submit for review" variant="primary" />}
           {pkg.status === "pending_review" && <Act action={movePackage} fields={{ id: pkg.id, move: "withdraw" }} label="Withdraw" />}
-          <Act action={deletePackage} fields={{ id: pkg.id }} label="Delete" variant="danger" confirm={`Delete your ${cap(level)} package for ${svc.name}?\n\nThis will also permanently delete the banner image and ALL customer reviews associated with this package. This cannot be undone.`} />
+          <Act action={deletePackage} fields={{ id: pkg.id }} label="Delete" variant="danger" confirm={`Delete your ${cap(level)} package for ${svc.name}?\n\nThis will also permanently delete its banner image. This cannot be undone. Packages with customer reviews cannot be deleted.`} />
         </div>
       )}
       {!locked && <div className="mt-3"><Modal label="Edit" title={`Edit ${cap(level)} package`} subtitle={svc.name}><PackageImages pkg={pkg} /><PackageForm svc={svc} level={level} pkg={pkg} /></Modal></div>}

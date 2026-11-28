@@ -7,11 +7,12 @@ import type { PhotographerCardData } from "@/lib/public";
 
 // `service` (slug): the service the visitor filtered by, opened first on the profile.
 // Cover + overlapping logo, service chips, location, Call / WhatsApp. Whole card links to the profile.
-export function PhotographerCard({ p, service, viewServices = false }: { p: PhotographerCardData; service?: string; viewServices?: boolean }) {
+// `priority`: first card of a listing (usually the largest image above the fold) loads eagerly at high priority.
+export function PhotographerCard({ p, service, viewServices = false, priority = false }: { p: PhotographerCardData; service?: string; viewServices?: boolean; priority?: boolean }) {
   const href = service ? serviceHref(p.slug, service) : `/photographers/p/${p.slug}`;
   return (
     <div className="group relative flex flex-col overflow-hidden rounded-2xl border border-line bg-canvas transition hover:border-ink shadow-[0_2px_12px_rgba(0,0,0,0.06)] hover:shadow-[0_4px_16px_rgba(0,0,0,0.09)]">
-      <Photo src={p.cover} alt={`${p.name} cover`} className="aspect-[16/9]" />
+      <Photo src={p.cover} alt={`${p.name} cover`} className="aspect-[16/9]" priority={priority} />
       <div className="flex flex-1 flex-col px-5 pb-5">
         <Photo src={p.logo} alt={`${p.name} logo`} className="-mt-9 h-[72px] w-[72px] rounded-full border-4 border-canvas" />
         <h3 className="mt-3 text-lg font-bold leading-snug">

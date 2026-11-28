@@ -2,6 +2,7 @@ import Link from "next/link";
 import { PackageCard } from "./PackageCard";
 import { PhotographerCard } from "./PhotographerCard";
 import { PAGE_SIZE, listPhotographers, searchPackages, type Filters } from "@/lib/public";
+import { isFiltered } from "@/lib/seo";
 
 export type SP = Promise<Record<string, string | string[] | undefined>>;
 export const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
@@ -35,7 +36,7 @@ function pageHref(basePath: string, query: Record<string, string | undefined>, n
   return qs ? `${basePath}?${qs}` : basePath;
 }
 
-function Pagination({ basePath, query, page, total }: { basePath: string; query: Record<string, string | undefined>; page: number; total: number }) {
+export function Pagination({ basePath, query, page, total }: { basePath: string; query: Record<string, string | undefined>; page: number; total: number }) {
   const pages = Math.ceil(total / PAGE_SIZE);
   if (pages <= 1) return null;
   const cls = (on: boolean) => `grid h-9 min-w-9 place-items-center rounded-md border px-3 text-sm font-semibold ${on ? "border-ink bg-ink text-on-brand" : "border-line hover:border-ink"}`;
@@ -50,10 +51,19 @@ function Pagination({ basePath, query, page, total }: { basePath: string; query:
   );
 }
 
-/** Paginated package grid for search / service pages. Filters come from the URL. */
-export async function PackageResults({ searchParams, basePath = "/search", force, inline = false }: { searchParams: SP; basePath?: string; force?: Filters; inline?: boolean }) {
-  const { page, ...f } = await readFilters(searchParams, force);
-  const { items, total } = await searchPackages(f, { page });
+/** Landing pages: price="lp" in the URL means "this page's own budget" (exact bounds are never taken from the URL). */
+export const PAGE_BUDGET = "lp";
+
+/**
+ * Paginated package grid for search / service / landing pages. Filters come from the URL. `defaults` (landing pages)
+ * apply until the visitor changes a filter; null = the page's filters match nothing (inactive master data).
+ */
+export async function PackageResults({ searchParams, basePath = "/search", force, defaults, inline = false }: { searchParams: SP; basePath?: string; force?: Filters; defaults?: Filters | null; inline?: boolean }) {
+  const { page, ...url } = await readFilters(searchParams, force);
+  const custom = defaults === undefined || isFiltered(url);
+  let f: Filters | null = custom ? url : defaults;
+  if (f && defaults && f.price === PAGE_BUDGET) f = { ...f, price: undefined, minPrice: defaults.minPrice, maxPrice: defaults.maxPrice };
+  const { items, total } = f ? await searchPackages(f, { page }) : { items: [], total: 0 };
   if (!items.length) {
     return (
       <div className={inline ? "py-10" : "container-page py-16"}>
@@ -61,7 +71,8 @@ export async function PackageResults({ searchParams, basePath = "/search", force
       </div>
     );
   }
-  const query: Record<string, string | undefined> = { ...f };
+  // Pagination keeps the visitor's own URL filters only (a landing page's defaults stay implicit).
+  const query: Record<string, string | undefined> = custom ? Object.fromEntries(Object.entries(url).filter((e): e is [string, string] => typeof e[1] === "string")) : {};
   if (force?.service) delete query.service;
   return (
     <section className={inline ? "" : "container-page pt-10"}>
@@ -80,7 +91,7 @@ export async function PhotographerResults({ filters, searchParams, basePath }: {
   return (
     <>
       <p className="text-sm text-muted">{total} {total === 1 ? "photographer" : "photographers"}</p>
-      <div className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{items.map((p) => <PhotographerCard key={p.slug} p={p} service={filters.service} />)}</div>
+      <div className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{items.map((p, i) => <PhotographerCard key={p.slug} p={p} service={filters.service} priority={i === 0} />)}</div>
       <Pagination basePath={basePath} query={{}} page={page} total={total} />
     </>
   );

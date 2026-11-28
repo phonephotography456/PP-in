@@ -54,3 +54,8 @@ export const userRoleEnum = pgEnum("user_role", [
   "customer",
   "admin",
 ]);
+
+export const contentStatusEnum = pgEnum("content_status", [
+  "draft",
+  "published",
+]);

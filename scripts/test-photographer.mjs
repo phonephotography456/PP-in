@@ -35,7 +35,7 @@ try {
     const [s1] = await tx`insert into services (name, slug) values ('S1', ${"s1-" + randomUUID().slice(0, 6)}) returning id`;
     const [sOff] = await tx`insert into services (name, slug, status) values ('SOff', ${"so-" + randomUUID().slice(0, 6)}, 'inactive') returning id`;
     for (const ph of [A, B, C, D, E]) await tx`insert into photographer_services (photographer_id, service_id) values (${ph.id}, ${s1.id})`;
-    const [bPkg] = await tx`insert into packages (photographer_id, service_id, level, name, price) values (${B.id}, ${s1.id}, 'basic', 'B basic', 100) returning id`;
+    const [bPkg] = await tx`insert into packages (photographer_id, service_id, level, name, price) values (${B.id}, ${s1.id}, 'basic', 'B basic', 2500) returning id`;
     const [bSeg] = await tx`insert into portfolio_segments (photographer_id, name, slug) values (${B.id}, 'Bseg', 'bseg') returning id`;
 
     // ---------- ownership ----------
@@ -44,7 +44,7 @@ try {
     check("A cannot read B's draft package", (await tx`select id from packages where id = ${bPkg.id}`).length === 0);
     check("A cannot update B's package", (await tx`update packages set name = 'hax' where id = ${bPkg.id} returning id`).length === 0);
     check("A cannot delete B's package", (await tx`delete from packages where id = ${bPkg.id} returning id`).length === 0);
-    check("A cannot insert package for B", !!(await throws(tx, () => tx`insert into packages (photographer_id, service_id, level, name, price) values (${B.id}, ${s1.id}, 'standard', 'x', 5)`)));
+    check("A cannot insert package for B", !!(await throws(tx, () => tx`insert into packages (photographer_id, service_id, level, name, price) values (${B.id}, ${s1.id}, 'standard', 'x', 2500)`)));
     check("A cannot create segment for B", !!(await throws(tx, () => tx`insert into portfolio_segments (photographer_id, name, slug) values (${B.id}, 'x', 'x')`)));
     check("A cannot add image to B's segment", !!(await throws(tx, () => tx`insert into portfolio_images (segment_id, image_url) values (${bSeg.id}, 'https://x.test/a.jpg')`)));
     check("A cannot change own status", (await throws(tx, () => tx`update photographers set status = 'inactive' where id = ${A.id}`))?.code === "42501");
@@ -54,12 +54,12 @@ try {
     // ---------- packages: tiers, uniqueness, incomplete tiers ----------
     const [aBasic] = await tx`insert into packages (photographer_id, service_id, level, name, price) values (${A.id}, ${s1.id}, 'basic', 'A basic', 5000) returning id, status`;
     check("incomplete tiers: only Basic saved", aBasic.status === "draft" && (await tx`select 1 from packages where photographer_id = ${A.id}`).length === 1);
-    const dup = await throws(tx, () => tx`insert into packages (photographer_id, service_id, level, name, price) values (${A.id}, ${s1.id}, 'basic', 'dup', 5)`);
+    const dup = await throws(tx, () => tx`insert into packages (photographer_id, service_id, level, name, price) values (${A.id}, ${s1.id}, 'basic', 'dup', 2500)`);
     check("second Basic for same service rejected (23505)", dup?.code === "23505");
     const [aStd] = await tx`insert into packages (photographer_id, service_id, level, name, price) values (${A.id}, ${s1.id}, 'standard', 'A std', 8000) returning id`;
     check("Standard tier added independently", !!aStd);
-    check("insert as published rejected", (await throws(tx, () => tx`insert into packages (photographer_id, service_id, level, name, price, status) values (${A.id}, ${s1.id}, 'premium', 'p', 9, 'published')`))?.code === "42501");
-    check("insert for service not owned/selected rejected", !!(await throws(tx, () => tx`insert into packages (photographer_id, service_id, level, name, price) values (${A.id}, ${sOff.id}, 'premium', 'p', 9)`)));
+    check("insert as published rejected", (await throws(tx, () => tx`insert into packages (photographer_id, service_id, level, name, price, status) values (${A.id}, ${s1.id}, 'premium', 'p', 2500, 'published')`))?.code === "42501");
+    check("insert for service not owned/selected rejected", !!(await throws(tx, () => tx`insert into packages (photographer_id, service_id, level, name, price) values (${A.id}, ${sOff.id}, 'premium', 'p', 2500)`)));
     check("price 0 rejected", !!(await throws(tx, () => tx`update packages set price = 0 where id = ${aBasic.id}`)));
 
     // ---------- moderation workflow ----------
@@ -119,7 +119,7 @@ try {
     await tx`update services set status = 'inactive' where id = ${s1.id}`;
     await as(A.uid);
     check("existing packages/service link survive service deactivation", (await tx`select 1 from packages where photographer_id = ${A.id}`).length === 2 && (await tx`select 1 from photographer_services where photographer_id = ${A.id}`).length === 1);
-    check("cannot create new package under inactive service", !!(await throws(tx, () => tx`insert into packages (photographer_id, service_id, level, name, price) values (${A.id}, ${s1.id}, 'premium', 'n', 9)`)));
+    check("cannot create new package under inactive service", !!(await throws(tx, () => tx`insert into packages (photographer_id, service_id, level, name, price) values (${A.id}, ${s1.id}, 'premium', 'n', 2500)`)));
     check("can still edit existing package under inactive service", (await tx`update packages set price = 5100 where id = ${aStd.id} returning id`).length === 1);
     await reset();
 
@@ -130,7 +130,7 @@ try {
     // (s1 is inactive now) reactivate to test remaining paths
     await tx`update services set status = 'active' where id = ${s1.id}`;
     await as(C.uid);
-    const [cp2] = await tx`insert into packages (photographer_id, service_id, level, name, price) values (${C.id}, ${s1.id}, 'basic', 'C', 5) returning id`;
+    const [cp2] = await tx`insert into packages (photographer_id, service_id, level, name, price) values (${C.id}, ${s1.id}, 'basic', 'C', 2500) returning id`;
     check("pending photographer may draft", !!cp2);
     await reset();
     await anon();
@@ -138,7 +138,7 @@ try {
     await reset();
     for (const [label, X] of [["rejected", D], ["inactive", E]]) {
       await as(X.uid);
-      check(`${label} photographer cannot insert package`, (await throws(tx, () => tx`insert into packages (photographer_id, service_id, level, name, price) values (${X.id}, ${s1.id}, 'basic', 'x', 5)`))?.code === "42501");
+      check(`${label} photographer cannot insert package`, (await throws(tx, () => tx`insert into packages (photographer_id, service_id, level, name, price) values (${X.id}, ${s1.id}, 'basic', 'x', 2500)`))?.code === "42501");
       check(`${label} photographer cannot add segment`, (await throws(tx, () => tx`insert into portfolio_segments (photographer_id, name, slug) values (${X.id}, 'x', 'x')`))?.code === "42501");
       check(`${label} photographer cannot self-approve`, (await throws(tx, () => tx`update photographers set status = 'approved' where id = ${X.id}`))?.code === "42501");
       await reset();

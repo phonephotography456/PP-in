@@ -17,7 +17,7 @@ export function PanelShell({ title, items, logout, children }: { title: string; 
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 lg:flex-col">
           {items.map((i) => {
-            const on = path === i.href;
+            const on = path === i.href || path.startsWith(`${i.href}/`);
             return (
               <Link key={i.href} href={i.href} className={`shrink-0 rounded-xl px-3.5 py-2.5 text-sm font-semibold ${on ? "bg-brand-soft text-brand" : "text-ink hover:bg-surface"}`}>
                 {i.label}

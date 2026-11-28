@@ -168,6 +168,16 @@ async function httpTests() {
   for (const l of hubLinks) if ((await get(l)).status !== 200) hubBad.push(l);
   check(`/services hub links ${hubLinks.length} service pages, all HTTP 200`, hubLinks.length > 0 && !hubBad.length, hubBad.join());
 
+  // Header/footer menus, homepage strips and hubs link only indexable service/location pages (checked on whatever
+  // data the build cached: e.g. an active service with no published package, or a curated city with no listings).
+  const linked = new Set();
+  for (const path of ["/", "/services", "/locations", "/about-us"]) {
+    for (const x of (await get(path, "Mozilla/5.0")).html.matchAll(/href="(\/(?:services|photographers)\/[^"?#]+)"/g)) if (!x[1].startsWith("/photographers/p/")) linked.add(x[1]);
+  }
+  const toNoindex = [];
+  for (const l of linked) if (meta((await get(l)).html).robots !== "index, follow") toNoindex.push(l);
+  check(`nav/hub links (${linked.size}) all point at indexable pages`, linked.size > 0 && !toNoindex.length, toNoindex.join(", "));
+
   // ---- robots.txt
   const robots = (await get("/robots.txt")).html;
   check("robots.txt: allows /, disallows admin/panel/auth/api, lists sitemap", /User-Agent: \*\s+Allow: \//.test(robots) && ["/admin", "/photographer/", "/reviewer/", "/login", "/api/"].every((d) => robots.includes(`Disallow: ${d}\n`)) && robots.includes(`Sitemap: ${ORIGIN}/sitemap.xml`), robots);
@@ -289,6 +299,35 @@ async function jsonLdTests() {
   }
 }
 
+// Sitemap reacts to real edits: package/profile changes move <lastmod>; unpublished or pending content drops out.
+async function sitemapFreshnessTests() {
+  const ci = `/photographers/${T}-state/${T}-city`, wed = `${T}-wedding`, p = (k) => `/photographers/p/${ids[k]}`;
+  const read = async () => {
+    const xml = (await get("/sitemap.xml")).html;
+    const urls = new Map(xml.split("<url>").slice(1).map((u) => [u.match(/<loc>([^<]*)<\/loc>/)?.[1].slice(ORIGIN.length) || "/", Date.parse(u.match(/<lastmod>([^<]*)<\/lastmod>/)?.[1] ?? "")]));
+    return urls;
+  };
+  const before = await read();
+  await new Promise((r) => setTimeout(r, 1100)); // timestamps must be able to move forward
+  await sql`update packages set short_description = ${"Edited " + T} where name = ${`pkgA${T}`}`;
+  let after = await read();
+  for (const path of [p("A"), ci, `${ci}/${wed}`, `/services/${wed}`]) check(`sitemap lastmod advances after a package edit: ${path.replaceAll(T, "…")}`, after.get(path) > before.get(path), `${before.get(path)} -> ${after.get(path)}`);
+  check("sitemap lastmod of other profiles unchanged by that edit", after.get(p("F")) === before.get(p("F")));
+  await new Promise((r) => setTimeout(r, 1100));
+  await sql`update photographers set about = ${"Edited about " + T} where slug = ${ids.A}`;
+  const afterProfile = await read();
+  check("sitemap lastmod advances after a profile edit", afterProfile.get(p("A")) > after.get(p("A")), `${after.get(p("A"))} -> ${afterProfile.get(p("A"))}`);
+
+  await sql`update packages set status = 'draft' where name = ${`pkgF${T}`}`; // F's only package unpublished
+  await sql`update photographers set status = 'pending' where slug = ${ids.G}`; // G back to pending
+  after = await read();
+  check("sitemap drops a profile whose only package was unpublished", before.has(p("F")) && !after.has(p("F")));
+  check("sitemap drops a profile that is no longer approved", before.has(p("G")) && !after.has(p("G")));
+  check("sitemap keeps listing pages that still have eligible content", after.has(ci) && after.has(`${ci}/${wed}`));
+  const xml = (await get("/sitemap.xml")).html;
+  check("sitemap: no empty city, inactive city or draft-only service", ![`/${T}-empty`, `/${T}-off`, `/services/${T}-draftonly`, `/${T}-state/${T}-draftonly`].some((x) => xml.includes(x + "<")));
+}
+
 async function browserTests() {
   if (!process.env.PW_DIR) return console.log("SKIP  browser tests (set PW_DIR to a playwright-core install)");
   const { chromium } = createRequire(import.meta.url)(process.env.PW_DIR);
@@ -324,6 +363,7 @@ try {
   for (let i = 0; i < 60; i++) { try { await fetch(APP); break; } catch { await new Promise((r) => setTimeout(r, 1000)); } }
   await httpTests();
   await jsonLdTests();
+  await sitemapFreshnessTests(); // mutates fixtures: keep after the read-only checks
   await browserTests();
 } catch (e) {
   console.error("ERROR", e);

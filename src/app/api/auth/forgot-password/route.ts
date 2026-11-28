@@ -6,7 +6,7 @@ export async function POST(req: Request) {
   const addr = email((await body(req)).email);
   if (!addr) return fail("Enter a valid email.");
 
-  const rl = limited(req, "forgot", addr);
+  const rl = await limited(req, "forgot", addr);
   if (rl) return rl;
 
   const supabase = await createClient();

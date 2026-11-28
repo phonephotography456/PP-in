@@ -1,0 +1,163 @@
+// Direct-database attack matrix: what anon / customer / photographer / admin can do when they bypass the app and talk to
+// Postgres the way PostgREST does (SET ROLE anon|authenticated + request.jwt.claims). One transaction, always rolled back;
+// all fixtures are created inside it, so no existing data is read or changed.
+//   node scripts/test-rls.mjs
+import { config } from "dotenv";
+import postgres from "postgres";
+
+config({ path: ".env.local", quiet: true });
+const sql = postgres(process.env.DATABASE_URL, { max: 1, prepare: false, onnotice: () => {} });
+class Rollback extends Error {}
+let failed = 0;
+const check = (name, ok, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${extra ? " – " + extra : ""}`); if (!ok) failed++; };
+
+try {
+  await sql.begin(async (tx) => {
+    const attempt = async (q) => {
+      await tx`savepoint s`;
+      try { const r = await q(); await tx`release savepoint s`; return { rows: r.count ?? r.length }; }
+      catch (e) { await tx`rollback to savepoint s`; return { err: e.message }; }
+    };
+    const as = async (uid) => {
+      await tx`reset role`;
+      await tx`select set_config('request.jwt.claims', ${uid ? JSON.stringify({ sub: uid, role: "authenticated" }) : ""}, true)`;
+      await tx.unsafe(uid ? "set local role authenticated" : "set local role anon");
+    };
+    // `expect`: when given, the refusal must be this error (not some unrelated failure).
+    const denied = async (name, q, expect) => { const r = await attempt(q); check(name, expect ? expect.test(r.err ?? "") : !!r.err || r.rows === 0, r.err ?? `affected ${r.rows}`); };
+    const allowed = async (name, q) => { const r = await attempt(q); check(name, !r.err && r.rows > 0, r.err ?? `affected ${r.rows}`); };
+
+    // ---- fixtures (as postgres) ----
+    const user = async (email, role, meta = {}) => (await tx`insert into auth.users (id, email, raw_app_meta_data, raw_user_meta_data) values (gen_random_uuid(), ${email}, ${tx.json({ role })}, ${tx.json(meta)}) returning id`)[0].id;
+    const admin = await user("rls-admin@test.invalid", "admin");
+    const cust = await user("rls-cust@test.invalid", "customer", { full_name: "Cust" });
+    const uA = await user("rls-a@test.invalid", "photographer");
+    const uB = await user("rls-b@test.invalid", "photographer");
+    const [svc] = await tx`insert into services (name, slug) values ('RLS Svc', 'rls-svc-zz') returning id`;
+    const [off] = await tx`insert into services (name, slug, status) values ('RLS Off', 'rls-off-zz', 'inactive') returning id`;
+    const ph = async (u, slug, status) => (await tx`insert into photographers (user_id, business_name, slug, status, email, phone) values (${u}, ${slug}, ${slug}, ${status}, ${slug + "@test.invalid"}, '+910000000000') returning id`)[0].id;
+    const A = await ph(uA, "rls-a-zz", "approved");
+    const B = await ph(uB, "rls-b-zz", "approved");
+    const uP = await user("rls-p@test.invalid", "photographer");
+    const P = await ph(uP, "rls-p-zz", "pending");
+    for (const p of [A, B]) await tx`insert into photographer_services (photographer_id, service_id) values (${p}, ${svc.id})`;
+    const pkg = async (p, level, status) => {
+      const [r] = await tx`insert into packages (photographer_id, service_id, level, name, price, base_price, offer_price, inclusions, status) values (${p}, ${svc.id}, ${level}, ${level}, 2500, 3000, 2500, 'x', 'draft') returning id`;
+      await tx`insert into package_images (package_id, image_url) values (${r.id}, 'https://example.invalid/x.webp')`;
+      if (status !== "draft") await tx`update packages set status = ${status} where id = ${r.id}`;
+      return r.id;
+    };
+    const aPub = await pkg(A, "basic", "published");
+    const aDraft = await pkg(A, "standard", "draft");
+    const aInactive = await pkg(A, "premium", "inactive");
+    const bPub = await pkg(B, "basic", "published");
+    const [segA] = await tx`insert into portfolio_segments (photographer_id, name, slug) values (${A}, 'S', 's') returning id`;
+    const [imgA] = await tx`insert into portfolio_images (segment_id, image_url, status) values (${segA.id}, 'https://example.invalid/p.webp', 'pending_review') returning id`;
+    const [segB] = await tx`insert into portfolio_segments (photographer_id, name, slug) values (${B}, 'S', 's') returning id`;
+    const [revPending] = await tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${cust}, ${B}, ${svc.id}, ${bPub}, 1, 'pending') returning id`;
+    const cust2 = await user("rls-cust2@test.invalid", "customer", { full_name: "Cust2" });
+    const [revApprovedB] = await tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${cust2}, ${B}, ${svc.id}, ${bPub}, 2, 'approved') returning id`;
+    // Review-history fixtures: photographer A, second service, one published package per review state.
+    const [svcR] = await tx`insert into services (name, slug) values ('RLS Rev', 'rls-rev-zz') returning id`;
+    await tx`insert into photographer_services (photographer_id, service_id) values (${A}, ${svcR.id})`;
+    const rpkg = async (level, reviewStatus) => {
+      const [r] = await tx`insert into packages (photographer_id, service_id, level, name, price, base_price, offer_price, inclusions, status) values (${A}, ${svcR.id}, ${level}, ${level}, 2500, 3000, 2500, 'x', 'draft') returning id`;
+      await tx`insert into package_images (package_id, image_url) values (${r.id}, 'https://example.invalid/r.webp')`;
+      await tx`update packages set status = 'published' where id = ${r.id}`;
+      await tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${cust}, ${A}, ${svcR.id}, ${r.id}, 1, ${reviewStatus})`;
+      return r.id;
+    };
+    const rApproved = await rpkg("basic", "approved");
+    const rPending = await rpkg("standard", "pending");
+    const rRejected = await rpkg("premium", "rejected");
+
+    // ---- anon ----
+    await as(null);
+    check("anon: pending photographer hidden", (await tx`select 1 from photographers where id = ${P}`).length === 0);
+    check("anon: approved photographer visible", (await tx`select 1 from photographers where id = ${A}`).length === 1);
+    await denied("anon: photographers.user_id not readable", () => tx`select user_id from photographers`);
+    await denied("anon: service_reviews.reviewer_user_id not readable", () => tx`select reviewer_user_id from service_reviews`);
+    await denied("anon: photographers.email not readable", () => tx`select email from photographers`);
+    await denied("anon: service_reviews.reviewed_by not readable", () => tx`select reviewed_by from service_reviews`);
+    await denied("anon: app_private.rate_limits not reachable", () => tx`select * from app_private.rate_limits`);
+    check("anon: draft/inactive packages hidden", (await tx`select 1 from packages where id in (${aDraft}, ${aInactive})`).length === 0);
+    check("anon: pending portfolio image hidden", (await tx`select 1 from portfolio_images where id = ${imgA.id}`).length === 0);
+    check("anon: pending review hidden", (await tx`select 1 from service_reviews where id = ${revPending.id}`).length === 0);
+    await denied("anon: insert review", () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${cust}, ${A}, ${svc.id}, ${aPub}, 5, 'approved')`);
+    await denied("anon: update services", () => tx`update services set name = 'pwn' where id = ${svc.id}`);
+    await denied("anon: rpc admin_reviewer_emails", () => tx`select * from admin_reviewer_emails(array[${cust}]::uuid[])`);
+    await denied("anon: read auth.users", () => tx`select email from auth.users`);
+    await denied("anon: truncate", () => tx`truncate service_reviews`);
+
+    // ---- customer ----
+    await as(cust);
+    await denied("customer: insert approved review", () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${cust}, ${A}, ${svc.id}, ${aPub}, 5, 'approved')`);
+    await denied("customer: insert review as someone else", () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${uA}, ${A}, ${svc.id}, ${aPub}, 5, 'pending')`);
+    await denied("customer: review a draft package", () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${cust}, ${A}, ${svc.id}, ${aDraft}, 5, 'pending')`);
+    await allowed("customer: insert own pending review", () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${cust}, ${A}, ${svc.id}, ${aPub}, 5, 'pending')`);
+    await denied("customer: approve own review", () => tx`update service_reviews set status = 'approved' where reviewer_user_id = ${cust}`);
+    await denied("customer: delete own review", () => tx`delete from service_reviews where reviewer_user_id = ${cust}`);
+    await denied("customer: create photographer profile", () => tx`insert into photographers (user_id, business_name, slug, status) values (${cust}, 'x', 'rls-cust-zz', 'approved')`);
+    await denied("customer: edit master data", () => tx`update services set name = 'pwn'`);
+    await denied("customer: edit homepage", () => tx`insert into homepage_banners (image_url) values ('https://x.invalid/a.webp')`);
+    await denied("customer: rpc admin_reviewer_emails", () => tx`select * from admin_reviewer_emails(array[${cust}]::uuid[])`);
+    check("customer: pending photographer hidden", (await tx`select 1 from photographers where id = ${P}`).length === 0);
+    check("customer: no photographer email / user_id readable", (await tx`select email, user_id from photographers where id in (${A}, ${B}, ${P})`).length === 0);
+    check("customer: other reviewers' user ids not readable", (await tx`select reviewer_user_id from service_reviews where id = ${revApprovedB.id}`).length === 0);
+    check("customer: own reviews still readable", (await tx`select 1 from service_reviews where reviewer_user_id = ${cust}`).length > 0);
+
+    // ---- photographer A ----
+    await as(uA);
+    await denied("photographer: edit other's profile", () => tx`update photographers set about = 'pwn' where id = ${B}`);
+    await denied("photographer: change own status", () => tx`update photographers set status = 'inactive' where id = ${A}`);
+    await denied("photographer: change own user_id", () => tx`update photographers set user_id = ${uB} where id = ${A}`);
+    await denied("photographer: delete own profile", () => tx`delete from photographers where id = ${A}`);
+    await denied("photographer: publish own draft", () => tx`update packages set status = 'published' where id = ${aDraft}`);
+    await denied("photographer: insert published package", () => tx`insert into packages (photographer_id, service_id, level, name, price, base_price, offer_price, inclusions, status) values (${A}, ${svc.id}, 'basic', 'x', 2500, 3000, 2500, 'x', 'published')`);
+    await denied("photographer: reactivate admin-inactive package", () => tx`update packages set status = 'draft' where id = ${aInactive}`);
+    await denied("photographer: delete admin-inactive package", () => tx`delete from packages where id = ${aInactive}`, /Deactivated packages/);
+    await denied("photographer: price below minimum", () => tx`update packages set offer_price = 100, price = 100 where id = ${aDraft}`);
+    await denied("photographer: edit other's package", () => tx`update packages set inclusions = 'pwn' where id = ${bPub}`);
+    await denied("photographer: delete other's package", () => tx`delete from packages where id = ${bPub}`);
+    await denied("photographer: add image to other's package", () => tx`insert into package_images (package_id, image_url) values (${bPub}, 'https://x.invalid/a.webp')`);
+    await denied("photographer: approve own portfolio image", () => tx`update portfolio_images set status = 'approved' where id = ${imgA.id}`);
+    await denied("photographer: insert approved portfolio image", () => tx`insert into portfolio_images (segment_id, image_url, status) values (${segA.id}, 'https://x.invalid/a.webp', 'approved')`);
+    await denied("photographer: add image to other's segment", () => tx`insert into portfolio_images (segment_id, image_url, status) values (${segB.id}, 'https://x.invalid/a.webp', 'pending_review')`);
+    await denied("photographer: offer inactive service", () => tx`insert into photographer_services (photographer_id, service_id) values (${A}, ${off.id})`);
+    await denied("photographer: moderate reviews", () => tx`update service_reviews set status = 'rejected' where photographer_id = ${A}`);
+    await denied("photographer: delete reviews", () => tx`delete from service_reviews where photographer_id = ${A}`);
+    await denied("photographer: write a review", () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${uA}, ${B}, ${svc.id}, ${bPub}, 5, 'pending')`);
+    check("photographer: other's pending profile hidden", (await tx`select 1 from photographers where id = ${P}`).length === 0);
+    check("photographer: pending reviews of self hidden", (await tx`select 1 from service_reviews where status = 'pending' and photographer_id = ${A}`).length === 0);
+    await denied("photographer: edit master data", () => tx`update services set name = 'pwn'`);
+    check("photographer: other photographer's email / user_id not readable", (await tx`select email, user_id from photographers where id = ${B}`).length === 0);
+    check("photographer: own email / user_id readable", (await tx`select email, user_id from photographers where id = ${A}`).length === 1);
+    check("photographer: reviewer user ids of own approved reviews not readable", (await tx`select reviewer_user_id from service_reviews where photographer_id = ${A}`).length === 0);
+    await denied("photographer: delete package with an approved review", () => tx`delete from packages where id = ${rApproved}`, /has customer reviews/);
+    await denied("photographer: delete package with a pending review", () => tx`delete from packages where id = ${rPending}`, /has customer reviews/);
+    await denied("photographer: remove service whose packages have reviews (cascade)", () => tx`delete from photographer_services where photographer_id = ${A} and service_id = ${svcR.id}`, /has customer reviews/);
+    check("photographer: approved + pending reviews survive", (await (async () => { await tx`reset role`; const n = (await tx`select count(*)::int n from service_reviews where package_id in (${rApproved}, ${rPending})`)[0].n; await as(uA); return n; })()) === 2);
+    await allowed("photographer: delete package whose only review was rejected", () => tx`delete from packages where id = ${rRejected}`);
+
+    await as(uP);
+    await denied("pending photographer: approve self", () => tx`update photographers set status = 'approved' where id = ${P}`);
+
+    // ---- admin ----
+    await as(admin);
+    await allowed("admin: publish package", () => tx`update packages set status = 'published' where id = ${aInactive}`);
+    await allowed("admin: approve review", () => tx`update service_reviews set status = 'approved' where id = ${revPending.id}`);
+    await allowed("admin: read reviewer emails", () => tx`select * from admin_reviewer_emails(array[${cust}]::uuid[])`);
+    check("admin: reads every photographer's email / user_id", (await tx`select email, user_id from photographers where id in (${A}, ${B}, ${P})`).length === 3);
+    await allowed("admin: may still delete a package with reviews", () => tx`delete from packages where id = ${rApproved}`);
+    // anon (public site) still sees approved reviews and approved photographers after the policy change
+    await as(null);
+    check("anon: approved review of B still public", (await tx`select 1 from service_reviews where id = ${revApprovedB.id}`).length === 1);
+    check("anon: approved photographers still public", (await tx`select 1 from photographers where id in (${A}, ${B})`).length === 2);
+    throw new Rollback();
+  });
+} catch (e) {
+  if (!(e instanceof Rollback)) { console.error(e); failed++; }
+}
+await sql.end();
+console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");
+process.exit(failed ? 1 : 0);

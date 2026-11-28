@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { withAnon } from "@/db/with-anon";
-import { findListing, findService, profileRouteExists } from "@/lib/resolve";
+import { RESERVED_SLUGS, blogRouteExists, findListing, findService, landingRouteExists, profileRouteExists } from "@/lib/resolve";
 
 type Role = "customer" | "photographer" | "admin";
 const HOME: Record<Role, string> = { admin: "/admin/dashboard", photographer: "/photographer/dashboard", customer: "/" };
@@ -21,9 +21,12 @@ const PUBLIC = /^\/(photographer|reviewer)\/(login|register|verify|forgot-passwo
  * Returns true when the path is a valid public page (or not one of these routes).
  */
 async function publicRouteExists(pathname: string) {
-  const seg = pathname.split("/").filter(Boolean).map(decodeURIComponent);
-  const [root, a, b, c, d] = seg;
   try {
+    const seg = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    const [root, a, b, c, d] = seg;
+    // CMS: /<landing-page-slug> and /blog/<post-slug>. Files (robots.txt, favicon.ico…) and app routes are not slugs.
+    if (seg.length === 1 && !root.includes(".") && !RESERVED_SLUGS.has(root)) return await withAnon((tx) => landingRouteExists(tx, root));
+    if (root === "blog" && a) return !b && (await withAnon((tx) => blogRouteExists(tx, a)));
     if (root === "services" && a && !b) return !!(await withAnon((tx) => findService(tx, a)));
     if (root !== "photographers" || !a) return true;
     if (a === "p") return !b || !!c ? false : await withAnon((tx) => profileRouteExists(tx, b));
@@ -39,7 +42,7 @@ export async function proxy(request: NextRequest) {
   // A photographer has a single page. Old per-service URLs (/photographers/p/<slug>/<service>) redirect to it.
   const old = pathname.match(/^\/photographers\/p\/([^/]+)\/([^/]+)\/?$/);
   if (old) return NextResponse.redirect(new URL(`/photographers/p/${old[1]}?service=${old[2]}`, request.url), 308);
-  if ((pathname.startsWith("/services/") || pathname.startsWith("/photographers/")) && !(await publicRouteExists(pathname))) {
+  if (!(await publicRouteExists(pathname))) {
     return NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });
   }
   const area = AREAS.find((a) => pathname === a.prefix || pathname.startsWith(a.prefix + "/"));
@@ -70,5 +73,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/photographer/:path*", "/reviewer/:path*", "/services/:path*", "/photographers/:path*"],
+  matcher: ["/admin/:path*", "/photographer/:path*", "/reviewer/:path*", "/services/:path*", "/photographers/:path*", "/blog/:path*", "/:slug"],
 };

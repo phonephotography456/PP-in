@@ -32,7 +32,7 @@ export function MobileMenu({ services: items }: { services: Svc[] }) {
 
       {open && createPortal(
         <div className="fixed inset-0 z-50">
-          <button type="button" aria-label="Close menu" onClick={close} className="absolute inset-0 -scrim/50" />
+          <button type="button" aria-label="Close menu" onClick={close} className="absolute inset-0 bg-scrim/50" />
           <div className="absolute right-0 top-0 flex h-full w-3/4 flex-col bg-canvas shadow-xl" role="dialog" aria-modal="true" aria-label="Menu">
           <div className="flex h-16 shrink-0 items-center justify-end border-b border-line px-4">
             <button type="button" aria-label="Close menu" onClick={close} className="grid h-10 w-10 place-items-center">

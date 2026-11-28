@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { countLandingResults, getLandingPage } from "@/lib/public";
 import { getSitemapData } from "@/lib/sitemap-data";
 import { canonicalUrl } from "@/lib/site";
 
@@ -17,6 +18,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...d.services.map((s) => ({ url: canonicalUrl(`/services/${s.path}`), lastModified: s.updated })),
     ...[...d.states, ...d.cities, ...d.stateServices, ...d.cityServices].map((x) => ({ url: canonicalUrl(`/photographers/${x.path}`), lastModified: x.updated })),
     ...d.profiles.map((p) => ({ url: canonicalUrl(`/photographers/p/${p.slug}`), lastModified: p.updated })),
+    ...(d.blogPosts.length ? [{ url: canonicalUrl("/blog"), lastModified: new Date(Math.max(...d.blogPosts.map((p) => p.updated.getTime()))) }] : []),
+    ...d.blogPosts.map((p) => ({ url: canonicalUrl(`/blog/${p.slug}`), lastModified: p.updated })),
+    ...(await landingEntries(d.landingPages)),
   ];
   return [...new Map(entries.map((e) => [e.url, e])).values()]; // de-duplicate by canonical URL
+}
+
+/** Landing pages with at least one eligible package right now (an empty landing page is noindex, so not listed). */
+async function landingEntries(pages: { slug: string; updated: Date }[]): Promise<MetadataRoute.Sitemap> {
+  const live = await Promise.all(pages.map(async (p) => {
+    const lp = await getLandingPage(p.slug);
+    return lp && (await countLandingResults(lp.filters)) > 0 ? [{ url: canonicalUrl(`/${p.slug}`), lastModified: p.updated }] : [];
+  }));
+  return live.flat();
 }

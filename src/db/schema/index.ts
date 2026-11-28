@@ -15,3 +15,5 @@ export * from "./homepage_banners";
 export * from "./homepage_featured_items";
 export * from "./homepage_sections";
 export * from "./service_reviews";
+export * from "./blog_posts";
+export * from "./landing_pages";

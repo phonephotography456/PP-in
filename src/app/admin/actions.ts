@@ -4,13 +4,16 @@ import { revalidatePath, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 import { asc, count, eq, sql } from "drizzle-orm";
 import {
-  cities, homepageBanners, homepageFeaturedItems, homepageSections, packages, photographerPhones, photographers,
+  blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packages, photographerPhones, photographers,
   photographerServices, portfolioImages, serviceReviews, services, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
 import { IMAGE_STATUSES, PACKAGE_STATUSES, PHOTOGRAPHER_STATUSES, isUuid, oneOf } from "@/lib/admin-data";
 import { isHomeSectionKey } from "@/lib/home-sections";
 import { PUBLIC_TAG } from "@/lib/public";
+import { purgeAdminUrls } from "@/lib/r2";
+import { RESERVED_SLUGS } from "@/lib/resolve";
+import { docImages, docIsEmpty, sanitizeDoc, type RichNode } from "@/lib/rich-text";
 import { createClient } from "@/lib/supabase/server";
 import { email, str } from "@/lib/validate";
 
@@ -35,6 +38,30 @@ async function run(work: (tx: Tx) => Promise<string>): Promise<Result> {
     if ((e as { digest?: string }).digest?.startsWith("NEXT_REDIRECT")) throw e;
     return { error: dbMessage(e) };
   }
+}
+
+/** run(), then delete the admin uploads the action left unused: only after the DB change committed. */
+async function runAndPurge(work: (tx: Tx, stale: string[]) => Promise<string>): Promise<Result> {
+  const stale: string[] = [];
+  const res = await run((tx) => work(tx, stale));
+  if (res?.ok && stale.length) await purgeAdminUrls(stale);
+  return res;
+}
+
+/** Of the given image URLs, those no banner, state/city logo, featured item or CMS page uses any more (checked after the write). */
+async function unused(tx: Tx, urls: (string | null | undefined)[]) {
+  const out: string[] = [];
+  for (const u of new Set(urls.filter((x): x is string => !!x))) {
+    const [r] = await tx.execute<{ used: boolean }>(sql`select
+      exists (select 1 from ${homepageBanners} where ${homepageBanners.imageUrl} = ${u})
+      or exists (select 1 from ${states} where ${states.imageUrl} = ${u})
+      or exists (select 1 from ${cities} where ${cities.imageUrl} = ${u})
+      or exists (select 1 from ${homepageFeaturedItems} where ${homepageFeaturedItems.imageUrl} = ${u})
+      or exists (select 1 from ${blogPosts} where ${blogPosts.featuredImageUrl} = ${u} or position(${u} in ${blogPosts.content}::text) > 0)
+      or exists (select 1 from ${landingPages} where ${landingPages.bannerImageUrl} = ${u} or position(${u} in ${landingPages.content}::text) > 0) as used`);
+    if (!r.used) out.push(u);
+  }
+  return out;
 }
 
 const id = (fd: FormData) => (isUuid(fd.get("id")) ? (fd.get("id") as string) : reject("Invalid record."));
@@ -255,7 +282,7 @@ export async function setImageStatus(_: Result, fd: FormData) {
 
 // ---------- Homepage ----------
 export async function saveBanner(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return runAndPurge(async (tx, stale) => {
     const v = {
       imageUrl: httpUrl(fd.get("imageUrl"), true)!,
       heading: str(fd.get("heading"), 200) || null,
@@ -264,15 +291,20 @@ export async function saveBanner(_: Result, fd: FormData) {
       sortOrder: sortOrder(fd),
       isActive: fd.get("isActive") === "on",
     };
-    if (isUuid(fd.get("id"))) must(await tx.update(homepageBanners).set(v).where(eq(homepageBanners.id, id(fd))).returning({ id: homepageBanners.id }));
-    else await tx.insert(homepageBanners).values(v);
+    if (isUuid(fd.get("id"))) {
+      const [old] = await tx.select({ url: homepageBanners.imageUrl }).from(homepageBanners).where(eq(homepageBanners.id, id(fd)));
+      must(await tx.update(homepageBanners).set(v).where(eq(homepageBanners.id, id(fd))).returning({ id: homepageBanners.id }));
+      stale.push(...(await unused(tx, [old?.url])));
+    } else await tx.insert(homepageBanners).values(v);
     return "Banner saved.";
   });
 }
 
 export async function deleteBanner(_: Result, fd: FormData) {
-  return run(async (tx) => {
-    must(await tx.delete(homepageBanners).where(eq(homepageBanners.id, id(fd))).returning({ id: homepageBanners.id }));
+  return runAndPurge(async (tx, stale) => {
+    const rows = await tx.delete(homepageBanners).where(eq(homepageBanners.id, id(fd))).returning({ url: homepageBanners.imageUrl });
+    must(rows);
+    stale.push(...(await unused(tx, [rows[0].url])));
     return "Banner deleted.";
   });
 }
@@ -288,12 +320,13 @@ export async function setSectionActive(_: Result, fd: FormData) {
 }
 
 export async function saveLocationLogo(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return runAndPurge(async (tx, stale) => {
     const imageUrl = httpUrl(fd.get("imageUrl"));
     const kind = fd.get("kind");
-    if (kind === "state") must(await tx.update(states).set({ imageUrl }).where(eq(states.id, id(fd))).returning({ id: states.id }));
-    else if (kind === "city") must(await tx.update(cities).set({ imageUrl }).where(eq(cities.id, id(fd))).returning({ id: cities.id }));
-    else reject("Choose a state or city.");
+    const t = kind === "state" ? states : kind === "city" ? cities : reject("Choose a state or city.");
+    const [old] = await tx.select({ url: t.imageUrl }).from(t).where(eq(t.id, id(fd)));
+    must(await tx.update(t).set({ imageUrl }).where(eq(t.id, id(fd))).returning({ id: t.id }));
+    stale.push(...(await unused(tx, [old?.url])));
     return imageUrl ? "Logo saved." : "Logo removed.";
   });
 }
@@ -347,6 +380,135 @@ export async function moveFeatured(_: Result, fd: FormData) {
       await tx.update(homepageFeaturedItems).set({ sortOrder: idx + 1 }).where(eq(homepageFeaturedItems.id, r.id));
     }
     return "Order updated.";
+  });
+}
+
+// ---------- Content (CMS): blog posts and landing pages ----------
+const contentStatus = (v: FormDataEntryValue | null): "draft" | "published" => (v === "published" ? "published" : "draft");
+/** The editor's JSON, reduced to the rich-text whitelist (lib/rich-text.ts). Raw HTML is never stored. */
+const contentDoc = (fd: FormData) => {
+  const raw = fd.get("content");
+  if (typeof raw === "string" && raw.length > 2_000_000) reject("The content is too long.");
+  return sanitizeDoc(raw);
+};
+const contentSlug = (fd: FormData, fallback: string) => slugify(str(fd.get("slug"), 120) || fallback) || reject("Enter a URL slug.");
+const optUuid = (fd: FormData, k: string) => (fd.get(k) ? uuidField(fd, k) : null);
+const optPrice = (fd: FormData, k: string) => {
+  const s = str(fd.get(k), 12);
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 && n <= 99_999_999 ? n.toFixed(2) : reject("Enter a valid price.");
+};
+const seoFields = (fd: FormData) => ({
+  seoTitle: str(fd.get("seoTitle"), 200) || null,
+  metaDescription: str(fd.get("metaDescription"), 300) || null,
+  isIndexable: fd.get("isIndexable") === "on",
+});
+/** Images a CMS row used: its own image plus the ones inside its content. */
+const cmsImages = (img: string | null, content: unknown) => [img, ...docImages(content as RichNode)];
+
+export async function saveBlogPost(_: Result, fd: FormData) {
+  let created: string | undefined;
+  const res = await runAndPurge(async (tx, stale) => {
+    const title = str(fd.get("title"), 200) || reject("Title is required.");
+    const v = {
+      title,
+      slug: contentSlug(fd, title),
+      excerpt: str(fd.get("excerpt"), 500) || null,
+      featuredImageUrl: httpUrl(fd.get("featuredImageUrl")),
+      content: contentDoc(fd),
+      ...seoFields(fd),
+      status: contentStatus(fd.get("status")),
+    };
+    if (v.status === "published" && docIsEmpty(v.content)) reject("Write some content before publishing.");
+    if (isUuid(fd.get("id"))) {
+      const [old] = await tx.select({ img: blogPosts.featuredImageUrl, content: blogPosts.content }).from(blogPosts).where(eq(blogPosts.id, id(fd)));
+      must(old ? [old] : []);
+      await tx.update(blogPosts).set(v).where(eq(blogPosts.id, id(fd)));
+      stale.push(...(await unused(tx, cmsImages(old.img, old.content))));
+    } else {
+      created = (await tx.insert(blogPosts).values(v).returning({ id: blogPosts.id }))[0].id;
+    }
+    return v.status === "published" ? "Saved and published." : "Draft saved.";
+  });
+  if (res?.ok && created) redirect(`/admin/blog/${created}`);
+  return res;
+}
+
+export async function setBlogStatus(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    const status = contentStatus(fd.get("status"));
+    const [p] = await tx.select({ content: blogPosts.content }).from(blogPosts).where(eq(blogPosts.id, id(fd)));
+    must(p ? [p] : []);
+    if (status === "published" && docIsEmpty(sanitizeDoc(p.content))) reject("Write some content before publishing.");
+    await tx.update(blogPosts).set({ status }).where(eq(blogPosts.id, id(fd)));
+    return status === "published" ? "Published." : "Unpublished.";
+  });
+}
+
+export async function deleteBlogPost(_: Result, fd: FormData) {
+  return runAndPurge(async (tx, stale) => {
+    const rows = await tx.delete(blogPosts).where(eq(blogPosts.id, id(fd))).returning({ img: blogPosts.featuredImageUrl, content: blogPosts.content });
+    must(rows);
+    stale.push(...(await unused(tx, cmsImages(rows[0].img, rows[0].content))));
+    return "Post deleted.";
+  });
+}
+
+export async function saveLandingPage(_: Result, fd: FormData) {
+  let created: string | undefined;
+  const res = await runAndPurge(async (tx, stale) => {
+    const pageName = name(fd, 200);
+    const slug = contentSlug(fd, pageName);
+    if (RESERVED_SLUGS.has(slug)) reject(`"/${slug}" is already a page of this site. Choose another URL slug.`);
+    const v = {
+      name: pageName,
+      slug,
+      bannerImageUrl: httpUrl(fd.get("bannerImageUrl")),
+      bannerHeading: str(fd.get("bannerHeading"), 200) || null,
+      bannerSubtitle: str(fd.get("bannerSubtitle"), 500) || null,
+      ...seoFields(fd),
+      status: contentStatus(fd.get("status")),
+      content: contentDoc(fd),
+      serviceId: optUuid(fd, "serviceId"),
+      stateId: optUuid(fd, "stateId"),
+      cityId: optUuid(fd, "cityId"),
+      brandId: optUuid(fd, "brandId"),
+      modelId: optUuid(fd, "modelId"),
+      minPrice: optPrice(fd, "minPrice"),
+      maxPrice: optPrice(fd, "maxPrice"),
+    };
+    if (v.minPrice !== null && v.maxPrice !== null && Number(v.minPrice) > Number(v.maxPrice)) reject("The minimum price cannot be above the maximum price.");
+    if (v.cityId && !v.stateId) reject("Choose the state of the city.");
+    // City-in-state and model-of-brand are also enforced by a trigger (its message is shown via dbMessage).
+    if (isUuid(fd.get("id"))) {
+      const [old] = await tx.select({ img: landingPages.bannerImageUrl, content: landingPages.content }).from(landingPages).where(eq(landingPages.id, id(fd)));
+      must(old ? [old] : []);
+      await tx.update(landingPages).set(v).where(eq(landingPages.id, id(fd)));
+      stale.push(...(await unused(tx, cmsImages(old.img, old.content))));
+    } else {
+      created = (await tx.insert(landingPages).values(v).returning({ id: landingPages.id }))[0].id;
+    }
+    return v.status === "published" ? "Saved and published." : "Draft saved.";
+  });
+  if (res?.ok && created) redirect(`/admin/landing-pages/${created}`);
+  return res;
+}
+
+export async function setLandingStatus(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    const status = contentStatus(fd.get("status"));
+    must(await tx.update(landingPages).set({ status }).where(eq(landingPages.id, id(fd))).returning({ id: landingPages.id }));
+    return status === "published" ? "Published." : "Unpublished.";
+  });
+}
+
+export async function deleteLandingPage(_: Result, fd: FormData) {
+  return runAndPurge(async (tx, stale) => {
+    const rows = await tx.delete(landingPages).where(eq(landingPages.id, id(fd))).returning({ img: landingPages.bannerImageUrl, content: landingPages.content });
+    must(rows);
+    stale.push(...(await unused(tx, cmsImages(rows[0].img, rows[0].content))));
+    return "Landing page deleted.";
   });
 }
 

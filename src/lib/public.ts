@@ -1,13 +1,14 @@
 import "server-only";
-import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, lt, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, lt, lte, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { connection } from "next/server";
 import { cacheLife, cacheTag } from "next/cache";
 import {
-  cities, homepageBanners, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones, photographers,
+  blogPosts, cities, homepageBanners, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones, photographers,
   photographerServices, portfolioImages, portfolioSegments, serviceReviews, services, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { withAnon } from "@/db/with-anon";
 import { LEVELS, PRICE_RANGES, youtubeId, type Level } from "@/lib/format";
+import { findBlogPost, findLandingPage, publishedBlog, publishedLanding } from "@/lib/cms";
 import { findListing, findLocation, findService, type Tx } from "@/lib/resolve";
 
 /**
@@ -67,7 +68,11 @@ export async function getFilterOptions() {
 }
 
 // ---------- Package cards (homepage, search, service pages) ----------
-export type Filters = { service?: string; state?: string; city?: string; phone?: string; price?: string; level?: string; q?: string };
+export type Filters = {
+  service?: string; state?: string; city?: string; phone?: string; price?: string; level?: string; q?: string;
+  /** Exact offer-price bounds (inclusive). Set by CMS landing pages only, never from the URL. */
+  minPrice?: number; maxPrice?: number;
+};
 
 /** Optional package extras: null = photographer did not say (not shown). */
 export type PackageExtras = { travelStay: boolean | null; location: boolean | null; makeup: boolean | null; costume: boolean | null };
@@ -120,6 +125,8 @@ function packageWhere(f: Filters): SQL {
     f.level && (LEVELS as readonly string[]).includes(f.level) ? eq(packages.level, f.level as Level) : undefined,
     f.phone ? phoneMatch(f.phone) : undefined,
     range ? and(gte(packages.offerPrice, String(range.min)), lt(packages.offerPrice, String(range.max))) : undefined,
+    f.minPrice !== undefined ? gte(packages.offerPrice, String(f.minPrice)) : undefined,
+    f.maxPrice !== undefined ? lte(packages.offerPrice, String(f.maxPrice)) : undefined,
     like ? or(ilike(photographers.businessName, like), ilike(cities.name, like), ilike(states.name, like), ilike(services.name, like)) : undefined,
   ];
   return and(...conds)!;
@@ -257,16 +264,20 @@ export async function getBanner() {
   });
 }
 
-/** Homepage location strip: states and cities the admin gave a logo, linking to their pages (admin-curated, so no photographer-count rule). */
+/**
+ * Homepage location strip: states and cities the admin gave a logo, linking to their pages. Only places whose page
+ * is indexable are shown (same rule as countPhotographers: an approved photographer in an active city of that place).
+ */
 export async function getLocationStrip() {
   "use cache";
   pub();
   return withAnon(async (tx) => {
     const st = await tx.select({ name: states.name, slug: states.slug, imageUrl: states.imageUrl }).from(states)
-      .where(and(eq(states.isActive, true), isNotNull(states.imageUrl))).orderBy(asc(states.sortOrder), asc(states.name));
+      .where(and(eq(states.isActive, true), isNotNull(states.imageUrl), sql`exists (select 1 from ${photographers} p join ${cities} c on c.id = p.city_id where p.state_id = "states"."id" and c.is_active and p.status = 'approved')`))
+      .orderBy(asc(states.sortOrder), asc(states.name));
     const ci = await tx.select({ name: cities.name, slug: cities.slug, stateSlug: states.slug, imageUrl: cities.imageUrl }).from(cities)
       .innerJoin(states, eq(states.id, cities.stateId))
-      .where(and(eq(cities.isActive, true), eq(states.isActive, true), isNotNull(cities.imageUrl))).orderBy(asc(cities.sortOrder), asc(cities.name));
+      .where(and(eq(cities.isActive, true), eq(states.isActive, true), isNotNull(cities.imageUrl), cityHasPhotographers)).orderBy(asc(cities.sortOrder), asc(cities.name));
     return [
       ...st.map((s) => ({ key: `s:${s.slug}`, name: s.name, href: `/photographers/${s.slug}`, imageUrl: s.imageUrl! })),
       ...ci.map((c) => ({ key: `c:${c.stateSlug}/${c.slug}`, name: c.name, href: `/photographers/${c.stateSlug}/${c.slug}`, imageUrl: c.imageUrl! })),
@@ -422,6 +433,16 @@ export async function getCoverage(f: { state?: string; city?: string; service?: 
   });
 }
 
+/**
+ * Active services that have at least one published package: the only service pages that are indexable, so the only
+ * ones linked from navigation and hub sections. Order and fields as in getFilterOptions (both reads are cached).
+ */
+export async function getLinkableServices() {
+  const [{ services: all }, cov] = await Promise.all([getFilterOptions(), getCoverage({})]);
+  const live = new Set(cov.services.map((s) => s.slug));
+  return all.filter((s) => live.has(s.slug));
+}
+
 // ---------- Photographer profile + service page ----------
 export type PackageDetail = {
   id: string; level: Level; name: string; basePrice: number; offerPrice: number;
@@ -561,4 +582,40 @@ export async function getProfileService(slug: string, serviceSlug: string) {
     for (const t of reviewTargets) t.packages.sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level));
     return { service, packages: details, portfolio, videos, reviews: await approvedReviews(tx, p.id, service.id), reviewTargets };
   });
+}
+
+// ---------- CMS: blog posts and landing pages (published only: RLS + explicit predicate) ----------
+
+export async function getBlogPosts(page = 1) {
+  "use cache";
+  pub();
+  return withAnon(async (tx) => {
+    const published = eq(blogPosts.status, "published");
+    const items = await tx
+      .select({ slug: blogPosts.slug, title: blogPosts.title, excerpt: blogPosts.excerpt, image: blogPosts.featuredImageUrl, publishedAt: blogPosts.publishedAt })
+      .from(blogPosts)
+      .where(published)
+      .orderBy(desc(blogPosts.publishedAt), asc(blogPosts.id))
+      .limit(PAGE_SIZE)
+      .offset((Math.max(1, page) - 1) * PAGE_SIZE);
+    const [{ total }] = await tx.select({ total: count() }).from(blogPosts).where(published);
+    return { items, total };
+  });
+}
+
+export async function getBlogPost(slug: string) {
+  "use cache";
+  pub();
+  return withAnon((tx) => findBlogPost(tx, publishedBlog(slug)));
+}
+
+export async function getLandingPage(slug: string) {
+  "use cache";
+  pub();
+  return withAnon((tx) => findLandingPage(tx, publishedLanding(slug)));
+}
+
+/** Eligible packages for a landing page's filters (0 when a filter points at inactive master data). */
+export async function countLandingResults(filters: Filters | null) {
+  return filters ? (await searchPackages(filters, { limit: 1 })).total : 0;
 }

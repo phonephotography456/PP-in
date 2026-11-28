@@ -48,3 +48,22 @@ export async function profileRouteExists(tx: Tx, slug: string) {
   const rows = await tx.execute(sql`select 1 from photographers p where p.slug = ${slug} and p.status = 'approved' limit 1`);
   return rows.length > 0;
 }
+
+/**
+ * Top-level paths the app itself owns. A landing page (/<slug>) may not use one: the app route would always win and
+ * the page could never be reached. scripts/test-cms.mjs checks this list against the folders in src/app.
+ */
+export const RESERVED_SLUGS = new Set([
+  "about-us", "admin", "api", "apple-icon", "blog", "contact-us", "earn", "favicon", "locations", "login", "og-default",
+  "photographer", "photographers", "privacy-policy", "reviewer", "robots", "search", "services", "sitemap", "terms-and-conditions",
+]);
+
+/** Published landing page / blog post exists (RLS + explicit predicate). */
+export async function landingRouteExists(tx: Tx, slug: string) {
+  const rows = await tx.execute(sql`select 1 from landing_pages where slug = ${slug} and status = 'published' limit 1`);
+  return rows.length > 0;
+}
+export async function blogRouteExists(tx: Tx, slug: string) {
+  const rows = await tx.execute(sql`select 1 from blog_posts where slug = ${slug} and status = 'published' limit 1`);
+  return rows.length > 0;
+}

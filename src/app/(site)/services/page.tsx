@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Empty } from "@/components/Listing";
 import { inr } from "@/lib/format";
-import { getCoverage, getFilterOptions } from "@/lib/public";
+import { getCoverage, getLinkableServices } from "@/lib/public";
 import { andList, pageMetadata, plural } from "@/lib/seo";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -33,7 +33,7 @@ export default function ServicesPage() {
 }
 
 async function ServiceList() {
-  const [{ services }, cov] = await Promise.all([getFilterOptions(), getCoverage({})]);
+  const [services, cov] = await Promise.all([getLinkableServices(), getCoverage({})]);
   if (!services.length) return <div className="mt-8"><Empty title="No services yet" hint="Services will appear here once they are added." /></div>;
   const stats = new Map(cov.services.map((s) => [s.slug, s]));
   return (
@@ -45,7 +45,7 @@ async function ServiceList() {
             <h2 className="font-semibold group-hover:text-brand">{s.name} photographers</h2>
             {s.description && <p className="mt-1 line-clamp-3 text-sm text-muted">{s.description}</p>}
             <p className="mt-3 text-sm font-medium">
-              {x ? `${plural(x.photographers, "photographer")} · from ${inr(x.from)}` : "No packages yet"}
+              {x && `${plural(x.photographers, "photographer")} · from ${inr(x.from)}`}
             </p>
           </Link>
         );

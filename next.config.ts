@@ -4,6 +4,10 @@ const nextConfig: NextConfig = {
   /* config options here */
   output: "standalone",
   poweredByHeader: false,
+  // Only our own storage may go through the image optimizer (full-width hero/banner images, see components/Photo.tsx).
+  images: {
+    remotePatterns: process.env.R2_PUBLIC_URL ? [new URL(`${process.env.R2_PUBLIC_URL.replace(/\/+$/, "")}/**`)] : [],
+  },
   async headers() {
     return [{
       source: "/:path*",
@@ -18,6 +22,9 @@ const nextConfig: NextConfig = {
       ],
     }];
   },
+  // Tailwind CSS (~10 KB gzipped) is inlined into the HTML: no render-blocking stylesheet request before first paint,
+  // which is the main mobile LCP cost for first-time (search) visitors. Trade-off: CSS is not cached across pages.
+  experimental: { inlineCss: true },
   cacheComponents: true,
   // Public pages: served from memory for up to an hour, dropped after a day. Admin/photographer writes
   // invalidate the "public" tag immediately, so the long lifetime never shows stale approved data.

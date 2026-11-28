@@ -33,7 +33,7 @@ export const objectKey = (kind: "packages" | "portfolio" | "profile", photograph
   `${kind}/${photographerId}/${parent}/${crypto.randomUUID()}.webp`;
 
 const U = "[0-9a-f-]{36}";
-const KEY = new RegExp(`^((packages|portfolio)/${U}/${U}|profile/${U}/(photo|logo|banner))/${U}\\.webp$`);
+const KEY = new RegExp(`^(((packages|portfolio)/${U}/${U}|profile/${U}/(photo|logo|banner))/${U}|banners/${U})\\.webp$`);
 
 export const publicUrl = (key: string) => `${env().publicUrl}/${key}`;
 
@@ -61,10 +61,20 @@ export async function deleteKey(key: string) {
  * Only deletes keys under the given photographer's own prefix, so a URL tampered to point at someone else's file is ignored.
  */
 export async function purgeUrls(urls: string[], ownerId: string) {
+  await purgeKeys(urls.map(keyFromUrl).filter((k): k is string => !!k && k.split("/")[1] === ownerId));
+}
+
+/**
+ * Best-effort removal of admin uploads (banners/…: homepage banners, state/city logos) once no row uses them.
+ * The caller must have checked, in the same transaction, that no row still references the URL.
+ */
+export async function purgeAdminUrls(urls: string[]) {
+  await purgeKeys(urls.map(keyFromUrl).filter((k): k is string => !!k && k.startsWith("banners/")));
+}
+
+async function purgeKeys(keys: string[]) {
   if (!r2Configured()) return;
-  await Promise.all(urls.map(async (u) => {
-    const key = keyFromUrl(u);
-    if (!key || key.split("/")[1] !== ownerId) return;
+  await Promise.all(keys.map(async (key) => {
     try { await deleteKey(key); } catch (e) { console.error("R2 cleanup failed", key, (e as Error).message); }
   }));
 }

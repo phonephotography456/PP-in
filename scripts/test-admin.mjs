@@ -67,11 +67,11 @@ try {
       check("admin approves pending photographer", ap.status === "approved");
     } else console.log("SKIP  no pending photographer to approve");
 
-    const [pk] = await tx`select p.id from packages p where p.status in ('draft','pending_review') and (select count(*) from package_images i where i.package_id = p.id) not between 3 and 5 limit 1`;
+    const [pk] = await tx`select p.id from packages p where p.status in ('draft','pending_review') and (select count(*) from package_images i where i.package_id = p.id) = 0 limit 1`;
     if (pk) {
       const e = await throws(tx, () => tx`update packages set status = 'published' where id = ${pk.id}`);
-      check("publish blocked without 3-5 images", e?.code === "P0001", e?.message);
-    } else console.log("SKIP  no package without 3-5 images");
+      check("publish blocked without a banner image", e?.code === "P0001", e?.message);
+    } else console.log("SKIP  no package without images");
 
     const [rv] = await tx`select id from service_reviews limit 1`;
     if (rv) {

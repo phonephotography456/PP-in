@@ -1,14 +1,19 @@
-import { SearchFilters } from "./SearchFilters";
+import { SearchFilters, type Values } from "./SearchFilters";
 import { readFilters, type SP } from "./Listing";
 import { getFilterOptions } from "@/lib/public";
+import { isFiltered } from "@/lib/seo";
 
-/** Search filters pre-filled from the URL (search params make it request-time, so callers wrap it in Suspense). */
-export async function FiltersBar({ action, searchParams, vertical, fixedService }: { action: string; searchParams: SP; vertical?: boolean; fixedService?: string }) {
+/**
+ * Search filters pre-filled from the URL (search params make it request-time, so callers wrap it in Suspense).
+ * `defaults` (landing pages) pre-fill the form while the URL has no filters; `budget` labels the page's own price range.
+ */
+export async function FiltersBar({ action, searchParams, vertical, fixedService, defaults, budget }: { action: string; searchParams: SP; vertical?: boolean; fixedService?: string; defaults?: Values; budget?: string | null }) {
   const [options, f] = await Promise.all([getFilterOptions(), readFilters(searchParams)]);
-  return <SearchFilters action={action} options={options} vertical={vertical} fixedService={fixedService} values={{ service: f.service, state: f.state, city: f.city, phone: f.phone, price: f.price, level: f.level }} />;
+  const values = defaults && !isFiltered(f) ? defaults : { service: f.service, state: f.state, city: f.city, phone: f.phone, price: f.price, level: f.level };
+  return <SearchFilters action={action} options={options} vertical={vertical} fixedService={fixedService} values={values} budget={budget} />;
 }
 
-/** Same form with no pre-filled values: Suspense fallback. */
-export async function FiltersFallback({ action, vertical, fixedService }: { action: string; vertical?: boolean; fixedService?: string }) {
-  return <SearchFilters action={action} options={await getFilterOptions()} vertical={vertical} fixedService={fixedService} />;
+/** Same form with no URL values (only the landing page defaults, if any): Suspense fallback. */
+export async function FiltersFallback({ action, vertical, fixedService, defaults, budget }: { action: string; vertical?: boolean; fixedService?: string; defaults?: Values; budget?: string | null }) {
+  return <SearchFilters action={action} options={await getFilterOptions()} vertical={vertical} fixedService={fixedService} values={defaults} budget={budget} />;
 }

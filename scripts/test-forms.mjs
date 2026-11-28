@@ -2,14 +2,22 @@
 // dev server + local Supabase, then removes everything it created.
 // Needs playwright-core (not a project dependency):  npm i playwright-core --prefix <dir>
 //   PW_DIR=<dir>/node_modules/playwright-core node --env-file=.env.local scripts/test-forms.mjs
-// Package/portfolio image rows are inserted by SQL here; real uploads are covered by scripts/test-uploads.mjs.
+// Package banners are uploaded through the real Add package dialog (to R2, removed at the end); portfolio image rows
+// are inserted by SQL. Upload validation in depth is covered by scripts/test-uploads.mjs.
 import { createRequire } from "node:module";
+import { DeleteObjectsCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import postgres from "postgres";
+import sharp from "sharp";
 
 const { chromium } = createRequire(import.meta.url)(process.env.PW_DIR ?? "playwright-core");
 const APP = process.env.APP_URL ?? "http://localhost:3000";
 const API = process.env.NEXT_PUBLIC_SUPABASE_URL, SR = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const sql = postgres(process.env.DATABASE_URL, { max: 1, prepare: false });
+const s3 = new S3Client({
+  region: "auto", endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+  credentials: { accessKeyId: process.env.R2_ACCESS_KEY_ID, secretAccessKey: process.env.R2_SECRET_ACCESS_KEY },
+  requestChecksumCalculation: "WHEN_REQUIRED", responseChecksumValidation: "WHEN_REQUIRED",
+});
 const results = [];
 let last = "";
 const check = (name, ok, extra = last) => { results.push(ok); console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : "  -> " + extra}`); };
@@ -27,7 +35,8 @@ const browser = await chromium.launch({ executablePath: "C:/Program Files/Google
 const ctx = await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": `10.7.${tag % 250}.1` } });
 const page = await ctx.newPage();
 page.on("dialog", (d) => d.accept());
-const go = async (p) => { await page.goto(APP + p, { waitUntil: "networkidle" }); };
+// After a server action, Chrome can keep the router's unread prefetch streams open, so "networkidle" may never come.
+const go = async (p) => { await page.goto(APP + p, { waitUntil: "load" }); await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {}); };
 
 /** Click a form's submit button; return its alert/status text (or "" if none) after the action settles. */
 async function send(form, button) {
@@ -40,9 +49,9 @@ async function send(form, button) {
   while (Date.now() < end) { // wait for a new result to replace the previous one
     await page.waitForTimeout(150);
     const now = await read();
-    if (now !== prev && now !== "") { last = now; await page.waitForLoadState("networkidle"); return now; }
+    if (now !== prev && now !== "") { last = now; await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {}); return now; }
   }
-  await page.waitForLoadState("networkidle");
+  await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
   return (last = await read() === prev ? (prev ? prev : "") : await read());
 }
 /** Forms that re-mount after success lose their message; DB state decides, message must be exact or absent. */
@@ -50,7 +59,8 @@ const soft = (m, want) => m === want || m === "";
 const dbPh = async () => (await sql`select * from photographers where user_id = ${me.id}`)[0];
 const pkgs = async () => sql`select p.*, (select count(*)::int from package_images i where i.package_id = p.id) as imgs from packages p where photographer_id = ${(await dbPh()).id} order by level`;
 const tier = (level) => page.locator("div.border.border-line.p-4").filter({ has: page.getByText(level, { exact: true }) }).first();
-const open = async (t, label) => { await t.locator(`summary:has-text("${label}")`).click(); return t.locator("form").filter({ has: page.locator("input[name=name]") }).first(); };
+const poll = async (q) => { for (let i = 0; i < 60; i++) { const rows = await q(); if (rows.length) return rows; await page.waitForTimeout(250); } return []; };
+const bannerPng = await sharp({ create: { width: 1200, height: 675, channels: 3, background: "#36c" } }).png().toBuffer();
 const actBtn = (scope, label) => scope.locator("form", { has: page.locator(`button:text-is("${label}")`) }).first();
 const setStatus = async (s) => { await sql`update photographers set status = ${s} where user_id = ${me.id}`; };
 
@@ -100,74 +110,62 @@ try {
   await go("/photographer/services");
   const svcId = (await sql`select service_id from photographer_services where photographer_id = ${row.id}`)[0].service_id;
 
-  // ---- savePackage: create ----
-  let t = tier("Basic");
-  form = await open(t, "Add package");
-  await form.locator("input[name=name]").fill("Form Basic");
-  await form.locator("input[name=shortDescription]").fill("Short desc");
-  await form.locator("textarea[name=inclusions]").fill("1 hour\n\n20 photos");
-  await form.locator("input[name=basePrice]").fill("0");
-  await form.locator("input[name=offerPrice]").fill("0");
-  check("savePackage: base/offer 0 rejected", /price/i.test(await send(form)));
-  await form.locator("input[name=basePrice]").fill("1000");
-  await form.locator("input[name=offerPrice]").fill("1500");
+  // ---- savePackage: create (Add package dialog: fixed level name, prices, inclusion lines, required banner image) ----
+  const addDialog = async (level) => { await go("/photographer/services"); await tier(level).locator("button:text-is('Add package')").click(); return page.locator("dialog[open] form").first(); };
+  const fillNew = async (f, base, offer, lines) => {
+    await f.locator("input[name=basePrice]").fill(base);
+    await f.locator("input[name=offerPrice]").fill(offer);
+    for (const [i, text] of lines.entries()) {
+      if (i > 0 && !(await f.locator(`input[aria-label='Inclusion ${i + 1}']`).count())) await f.locator("button:text-is('+ Add line')").click();
+      await f.locator(`input[aria-label='Inclusion ${i + 1}']`).fill(text);
+    }
+    await f.locator("input[type=file]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: bannerPng });
+  };
+  form = await addDialog("Basic");
+  await fillNew(form, "3000", "3500", ["1 hour", "", "20 photos"]);
   check("savePackage: offer > base rejected", /cannot be higher/i.test(await send(form)) && (await pkgs()).length === 0);
-  await form.locator("input[name=basePrice]").fill("1000");
-  await form.locator("input[name=offerPrice]").fill("0");
-  check("savePackage: offer 0 rejected", /offer price/i.test(await send(form)));
-  await form.locator("input[name=basePrice]").fill("6,999");
-  await form.locator("input[name=offerPrice]").fill("4,999");
-  await form.locator("input[name=shortDescription]").fill("Short desc");
-  await form.locator("textarea[name=inclusions]").fill("1 hour\n\n20 photos");
-  check("savePackage: create Basic (draft)", soft(await send(form), "Package created as a draft."));
-  let [basic] = await pkgs();
-  check("savePackage: stored draft, price 4999.00, inclusions normalised", basic?.status === "draft" && basic.offer_price === "4999.00" && basic.base_price === "6999.00" && basic.price === "4999.00" && basic.inclusions === "1 hour\n20 photos");
-  await go("/photographer/services");
-  t = tier("Premium");
-  form = await open(t, "Add package");
-  await form.locator("input[name=name]").fill("Form Premium");
-  await form.locator("input[name=basePrice]").fill("25000");
-  await form.locator("input[name=offerPrice]").fill("19999");
-  await form.locator("input[name=shortDescription]").fill("Prem");
-  await form.locator("textarea[name=inclusions]").fill("everything");
-  await send(form);
+  await fillNew(form, "1500", "1500", []);
+  check("savePackage: price below ₹1999 rejected", /at least/i.test(await send(form)) && (await pkgs()).length === 0);
+  await fillNew(form, "6,999", "4,999", []);
+  await form.locator("button[type=submit]").click();
+  let [basic] = await poll(async () => (await pkgs()).filter((k) => k.imgs === 1));
+  check("savePackage: create Basic as a draft with its banner uploaded (prices, fixed name, inclusions normalised)",
+    basic?.status === "draft" && basic.name === "Basic" && basic.offer_price === "4999.00" && basic.base_price === "6999.00" && basic.price === "4999.00" && basic.inclusions === "1 hour\n20 photos" && basic.imgs === 1,
+    JSON.stringify(basic));
+  form = await addDialog("Premium");
+  await fillNew(form, "25000", "19999", ["everything"]);
+  await form.locator("button[type=submit]").click();
+  await poll(async () => (await pkgs()).filter((k) => k.level === "premium" && k.imgs === 1));
   check("savePackage: incomplete tiers allowed (Basic + Premium, no Standard)", (await pkgs()).map((p) => p.level).join() === "basic,premium");
 
   // ---- savePackage: edit ----
-  await go("/photographer/services");
-  t = tier("Basic");
-  form = await open(t, "Edit");
-  await form.locator("input[name=name]").fill("Form Basic v2");
-  check("savePackage: edit draft", (await send(form)) === "Package saved." && (await pkgs())[0].name === "Form Basic v2");
+  const editDialog = async (level) => { await go("/photographer/services"); await tier(level).locator("button:text-is('Edit')").click(); return page.locator("dialog[open]"); };
+  let dlg = await editDialog("Basic");
+  form = dlg.locator("form").filter({ has: page.locator("input[name=basePrice]") }).first();
+  await form.locator("textarea[name=detailedDescription]").fill("Edited description");
+  check("savePackage: edit draft", soft(await send(form), "Package saved.") && (await pkgs())[0].detailed_description === "Edited description");
 
-  // ---- movePackage: submit / withdraw, image-count rule ----
+  // ---- movePackage: submit / withdraw, banner rule ----
+  await sql`delete from package_images where package_id = ${(await pkgs())[1].id}`; // Premium (draft) loses its banner
   await go("/photographer/services");
-  t = tier("Basic");
-  check("movePackage submit: blocked with 0 images", /between 3 and 5 images/.test(await send(actBtn(t, "Submit for review"))) && (await pkgs())[0].status === "draft");
-  for (let i = 0; i < 2; i++) await sql`insert into package_images (package_id, image_url, sort_order) values (${basic.id}, ${"https://x.test/f" + i + ".jpg"}, ${i})`;
+  check("panel flags the missing banner", (await tier("Premium").textContent()).includes("Banner image missing"));
+  check("movePackage submit: blocked without a banner image", /banner image/i.test(await send(actBtn(tier("Premium"), "Submit for review"))) && (await pkgs())[1].status === "draft");
   await go("/photographer/services");
-  t = tier("Basic");
-  check("movePackage submit: blocked with 2 images", /between 3 and 5 images/.test(await send(actBtn(t, "Submit for review"))) && (await pkgs())[0].status === "draft");
-  await sql`insert into package_images (package_id, image_url, sort_order) values (${basic.id}, 'https://x.test/f2.jpg', 2)`;
+  check("movePackage submit: ok with the banner", soft(await send(actBtn(tier("Basic"), "Submit for review")), "Submitted for review.") && (await pkgs())[0].status === "pending_review");
   await go("/photographer/services");
-  t = tier("Basic");
-  check("movePackage submit: ok with 3 images", soft(await send(actBtn(t, "Submit for review")), "Submitted for review.") && (await pkgs())[0].status === "pending_review");
+  check("movePackage withdraw: pending_review -> draft", soft(await send(actBtn(tier("Basic"), "Withdraw")), "Moved back to draft.") && (await pkgs())[0].status === "draft");
   await go("/photographer/services");
-  t = tier("Basic");
-  check("movePackage withdraw: pending_review -> draft", soft(await send(actBtn(t, "Withdraw")), "Moved back to draft.") && (await pkgs())[0].status === "draft");
-  await go("/photographer/services");
-  t = tier("Basic");
-  await send(actBtn(t, "Submit for review"));
+  await send(actBtn(tier("Basic"), "Submit for review"));
 
   // ---- no publish control + tampered forms ----
   await go("/photographer/services");
   check("no Publish/Approve control exists in the photographer UI", (await page.locator("button:text-matches('publish|approve', 'i')").count()) === 0);
-  t = tier("Basic");
+  let t = tier("Basic");
   const wd = actBtn(t, "Withdraw");
   await wd.locator("input[name=move]").evaluate((el) => (el.value = "publish"));
   check("tampered move=publish rejected", (await send(wd)) === "Invalid action." && (await pkgs())[0].status === "pending_review");
   const [otherPh] = await sql`insert into photographers (user_id, business_name, slug, status) values (${other.id}, 'Other Studio', ${"other-" + tag}, 'approved') returning id`;
-  const [otherPkg] = await sql`insert into packages (photographer_id, service_id, level, name, base_price, offer_price) values (${otherPh.id}, ${svcId}, 'basic', 'Other pkg', 100, 100) returning id`;
+  const [otherPkg] = await sql`insert into packages (photographer_id, service_id, level, name, base_price, offer_price) values (${otherPh.id}, ${svcId}, 'basic', 'Other pkg', 2500, 2500) returning id`;
   await sql`insert into photographer_services (photographer_id, service_id) values (${otherPh.id}, ${svcId}) on conflict do nothing`;
   await go("/photographer/services");
   t = tier("Basic");
@@ -177,48 +175,37 @@ try {
   const [{ status: otherStatus }] = await sql`select status from packages where id = ${otherPkg.id}`;
   check("other photographer's package untouched", otherStatus === "draft");
 
-  // ---- edit published => pending_review; remove image from published => pending_review ----
+  // ---- live package: edits apply immediately (0022); its only banner cannot be removed ----
+  basic = (await pkgs())[0];
   await sql`update packages set status = 'published' where id = ${basic.id}`; // admin action (superuser)
-  await go("/photographer/services");
-  t = tier("Basic");
-  form = await open(t, "Edit");
+  dlg = await editDialog("Basic");
+  form = dlg.locator("form").filter({ has: page.locator("input[name=basePrice]") }).first();
   await form.locator("input[name=basePrice]").fill("7000");
   await form.locator("input[name=offerPrice]").fill("5500");
   const editMsg = await send(form);
-  check("savePackage: editing published sends it to pending_review", /sent for review/i.test(editMsg) && (await pkgs())[0].status === "pending_review", editMsg);
+  check("savePackage: editing a live package applies immediately (stays published)", soft(editMsg, "Package saved.") && (await pkgs())[0].status === "published", editMsg);
   check("price edit stored (base 7000 / offer 5500, legacy price mirrors offer)", await pkgs().then(([k]) => k.base_price === "7000.00" && k.offer_price === "5500.00" && k.price === "5500.00"));
   await go("/photographer/services");
   check("panel shows offer price with struck-through base price", (await tier("Basic").locator("s:has-text('7,000')").count()) === 1 && (await tier("Basic").textContent()).includes("5,500"));
-  await go("/photographer/services");
-  form = await open(tier("Basic"), "Edit");
+  dlg = await editDialog("Basic");
+  form = dlg.locator("form").filter({ has: page.locator("input[name=basePrice]") }).first();
   check("edit form prefilled with existing base/offer", (await form.locator("input[name=basePrice]").inputValue()) === "7000" && (await form.locator("input[name=offerPrice]").inputValue()) === "5500");
   await form.locator("input[name=offerPrice]").fill("8000");
   check("edit: offer above base rejected, stored values unchanged", /cannot be higher/i.test(await send(form)) && await pkgs().then(([k]) => k.offer_price === "5500.00"));
-  await sql`update packages set status = 'published' where id = ${basic.id}`;
-  await go("/photographer/services");
-  t = tier("Basic");
-  const rm = actBtn(t, "Remove");
-  const rmMsg = await send(rm);
-  const afterRm = (await pkgs())[0];
-  check("deletePackageImage: published -> pending_review (not draft), image removed", afterRm.status === "pending_review" && afterRm.imgs === 2, `${afterRm.status} ${afterRm.imgs} ${rmMsg}`);
-  check("pending_review package with 2 images cannot be published (DB)", await sql`update packages set status = 'published' where id = ${basic.id}`.then(() => false, (e) => e.code === "P0001"));
-  await sql`insert into package_images (package_id, image_url, sort_order) values (${basic.id}, 'https://x.test/f9.jpg', 9)`;
-  await sql`update packages set status = 'draft' where id = ${basic.id}`;
-  for (let i = 0; i < 2; i++) await sql`insert into package_images (package_id, image_url, sort_order) values (${basic.id}, ${"https://x.test/g" + i + ".jpg"}, ${20 + i})`;
-  check("package image max 5 enforced", await sql`insert into package_images (package_id, image_url) values (${basic.id}, 'https://x.test/six.jpg')`.then(() => false, (e) => /more than 5/.test(e.message)));
+  dlg = await editDialog("Basic");
+  const rmMsg = await send(actBtn(dlg, "Remove"));
+  check("live package: removing its only banner is refused, package stays published", rmMsg !== "Image removed." && await pkgs().then(([k]) => k.imgs === 1 && k.status === "published"), rmMsg);
   await sql`update packages set status = 'rejected' where id = ${basic.id}`;
   await go("/photographer/services");
-  t = tier("Basic");
-  check("movePackage: rejected package can be resubmitted", soft(await send(actBtn(t, "Submit for review")), "Submitted for review."));
+  check("movePackage: rejected package can be resubmitted", soft(await send(actBtn(tier("Basic"), "Submit for review")), "Submitted for review."));
 
   // ---- deletePackage / service removal guard ----
   await go("/photographer/services");
   check("removeService hidden while service has packages", (await page.locator("button:text-is('Remove service')").count()) === 0);
-  t = tier("Premium");
-  check("deletePackage", soft(await send(actBtn(t, "Delete")), "") && (await pkgs()).map((p) => p.level).join() === "basic");
+  check("deletePackage", soft(await send(actBtn(tier("Premium"), "Delete")), "") && (await pkgs()).map((p) => p.level).join() === "basic");
   await sql`update packages set status = 'inactive' where id = ${basic.id}`;
   await go("/photographer/services");
-  check("inactive (admin-deactivated) package shows no Edit/Delete controls", (await tier("Basic").locator("button:text-is('Delete')").count()) === 0 && (await tier("Basic").locator("summary:has-text('Edit')").count()) === 0);
+  check("inactive (admin-deactivated) package shows no Edit/Delete controls", (await tier("Basic").locator("button:text-is('Delete')").count()) === 0 && (await tier("Basic").locator("button:text-is('Edit')").count()) === 0);
   await sql`update packages set status = 'draft' where id = ${basic.id}`;
   await go("/photographer/services");
   await send(actBtn(tier("Basic"), "Delete"));
@@ -261,14 +248,8 @@ try {
     form = page.locator("form").filter({ has: page.locator("input[name=name]") }).first();
     await form.locator("input[name=name]").fill("Blocked");
     check(`${status}: createSegment blocked`, /not authorized/i.test(await send(form)) && (await sql`select 1 from portfolio_segments where photographer_id = ${row.id}`).length === 0);
-    await go("/photographer/services");
-    t = tier("Standard");
-    form = await open(t, "Add package");
-    await form.locator("input[name=name]").fill("Blocked");
-    await form.locator("input[name=basePrice]").fill("100");
-    await form.locator("input[name=offerPrice]").fill("100");
-    await form.locator("input[name=shortDescription]").fill("x");
-    await form.locator("textarea[name=inclusions]").fill("x");
+    form = await addDialog("Standard");
+    await fillNew(form, "3000", "3000", ["x"]);
     check(`${status}: savePackage create blocked`, /not authorized/i.test(await send(form)) && (await pkgs()).length === 0);
     await go("/photographer/dashboard");
     check(`${status}: dashboard shows status, no public link`, (await page.textContent("main")).toLowerCase().includes(status) && (await page.locator("a:has-text('View public profile')").count()) === 0);
@@ -277,15 +258,10 @@ try {
     check(`${status}: not visible to the public`, pub.length === 0);
   }
   await setStatus("pending");
-  await go("/photographer/services");
-  t = tier("Standard");
-  form = await open(t, "Add package");
-  await form.locator("input[name=name]").fill("Pending draft");
-  await form.locator("input[name=basePrice]").fill("100");
-  await form.locator("input[name=offerPrice]").fill("100");
-  await form.locator("input[name=shortDescription]").fill("x");
-  await form.locator("textarea[name=inclusions]").fill("x");
-  check("pending: may create drafts", soft(await send(form), "Package created as a draft."));
+  form = await addDialog("Standard");
+  await fillNew(form, "3000", "3000", ["x"]);
+  await form.locator("button[type=submit]").click();
+  check("pending: may create drafts (with banner)", (await poll(async () => (await pkgs()).filter((k) => k.level === "standard" && k.imgs === 1))).length === 1);
   const pubPk = await sql.begin(async (tx) => { await tx`set local role anon`; return tx`select 1 from packages where photographer_id = ${row.id}`; });
   check("pending: drafts not visible to the public", pubPk.length === 0);
   await go("/photographer/dashboard");
@@ -317,7 +293,7 @@ try {
   const emMsg = await send(em);
   check("updateAccountEmail: valid address accepted (confirmation required)", /confirm/i.test(emMsg), emMsg);
   await go("/photographer/settings");
-  await page.locator("button:text-is('Log out')").click();
+  await page.locator("main button:text-is('Log out')").first().click();
   await page.waitForURL("**/photographer/login");
   check("logout: redirected to login", page.url().includes("/photographer/login"));
   await page.goto(APP + "/photographer/dashboard");
@@ -327,6 +303,11 @@ try {
   results.push(false);
 } finally {
   await browser.close();
+  // Banners created through the real Add package dialog live in R2: remove every object under these photographers.
+  for (const { id } of await sql`select id from photographers where user_id in ${sql(userIds)}`) {
+    const keys = ((await s3.send(new ListObjectsV2Command({ Bucket: process.env.R2_BUCKET, Prefix: `packages/${id}/` }))).Contents ?? []).map((o) => ({ Key: o.Key }));
+    if (keys.length) await s3.send(new DeleteObjectsCommand({ Bucket: process.env.R2_BUCKET, Delete: { Objects: keys } }));
+  }
   await sql.begin(async (tx) => {
     await tx`alter table photographers disable trigger cascade_photographer_deletion_trigger`;
     await tx`delete from photographers where user_id in ${tx(userIds)}`;

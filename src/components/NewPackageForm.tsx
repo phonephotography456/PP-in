@@ -15,7 +15,6 @@ export function NewPackageForm({ action, children }: { action: Action; children:
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
@@ -25,19 +24,25 @@ export function NewPackageForm({ action, children }: { action: Action; children:
     setFile(f ?? null);
   }
 
-  const onSuccess = useCallback(async (r: NonNullable<Result>) => {
-    if (r.id && file) {
-      setBusy(true);
+  // The banner is uploaded inside the action, not in onSuccess: saving revalidates the page, which swaps this form for
+  // the new package card in the same render, so an effect-based upload would never run.
+  const create = useCallback(async (prev: Result, fd: FormData): Promise<Result> => {
+    const r = await action(prev, fd);
+    if (r?.ok && r.id && file) {
       const res = await postImage("package", r.id, file);
-      setBusy(false);
-      if (!res.ok) { setError(`Package saved, but the banner failed. Open Edit to upload it. ${res.text}`); router.refresh(); return; }
+      router.refresh();
+      if (!res.ok) return { error: `Package saved, but the banner failed. Open Edit to upload it. ${res.text}` };
     }
+    return r;
+  }, [action, file, router]);
+
+  const onSuccess = useCallback(() => {
     document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
     router.refresh();
-  }, [file, router]);
+  }, [router]);
 
   return (
-    <PanelForm action={action} submit="Create package" className="grid gap-3" onSuccess={onSuccess} busy={busy}>
+    <PanelForm action={create} submit="Create package" className="grid gap-3" onSuccess={onSuccess}>
       <div>
         <p className="label">Banner image (required)</p>
         <p className="-mt-1 mb-2 text-xs text-muted">The main picture on the package card. JPEG, PNG or WebP, up to 5 MB.</p>

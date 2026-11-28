@@ -1,5 +1,9 @@
-// In-memory fixed-window limiter. Per-instance only: swap the Map for a shared store
-// (Redis/DB) before running more than one server instance.
+import { isIP } from "node:net";
+import { sql } from "drizzle-orm";
+import { db } from "@/db";
+
+// In-memory fixed-window limiter, per instance. Used for per-user limits on authenticated actions (uploads, reviews),
+// where the DB already caps what a user can create. The auth endpoints use sharedRateLimit below instead.
 const hits = new Map<string, { count: number; resetAt: number }>();
 
 export function rateLimit(key: string, limit: number, windowMs: number) {
@@ -26,7 +30,29 @@ export function clientIp(req: Request) {
   const hops = Number(process.env.TRUSTED_PROXY_HOPS ?? 1);
   if (!(hops > 0)) return "direct";
   const chain = (req.headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  return chain[chain.length - hops] || req.headers.get("x-real-ip") || "unknown";
+  const ip = chain[chain.length - hops] || req.headers.get("x-real-ip") || "";
+  return isIP(ip) ? ip : "unknown"; // never key a bucket on arbitrary header text
+}
+
+/**
+ * Fixed-window limiter shared by every app instance (Postgres row per key, atomic upsert). Login/OTP brute force must
+ * not get N times the budget when N instances run. Falls back to the in-memory limiter if the database is unreachable.
+ */
+async function sharedRateLimit(key: string, limit: number, windowMs: number) {
+  try {
+    const [row] = await db.execute<{ count: number; retry: number }>(sql`
+      insert into app_private.rate_limits as r (key, count, reset_at)
+      values (${key}, 1, now() + make_interval(secs => ${windowMs / 1000}))
+      on conflict (key) do update set
+        count = case when r.reset_at <= now() then 1 else r.count + 1 end,
+        reset_at = case when r.reset_at <= now() then excluded.reset_at else r.reset_at end
+      returning count, ceil(extract(epoch from reset_at - now()))::int as retry`);
+    if (Math.random() < 0.01) await db.execute(sql`delete from app_private.rate_limits where reset_at < now()`);
+    return row.count <= limit ? { ok: true, retryAfter: 0 } : { ok: false, retryAfter: Math.max(row.retry, 1) };
+  } catch (e) {
+    console.error("shared rate limit unavailable, using in-memory", (e as Error).message);
+    return rateLimit(key, limit, windowMs);
+  }
 }
 
 const MIN = 60_000;
@@ -42,12 +68,12 @@ export const LIMITS = {
 } as const;
 
 /** Returns a 429 Response when the IP or email bucket is exhausted, else null. */
-export function limited(req: Request, action: keyof typeof LIMITS, email: string) {
+export async function limited(req: Request, action: keyof typeof LIMITS, email: string) {
   const [ipMax, emailMax, win] = LIMITS[action];
-  const checks = [
-    rateLimit(`${action}:ip:${clientIp(req)}`, ipMax, win),
-    rateLimit(`${action}:email:${email.toLowerCase()}`, emailMax, win),
-  ];
+  const checks = await Promise.all([
+    sharedRateLimit(`${action}:ip:${clientIp(req)}`, ipMax, win),
+    sharedRateLimit(`${action}:email:${email.toLowerCase()}`, emailMax, win),
+  ]);
   const hit = checks.find((c) => !c.ok);
   if (!hit) return null;
   return Response.json(

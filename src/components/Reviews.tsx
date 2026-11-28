@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { withUser } from "@/db/with-user";
-import { packages, serviceReviews } from "@/db/schema";
+import { serviceReviews } from "@/db/schema";
 import { and, desc, eq, ne } from "drizzle-orm";
 import { getUser, roleOf } from "@/lib/auth";
 import { LEVEL_LABEL } from "@/lib/format";
@@ -42,12 +42,14 @@ async function WriteReview({ photographerId, serviceId, targets, path }: { photo
     );
   }
 
-  const mine = await withUser(user.id, (tx) =>
-    tx.select({ status: serviceReviews.status, level: packages.level }).from(serviceReviews)
-      .leftJoin(packages, eq(packages.id, serviceReviews.packageId))
+  // Package level comes from the public targets: signed-in users cannot read other photographers' packages (0028).
+  const levelOf = new Map(targets.flatMap((t) => t.packages).map((k) => [k.id, k.level]));
+  const rows = await withUser(user.id, (tx) =>
+    tx.select({ status: serviceReviews.status, packageId: serviceReviews.packageId }).from(serviceReviews)
       .where(and(eq(serviceReviews.reviewerUserId, user.id), eq(serviceReviews.photographerId, photographerId), eq(serviceReviews.serviceId, serviceId), ne(serviceReviews.status, "rejected")))
       .orderBy(desc(serviceReviews.submittedAt)),
   );
+  const mine = rows.map((r) => ({ status: r.status, level: r.packageId ? levelOf.get(r.packageId) : undefined }));
   return (
     <Modal label="Write a review" title="Write a review" triggerClass="btn-primary px-8 py-3 text-base">
       {mine.map((m, i) => (
