@@ -89,6 +89,14 @@ try {
       const pub = await tx`select privilege_type from aclexplode((select relacl from pg_class where oid = ${"public." + t}::regclass)) where grantee = 0`;
       check(`privileges: PUBLIC has none on ${t}`, pub.length === 0, pub.map((r) => r.privilege_type).join(","));
     }
+    // review_package_is_public (SECURITY DEFINER): only the customer review insert policy calls it.
+    const RPIP = "public.review_package_is_public(uuid, uuid, uuid)";
+    for (const [role, want] of [["anon", false], ["authenticated", true], ["service_role", true]]) {
+      const ok = (await tx`select has_function_privilege(${role}, ${RPIP}, 'EXECUTE') ok`)[0].ok;
+      check(`privileges: ${role} ${want ? "can" : "cannot"} execute review_package_is_public`, ok === want, String(ok));
+    }
+    const rpipPublic = await tx`select 1 from aclexplode((select proacl from pg_proc where oid = ${RPIP}::regprocedure)) where grantee = 0`;
+    check("privileges: PUBLIC cannot execute review_package_is_public", rpipPublic.length === 0);
 
     // ---- anon ----
     await as(null);
@@ -119,6 +127,7 @@ try {
     await denied("anon: update landing page", () => tx`update landing_pages set name = 'pwn' where id = ${lpPub.id}`, NOPRIV);
     await denied("anon: delete landing page", () => tx`delete from landing_pages where id = ${lpPub.id}`, NOPRIV);
     for (const t of CMS) await denied(`anon: truncate ${t}`, () => tx.unsafe(`truncate public.${t}`), NOPRIV);
+    await denied("anon: rpc review_package_is_public", () => tx`select review_package_is_public(${B}, ${svc.id}, ${bPub})`, NOPRIV);
 
     // ---- customer ----
     await as(cust);
