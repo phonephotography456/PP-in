@@ -70,6 +70,25 @@ try {
     const rApproved = await rpkg("basic", "approved");
     const rPending = await rpkg("standard", "pending");
     const rRejected = await rpkg("premium", "rejected");
+    // CMS fixtures: one draft and one published row per table.
+    const [blogDraft] = await tx`insert into blog_posts (title, slug, status) values ('RLS draft', 'rls-blog-draft-zz', 'draft') returning id`;
+    const [blogPub] = await tx`insert into blog_posts (title, slug, status) values ('RLS pub', 'rls-blog-pub-zz', 'published') returning id`;
+    const [lpDraft] = await tx`insert into landing_pages (name, slug, status) values ('RLS draft', 'rls-lp-draft-zz', 'draft') returning id`;
+    const [lpPub] = await tx`insert into landing_pages (name, slug, status) values ('RLS pub', 'rls-lp-pub-zz', 'published') returning id`;
+    const CMS = ["blog_posts", "landing_pages"];
+
+    // ---- CMS table privileges (catalog, independent of RLS) ----
+    const PRIVS = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "TRIGGER", "REFERENCES", "MAINTAIN"];
+    const EXPECTED = { anon: ["SELECT"], authenticated: ["SELECT", "INSERT", "UPDATE", "DELETE"] };
+    for (const t of CMS) {
+      for (const [role, want] of Object.entries(EXPECTED)) {
+        const have = [];
+        for (const p of PRIVS) if ((await tx`select has_table_privilege(${role}, ${"public." + t}, ${p}) ok`)[0].ok) have.push(p);
+        check(`privileges: ${role} on ${t} = ${want.join(",")}`, have.join(",") === want.join(","), have.join(","));
+      }
+      const pub = await tx`select privilege_type from aclexplode((select relacl from pg_class where oid = ${"public." + t}::regclass)) where grantee = 0`;
+      check(`privileges: PUBLIC has none on ${t}`, pub.length === 0, pub.map((r) => r.privilege_type).join(","));
+    }
 
     // ---- anon ----
     await as(null);
@@ -88,6 +107,18 @@ try {
     await denied("anon: rpc admin_reviewer_emails", () => tx`select * from admin_reviewer_emails(array[${cust}]::uuid[])`);
     await denied("anon: read auth.users", () => tx`select email from auth.users`);
     await denied("anon: truncate", () => tx`truncate service_reviews`);
+    check("anon: draft blog post hidden", (await tx`select 1 from blog_posts where id = ${blogDraft.id}`).length === 0);
+    check("anon: published blog post visible", (await tx`select 1 from blog_posts where id = ${blogPub.id}`).length === 1);
+    check("anon: draft landing page hidden", (await tx`select 1 from landing_pages where id = ${lpDraft.id}`).length === 0);
+    check("anon: published landing page visible", (await tx`select 1 from landing_pages where id = ${lpPub.id}`).length === 1);
+    const NOPRIV = /permission denied/;
+    await denied("anon: insert blog post", () => tx`insert into blog_posts (title, slug) values ('x', 'rls-anon-zz')`, NOPRIV);
+    await denied("anon: update blog post", () => tx`update blog_posts set title = 'pwn' where id = ${blogPub.id}`, NOPRIV);
+    await denied("anon: delete blog post", () => tx`delete from blog_posts where id = ${blogPub.id}`, NOPRIV);
+    await denied("anon: insert landing page", () => tx`insert into landing_pages (name, slug) values ('x', 'rls-anon-zz')`, NOPRIV);
+    await denied("anon: update landing page", () => tx`update landing_pages set name = 'pwn' where id = ${lpPub.id}`, NOPRIV);
+    await denied("anon: delete landing page", () => tx`delete from landing_pages where id = ${lpPub.id}`, NOPRIV);
+    for (const t of CMS) await denied(`anon: truncate ${t}`, () => tx.unsafe(`truncate public.${t}`), NOPRIV);
 
     // ---- customer ----
     await as(cust);
@@ -105,6 +136,15 @@ try {
     check("customer: no photographer email / user_id readable", (await tx`select email, user_id from photographers where id in (${A}, ${B}, ${P})`).length === 0);
     check("customer: other reviewers' user ids not readable", (await tx`select reviewer_user_id from service_reviews where id = ${revApprovedB.id}`).length === 0);
     check("customer: own reviews still readable", (await tx`select 1 from service_reviews where reviewer_user_id = ${cust}`).length > 0);
+    check("customer: draft CMS content hidden", (await tx`select 1 from blog_posts where id = ${blogDraft.id} union all select 1 from landing_pages where id = ${lpDraft.id}`).length === 0);
+    const NORLS = /row-level security/;
+    await denied("customer: insert blog post", () => tx`insert into blog_posts (title, slug) values ('x', 'rls-cust-zz')`, NORLS);
+    await denied("customer: update blog post", () => tx`update blog_posts set title = 'pwn' where id = ${blogPub.id}`);
+    await denied("customer: delete blog post", () => tx`delete from blog_posts where id = ${blogPub.id}`);
+    await denied("customer: insert landing page", () => tx`insert into landing_pages (name, slug) values ('x', 'rls-cust-zz')`, NORLS);
+    await denied("customer: update landing page", () => tx`update landing_pages set name = 'pwn' where id = ${lpPub.id}`);
+    await denied("customer: delete landing page", () => tx`delete from landing_pages where id = ${lpPub.id}`);
+    for (const t of CMS) await denied(`customer: truncate ${t}`, () => tx.unsafe(`truncate public.${t}`), NOPRIV);
 
     // ---- photographer A ----
     await as(uA);
@@ -138,6 +178,10 @@ try {
     await denied("photographer: remove service whose packages have reviews (cascade)", () => tx`delete from photographer_services where photographer_id = ${A} and service_id = ${svcR.id}`, /has customer reviews/);
     check("photographer: approved + pending reviews survive", (await (async () => { await tx`reset role`; const n = (await tx`select count(*)::int n from service_reviews where package_id in (${rApproved}, ${rPending})`)[0].n; await as(uA); return n; })()) === 2);
     await allowed("photographer: delete package whose only review was rejected", () => tx`delete from packages where id = ${rRejected}`);
+    check("photographer: draft CMS content hidden", (await tx`select 1 from blog_posts where id = ${blogDraft.id} union all select 1 from landing_pages where id = ${lpDraft.id}`).length === 0);
+    await denied("photographer: insert blog post", () => tx`insert into blog_posts (title, slug) values ('x', 'rls-ph-zz')`, NORLS);
+    await denied("photographer: update landing page", () => tx`update landing_pages set name = 'pwn' where id = ${lpPub.id}`);
+    await denied("photographer: delete blog post", () => tx`delete from blog_posts where id = ${blogPub.id}`);
 
     await as(uP);
     await denied("pending photographer: approve self", () => tx`update photographers set status = 'approved' where id = ${P}`);
@@ -149,6 +193,14 @@ try {
     await allowed("admin: read reviewer emails", () => tx`select * from admin_reviewer_emails(array[${cust}]::uuid[])`);
     check("admin: reads every photographer's email / user_id", (await tx`select email, user_id from photographers where id in (${A}, ${B}, ${P})`).length === 3);
     await allowed("admin: may still delete a package with reviews", () => tx`delete from packages where id = ${rApproved}`);
+    check("admin: sees draft CMS content", (await tx`select 1 from blog_posts where id = ${blogDraft.id} union all select 1 from landing_pages where id = ${lpDraft.id}`).length === 2);
+    await allowed("admin: insert blog post", () => tx`insert into blog_posts (title, slug) values ('x', 'rls-admin-zz') returning id`);
+    await allowed("admin: update blog post", () => tx`update blog_posts set title = 'edited' where id = ${blogDraft.id}`);
+    await allowed("admin: delete blog post", () => tx`delete from blog_posts where id = ${blogPub.id}`);
+    await allowed("admin: insert landing page", () => tx`insert into landing_pages (name, slug) values ('x', 'rls-admin-zz') returning id`);
+    await allowed("admin: update landing page", () => tx`update landing_pages set name = 'edited' where id = ${lpDraft.id}`);
+    await allowed("admin: delete landing page", () => tx`delete from landing_pages where id = ${lpPub.id}`);
+    for (const t of CMS) await denied(`admin: truncate ${t} (no privilege)`, () => tx.unsafe(`truncate public.${t}`), NOPRIV);
     // anon (public site) still sees approved reviews and approved photographers after the policy change
     await as(null);
     check("anon: approved review of B still public", (await tx`select 1 from service_reviews where id = ${revApprovedB.id}`).length === 1);
