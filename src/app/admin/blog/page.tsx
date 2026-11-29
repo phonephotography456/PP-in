@@ -26,7 +26,7 @@ export default async function AdminBlog() {
               <td>
                 <div className="flex flex-wrap gap-2">
                   <Link href={`/admin/blog/${r.id}`} className="btn-outline btn-sm">Edit</Link>
-                  <Link href={`/admin/blog/${r.id}/preview`} target="_blank" className="btn-outline btn-sm">Preview</Link>
+                  <Link href={r.status === "published" ? `/blog/${r.slug}` : `/admin/blog/${r.id}/preview`} target="_blank" className="btn-outline btn-sm">Preview</Link>
                   <Act action={setBlogStatus} fields={{ id: r.id, status: r.status === "published" ? "draft" : "published" }} label={r.status === "published" ? "Unpublish" : "Publish"} />
                   <Act action={deleteBlogPost} fields={{ id: r.id }} label="Delete" variant="danger" confirm={`Delete "${r.title}"? This cannot be undone.`} />
                 </div>

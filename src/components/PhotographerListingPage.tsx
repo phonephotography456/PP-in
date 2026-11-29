@@ -3,6 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { JsonLd } from "./JsonLd";
+import { JoinCta } from "./JoinCta";
+import { LocationStrip } from "./CityStrip";
+import { PageHero } from "./PageHero";
 import { breadcrumbJsonLd } from "@/lib/jsonld";
 import { PhotographerResults, readFilters, type SP } from "./Listing";
 import { inr } from "@/lib/format";
@@ -48,7 +51,7 @@ export async function listingMetadata(params: Params, searchParams: SP): Promise
 /** Factual intro built only from live listings: counts, cities, services and the lowest package price. */
 function intro(place: string, cov: Coverage, service: { name: string } | null, inCity: boolean) {
   if (!cov.photographers) {
-    return `No smartphone photographers ${service ? `with ${service.name.toLowerCase()} packages ` : ""}are listed in ${place} yet. Browse other locations or services below.`;
+    return `No smartphone photographers ${service ? `with ${service.name.toLowerCase()} packages ` : ""}are listed in ${place} yet. Browse other locations or services.`;
   }
   const one = cov.photographers === 1;
   const where = !inCity && cov.places.length > 1 ? ` across ${andList(cov.places.map((p) => p.cityName))}` : "";
@@ -67,9 +70,7 @@ export function PhotographerListingPage({ params, searchParams }: { params: Para
   return (
     // No boundary around Body: with generateStaticParams the params are known at build time, so the heading and intro
     // render straight into the shell. (A boundary here gets outlined into a script-revealed segment, delaying LCP.)
-    <div className="container-page py-8">
-      <Body params={params} searchParams={searchParams} />
-    </div>
+    <Body params={params} searchParams={searchParams} />
   );
 }
 
@@ -91,6 +92,12 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
   const place = loc.city ? `${loc.city.name}, ${loc.state.name}` : loc.state.name;
   const placeName = loc.city?.name ?? loc.state.name;
   const title = service ? `${service.name} photographers in ${place}` : `Photographers in ${place}`;
+  // Admin page hero. State/city pages use their own banner, H1 and description; combined pages (with a service)
+  // keep the auto H1 and reuse the place's banner, else the service's.
+  const own = loc.city ?? loc.state;
+  const banner = own.bannerImageUrl ?? service?.bannerImageUrl ?? null;
+  const h1 = service ? title : own.heading || title;
+  const text = service ? null : own.description;
   // Links only go to pages that have listings. A state-level service URL whose slug is also a city of the state
   // resolves to the city page, so it is never linked.
   const cityKeys = new Set(loc.cities.map((c) => c.slug));
@@ -104,50 +111,59 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
   ];
   return (
     <>
-      <JsonLd data={breadcrumbJsonLd(crumbs)} />
-      <nav aria-label="Breadcrumb" className="mb-3 text-sm text-muted">
-        <Link href="/photographers" className="hover:underline">Photographers</Link> / <Link href={base} className="hover:underline">{loc.state.name}</Link>
-        {loc.city && <> / <Link href={placePath} className="hover:underline">{loc.city.name}</Link></>}
-        {service && <> / {service.name}</>}
-      </nav>
-      <h1 className="heading-page">{title}</h1>
-      <p className="mt-2 max-w-3xl text-muted">{intro(place, cov, service, !!loc.city)}</p>
+      {banner && <PageHero imageUrl={banner} alt={h1} title={h1} text={text} />}
+      <div className={`container-page ${banner ? "pb-8 pt-2" : "py-8"}`}>
+        <JsonLd data={breadcrumbJsonLd(crumbs)} />
+        {!banner && <h1 className="heading-page">{h1}</h1>}
+        {!banner && text && <p className="mt-2 max-w-3xl text-muted">{text}</p>}
+        <LocationStrip className="mt-6" />
 
-      {!loc.city && cov.places.length > 0 && (
-        <section className="mt-6">
-          <h2 className="text-base font-bold">{service ? `${service.name} photographers by city` : `Cities in ${loc.state.name}`}</h2>
-          <ul className="mt-3 flex flex-wrap gap-2">
-            {cov.places.map((c) => (
-              <li key={c.citySlug}><Link href={`${base}/${c.citySlug}${service ? `/${service.slug}` : ""}`} className={chip}>{c.cityName} ({c.photographers})</Link></li>
-            ))}
-          </ul>
+        {!loc.city && cov.places.length > 0 && (
+          <section className="mt-6">
+            <h2 className="text-base font-bold">{service ? `${service.name} photographers by city` : `Cities in ${loc.state.name}`}</h2>
+            <ul className="mt-3 flex flex-wrap gap-2">
+              {cov.places.map((c) => (
+                <li key={c.citySlug}><Link href={`${base}/${c.citySlug}${service ? `/${service.slug}` : ""}`} className={chip}>{c.cityName} ({c.photographers})</Link></li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {otherServices.length > 0 && (
+          <section className="mt-6">
+            <h2 className="text-base font-bold">{service ? `Other services in ${placeName}` : `Services in ${placeName}`}</h2>
+            <ul className="mt-3 flex flex-wrap gap-2">
+              {otherServices.map((s) => <li key={s.slug}><Link href={`${placePath}/${s.slug}`} className={chip}>{s.name} photographers</Link></li>)}
+            </ul>
+          </section>
+        )}
+
+        <section className="mt-8">
+          <h2 className="sr-only">{title}</h2>
+          {/* Own boundary: ?page= is request data, so only the grid streams; the heading and intro stay in the prerendered shell. */}
+          {/* Fallback reserves about one card row, so the footer does not jump when the grid streams in (CLS). */}
+          <Suspense fallback={<p className="min-h-[28rem] text-sm text-muted">Loading photographers…</p>}>
+            <PhotographerResults filters={{ state: loc.state.slug, city: citySlug, service: service?.slug }} searchParams={searchParams} basePath={here} />
+          </Suspense>
         </section>
-      )}
 
-      {otherServices.length > 0 && (
-        <section className="mt-6">
-          <h2 className="text-base font-bold">{service ? `Other services in ${placeName}` : `Services in ${placeName}`}</h2>
-          <ul className="mt-3 flex flex-wrap gap-2">
-            {otherServices.map((s) => <li key={s.slug}><Link href={`${placePath}/${s.slug}`} className={chip}>{s.name} photographers</Link></li>)}
-          </ul>
-        </section>
-      )}
+        {(service || loc.city) && (
+          <p className="mt-8 text-sm text-muted">
+            {service && <>See all <Link href={`/services/${service.slug}`} className="font-semibold underline">{service.name.toLowerCase()} packages across India</Link>. </>}
+            {loc.city && <>Browse <Link href={base} className="font-semibold underline">all photographers in {loc.state.name}</Link>.</>}
+          </p>
+        )}
 
-      <section className="mt-8">
-        <h2 className="sr-only">{title}</h2>
-        {/* Own boundary: ?page= is request data, so only the grid streams; the heading and intro stay in the prerendered shell. */}
-        {/* Fallback reserves about one card row, so the footer does not jump when the grid streams in (CLS). */}
-        <Suspense fallback={<p className="min-h-[28rem] text-sm text-muted">Loading photographers…</p>}>
-          <PhotographerResults filters={{ state: loc.state.slug, city: citySlug, service: service?.slug }} searchParams={searchParams} basePath={here} />
-        </Suspense>
-      </section>
-
-      {(service || loc.city) && (
-        <p className="mt-8 text-sm text-muted">
-          {service && <>See all <Link href={`/services/${service.slug}`} className="font-semibold underline">{service.name.toLowerCase()} packages across India</Link>. </>}
-          {loc.city && <>Browse <Link href={base} className="font-semibold underline">all photographers in {loc.state.name}</Link>.</>}
-        </p>
-      )}
+        {/* Breadcrumb + factual intro sit below the listings; the hero carries the page's own heading and text. */}
+        <nav aria-label="Breadcrumb" className="mt-12 text-sm text-muted">
+          <Link href="/photographers" className="hover:underline">Photographers</Link> / <Link href={base} className="hover:underline">{loc.state.name}</Link>
+          {loc.city && <> / <Link href={placePath} className="hover:underline">{loc.city.name}</Link></>}
+          {service && <> / {service.name}</>}
+        </nav>
+        {/* Admin bottom paragraph on the place's own page; combined pages keep the automatic text. */}
+        <p className="mt-2 whitespace-pre-line text-muted">{(!service && own.introText) || intro(place, cov, service, !!loc.city)}</p>
+        <div className="mt-12"><JoinCta /></div>
+      </div>
     </>
   );
 }

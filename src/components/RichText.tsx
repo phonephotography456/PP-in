@@ -1,4 +1,6 @@
+import Image from "next/image";
 import { Fragment, type CSSProperties, type ReactNode } from "react";
+import { ownImage } from "./Photo";
 import { sanitizeDoc, type RichNode } from "@/lib/rich-text";
 
 /**
@@ -54,8 +56,8 @@ function render(n: RichNode, key: number): ReactNode {
       const { src, alt, caption } = n.attrs as { src: string; alt: string; caption: string };
       return (
         <figure key={key}>
-          {/* eslint-disable-next-line @next/next/no-img-element -- already resized WebP on R2 */}
-          <img src={src} alt={alt} loading="lazy" decoding="async" />
+          {/* Own uploads go through the image optimizer at article width; the real aspect ratio is kept (height: auto). */}
+          <Image src={src} alt={alt} width={1200} height={800} sizes="(min-width:768px) 768px, 100vw" unoptimized={!ownImage(src)} style={{ width: "100%", height: "auto" }} />
           {caption && <figcaption>{caption}</figcaption>}
         </figure>
       );

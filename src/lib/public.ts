@@ -4,7 +4,7 @@ import { connection } from "next/server";
 import { cacheLife, cacheTag } from "next/cache";
 import {
   blogPosts, cities, homepageBanners, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones, photographers,
-  photographerServices, portfolioImages, portfolioSegments, serviceReviews, services, smartphoneBrands, smartphoneModels, states,
+  photographerServices, portfolioImages, portfolioSegments, serviceReviews, services, siteSettings, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { withAnon } from "@/db/with-anon";
 import { LEVELS, PRICE_RANGES, youtubeId, type Level } from "@/lib/format";
@@ -132,24 +132,36 @@ function packageWhere(f: Filters): SQL {
   return and(...conds)!;
 }
 
-const packageFrom = <T extends Tx>(tx: T) => ({
-  base: tx
-    .select({
-      id: packages.id, level: packages.level, name: packages.name, base: packages.basePrice, offer: packages.offerPrice, short: packages.shortDescription,
-      travelStayIncluded: gated(services.travelStayEnabled, packages.travelStayIncluded), locationIncluded: gated(services.locationEnabled, packages.locationIncluded),
-      makeupIncluded: gated(services.makeupEnabled, packages.makeupIncluded), costumeIncluded: gated(services.costumeEnabled, packages.costumeIncluded),
-      image: sql<string | null>`(select pi.image_url from ${packageImages} pi where pi.package_id = ${packages.id} order by pi.sort_order, pi.created_at limit 1)`,
-      serviceSlug: services.slug, serviceName: services.name,
-      pSlug: photographers.slug, pName: photographers.businessName, pLogo: sql<string | null>`coalesce(${photographers.logoUrl}, ${photographers.profilePhotoUrl})`,
-      phone: photographers.phone, whatsapp: photographers.whatsapp, city: cities.name, state: states.name,
-      phoneModel: sql<string | null>`(select m.name from ${photographerPhones} pp join ${smartphoneModels} m on m.id = pp.model_id where pp.photographer_id = ${photographers.id} and m.status = 'active' order by pp.created_at limit 1)`,
-    })
-    .from(packages)
-    .innerJoin(photographers, eq(photographers.id, packages.photographerId))
-    .innerJoin(services, eq(services.id, packages.serviceId))
-    .innerJoin(cities, eq(cities.id, photographers.cityId))
-    .innerJoin(states, eq(states.id, photographers.stateId)),
-});
+const packageFrom = <T extends Tx>(tx: T) => {
+  // First banner image and first active phone model per card, as LATERAL joins: evaluated once per result row after
+  // filtering, each an indexed lookup (package_images (package_id, sort_order), photographer_phones (photographer_id, …)).
+  const firstImage = tx.select({ url: packageImages.imageUrl }).from(packageImages)
+    .where(eq(packageImages.packageId, packages.id)).orderBy(asc(packageImages.sortOrder), asc(packageImages.createdAt)).limit(1).as("first_image");
+  const firstPhone = tx.select({ model: smartphoneModels.name }).from(photographerPhones)
+    .innerJoin(smartphoneModels, eq(smartphoneModels.id, photographerPhones.modelId))
+    .where(and(eq(photographerPhones.photographerId, photographers.id), eq(smartphoneModels.status, "active")))
+    .orderBy(asc(photographerPhones.createdAt)).limit(1).as("first_phone");
+  return {
+    base: tx
+      .select({
+        id: packages.id, level: packages.level, name: packages.name, base: packages.basePrice, offer: packages.offerPrice, short: packages.shortDescription,
+        travelStayIncluded: gated(services.travelStayEnabled, packages.travelStayIncluded), locationIncluded: gated(services.locationEnabled, packages.locationIncluded),
+        makeupIncluded: gated(services.makeupEnabled, packages.makeupIncluded), costumeIncluded: gated(services.costumeEnabled, packages.costumeIncluded),
+        image: sql<string | null>`${firstImage.url}`,
+        serviceSlug: services.slug, serviceName: services.name,
+        pSlug: photographers.slug, pName: photographers.businessName, pLogo: sql<string | null>`coalesce(${photographers.logoUrl}, ${photographers.profilePhotoUrl})`,
+        phone: photographers.phone, whatsapp: photographers.whatsapp, city: cities.name, state: states.name,
+        phoneModel: sql<string | null>`${firstPhone.model}`,
+      })
+      .from(packages)
+      .innerJoin(photographers, eq(photographers.id, packages.photographerId))
+      .innerJoin(services, eq(services.id, packages.serviceId))
+      .innerJoin(cities, eq(cities.id, photographers.cityId))
+      .innerJoin(states, eq(states.id, photographers.stateId))
+      .leftJoinLateral(firstImage, sql`true`)
+      .leftJoinLateral(firstPhone, sql`true`),
+  };
+};
 
 type PkgRow = Awaited<ReturnType<ReturnType<typeof packageFrom>["base"]["limit"]>>[number];
 const toCard = (r: PkgRow): PackageCardData => ({
@@ -160,15 +172,17 @@ const toCard = (r: PkgRow): PackageCardData => ({
 
 const searchQuery = (f: Filters, limit: number, page: number) => async (tx: Tx) => {
   const where = packageWhere(f);
-  const rows = await packageFrom(tx).base.where(where).orderBy(asc(packages.offerPrice), desc(packages.createdAt), asc(packages.id)).limit(limit).offset((page - 1) * limit);
-  const [{ total }] = await tx
-    .select({ total: count() })
-    .from(packages)
-    .innerJoin(photographers, eq(photographers.id, packages.photographerId))
-    .innerJoin(services, eq(services.id, packages.serviceId))
-    .innerJoin(cities, eq(cities.id, photographers.cityId))
-    .innerJoin(states, eq(states.id, photographers.stateId))
-    .where(where);
+  const [rows, [{ total }]] = await Promise.all([
+    packageFrom(tx).base.where(where).orderBy(asc(packages.offerPrice), desc(packages.createdAt), asc(packages.id)).limit(limit).offset((page - 1) * limit),
+    tx
+      .select({ total: count() })
+      .from(packages)
+      .innerJoin(photographers, eq(photographers.id, packages.photographerId))
+      .innerJoin(services, eq(services.id, packages.serviceId))
+      .innerJoin(cities, eq(cities.id, photographers.cityId))
+      .innerJoin(states, eq(states.id, photographers.stateId))
+      .where(where),
+  ]);
   return { items: rows.map(toCard), total };
 };
 
@@ -248,8 +262,10 @@ export async function listPhotographers(f: { state?: string; city?: string; serv
     const from = () => tx.select(photographerCols).from(photographers).leftJoin(cities, eq(cities.id, photographers.cityId)).leftJoin(states, eq(states.id, photographers.stateId));
     // Location-filtered pages need an active location; the unfiltered list keeps photographers without one out too.
     const active = and(where, eq(cities.isActive, true), eq(states.isActive, true));
-    const rows = await from().where(active).orderBy(desc(photographers.createdAt), asc(photographers.id)).limit(PAGE_SIZE).offset((Math.max(1, page) - 1) * PAGE_SIZE);
-    const [{ total }] = await tx.select({ total: count() }).from(photographers).leftJoin(cities, eq(cities.id, photographers.cityId)).leftJoin(states, eq(states.id, photographers.stateId)).where(active);
+    const [rows, [{ total }]] = await Promise.all([
+      from().where(active).orderBy(desc(photographers.createdAt), asc(photographers.id)).limit(PAGE_SIZE).offset((Math.max(1, page) - 1) * PAGE_SIZE),
+      tx.select({ total: count() }).from(photographers).leftJoin(cities, eq(cities.id, photographers.cityId)).leftJoin(states, eq(states.id, photographers.stateId)).where(active),
+    ]);
     return { items: await withServices(tx, rows), total };
   });
 }
@@ -272,12 +288,15 @@ export async function getLocationStrip() {
   "use cache";
   pub();
   return withAnon(async (tx) => {
-    const st = await tx.select({ name: states.name, slug: states.slug, imageUrl: states.imageUrl }).from(states)
-      .where(and(eq(states.isActive, true), isNotNull(states.imageUrl), sql`exists (select 1 from ${photographers} p join ${cities} c on c.id = p.city_id where p.state_id = "states"."id" and c.is_active and p.status = 'approved')`))
-      .orderBy(asc(states.sortOrder), asc(states.name));
-    const ci = await tx.select({ name: cities.name, slug: cities.slug, stateSlug: states.slug, imageUrl: cities.imageUrl }).from(cities)
-      .innerJoin(states, eq(states.id, cities.stateId))
-      .where(and(eq(cities.isActive, true), eq(states.isActive, true), isNotNull(cities.imageUrl), cityHasPhotographers)).orderBy(asc(cities.sortOrder), asc(cities.name));
+    const [st, ci] = await Promise.all([
+      tx.select({ name: states.name, slug: states.slug, imageUrl: states.imageUrl }).from(states)
+        // Admin's choice decides: every active place with an uploaded logo is shown (State & city logos section).
+        .where(and(eq(states.isActive, true), isNotNull(states.imageUrl)))
+        .orderBy(asc(states.sortOrder), asc(states.name)),
+      tx.select({ name: cities.name, slug: cities.slug, stateSlug: states.slug, imageUrl: cities.imageUrl }).from(cities)
+        .innerJoin(states, eq(states.id, cities.stateId))
+        .where(and(eq(cities.isActive, true), eq(states.isActive, true), isNotNull(cities.imageUrl))).orderBy(asc(cities.sortOrder), asc(cities.name)),
+    ]);
     return [
       ...st.map((s) => ({ key: `s:${s.slug}`, name: s.name, href: `/photographers/${s.slug}`, imageUrl: s.imageUrl! })),
       ...ci.map((c) => ({ key: `c:${c.stateSlug}/${c.slug}`, name: c.name, href: `/photographers/${c.stateSlug}/${c.slug}`, imageUrl: c.imageUrl! })),
@@ -292,6 +311,17 @@ export async function getHiddenSections() {
   return withAnon(async (tx) => {
     const rows = await tx.select({ key: homepageSections.key }).from(homepageSections).where(eq(homepageSections.isActive, false));
     return new Set(rows.map((r) => r.key));
+  });
+}
+
+/** Admin-uploaded logo and favicon URLs (null = built-in default). Shared by the site header/footer and root metadata. */
+export async function getBranding() {
+  "use cache";
+  pub();
+  return withAnon(async (tx) => {
+    const rows = await tx.select().from(siteSettings).where(inArray(siteSettings.key, ["logo_url", "favicon_url"]));
+    const get = (k: string) => rows.find((r) => r.key === k)?.value ?? null;
+    return { logoUrl: get("logo_url"), faviconUrl: get("favicon_url") };
   });
 }
 
@@ -335,14 +365,16 @@ export async function getLocations() {
   "use cache";
   pub();
   return withAnon(async (tx) => {
+    // Approved photographers per city: one grouped aggregate, inner-joined (so cities without any drop out, which is
+    // what the old EXISTS filter did) instead of a counting subquery plus an EXISTS subquery per city.
+    const approved = tx.select({ cityId: photographers.cityId, n: sql<number>`count(*)::int`.as("n") }).from(photographers)
+      .where(eq(photographers.status, "approved")).groupBy(photographers.cityId).as("approved_per_city");
     const rows = await tx
-      .select({
-        state: states.name, stateSlug: states.slug, city: cities.name, citySlug: cities.slug,
-        photographers: sql<number>`(select count(*)::int from ${photographers} p where p.city_id = ${cities.id} and p.status = 'approved')`,
-      })
+      .select({ state: states.name, stateSlug: states.slug, city: cities.name, citySlug: cities.slug, photographers: approved.n })
       .from(cities)
       .innerJoin(states, eq(states.id, cities.stateId))
-      .where(and(eq(cities.isActive, true), eq(states.isActive, true), cityHasPhotographers))
+      .innerJoin(approved, eq(approved.cityId, cities.id))
+      .where(and(eq(cities.isActive, true), eq(states.isActive, true)))
       .orderBy(asc(states.sortOrder), asc(states.name), asc(cities.sortOrder), asc(cities.name));
     const out: { slug: string; name: string; cities: { slug: string; name: string; photographers: number }[] }[] = [];
     for (const r of rows) {
@@ -518,14 +550,17 @@ export type ReviewTarget = { serviceId: string; serviceName: string; packages: {
 /** Approved reviews for one photographer + service. The count and average come from approved rows only. */
 async function approvedReviews(tx: Tx, photographerId: string, serviceId: string) {
   const approved = and(eq(serviceReviews.photographerId, photographerId), eq(serviceReviews.serviceId, serviceId), eq(serviceReviews.status, "approved"));
-  const [agg] = await tx.select({ count: count(), avg: sql<string | null>`avg(${serviceReviews.rating})` }).from(serviceReviews).where(approved);
-  const items: PublicReview[] = await tx
-    .select({ id: serviceReviews.id, rating: serviceReviews.rating, title: serviceReviews.title, text: serviceReviews.reviewText, name: serviceReviews.reviewerName, date: serviceReviews.submittedAt, level: packages.level })
-    .from(serviceReviews)
-    .leftJoin(packages, eq(packages.id, serviceReviews.packageId))
-    .where(approved)
-    .orderBy(desc(serviceReviews.submittedAt))
-    .limit(50);
+  const [[agg], items] = await Promise.all([
+    tx.select({ count: count(), avg: sql<string | null>`avg(${serviceReviews.rating})` }).from(serviceReviews).where(approved),
+    tx
+      .select({ id: serviceReviews.id, rating: serviceReviews.rating, title: serviceReviews.title, text: serviceReviews.reviewText, name: serviceReviews.reviewerName, date: serviceReviews.submittedAt, level: packages.level })
+      .from(serviceReviews)
+      .leftJoin(packages, eq(packages.id, serviceReviews.packageId))
+      .where(approved)
+      .orderBy(desc(serviceReviews.submittedAt))
+      .limit(50)
+      .then((r): PublicReview[] => r),
+  ]);
   return { count: agg.count, average: agg.avg === null ? null : Number(agg.avg), items };
 }
 
@@ -546,7 +581,20 @@ export async function getProfileService(slug: string, serviceSlug: string) {
       .from(packages)
       .where(and(eq(packages.photographerId, p.id), eq(packages.serviceId, service.id), eq(packages.status, "published")));
     if (!pk.length) return null; // service not offered (or nothing published) => 404
-    const imgs = await tx.select().from(packageImages).where(inArray(packageImages.packageId, pk.map((k) => k.id))).orderBy(asc(packageImages.sortOrder), asc(packageImages.createdAt));
+    // Everything below depends only on the photographer, service and packages above: load it in one go.
+    const [imgs, portfolio, published, reviews] = await Promise.all([
+      tx.select().from(packageImages).where(inArray(packageImages.packageId, pk.map((k) => k.id))).orderBy(asc(packageImages.sortOrder), asc(packageImages.createdAt)),
+      // Service portfolio = the photographer's approved images in the segment whose slug equals the service slug.
+      portfolioFor(tx, p.id, service.slug),
+      // Every published package of this photographer, so a reviewer can pick the service and the package.
+      tx
+        .select({ id: packages.id, level: packages.level, serviceId: services.id, serviceName: services.name })
+        .from(packages)
+        .innerJoin(services, eq(services.id, packages.serviceId))
+        .where(and(eq(packages.photographerId, p.id), eq(packages.status, "published"), eq(services.status, "active")))
+        .orderBy(asc(services.sortOrder), asc(services.name)),
+      approvedReviews(tx, p.id, service.id),
+    ]);
     const details: PackageDetail[] = LEVELS.flatMap((level) => {
       const k = pk.find((x) => x.level === level);
       return k
@@ -563,24 +611,15 @@ export async function getProfileService(slug: string, serviceSlug: string) {
           }]
         : [];
     });
-    // Service portfolio = the photographer's approved images in the segment whose slug equals the service slug.
-    const portfolio = await portfolioFor(tx, p.id, service.slug);
     // Videos = the YouTube links of this service's published packages (Basic, Standard, Premium: at most 3).
     const videos = details.flatMap((d) => (d.videoId ? [d.videoId] : [])).slice(0, PORTFOLIO_VIDEOS);
-    // Every published package of this photographer, so a reviewer can pick the service and the package.
-    const published = await tx
-      .select({ id: packages.id, level: packages.level, serviceId: services.id, serviceName: services.name })
-      .from(packages)
-      .innerJoin(services, eq(services.id, packages.serviceId))
-      .where(and(eq(packages.photographerId, p.id), eq(packages.status, "published"), eq(services.status, "active")))
-      .orderBy(asc(services.sortOrder), asc(services.name));
     const reviewTargets: ReviewTarget[] = [];
     for (const r of published) {
       const t = reviewTargets.find((x) => x.serviceId === r.serviceId) ?? reviewTargets[reviewTargets.push({ serviceId: r.serviceId, serviceName: r.serviceName, packages: [] }) - 1];
       t.packages.push({ id: r.id, level: r.level });
     }
     for (const t of reviewTargets) t.packages.sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level));
-    return { service, packages: details, portfolio, videos, reviews: await approvedReviews(tx, p.id, service.id), reviewTargets };
+    return { service, packages: details, portfolio, videos, reviews, reviewTargets };
   });
 }
 
@@ -591,14 +630,16 @@ export async function getBlogPosts(page = 1) {
   pub();
   return withAnon(async (tx) => {
     const published = eq(blogPosts.status, "published");
-    const items = await tx
-      .select({ slug: blogPosts.slug, title: blogPosts.title, excerpt: blogPosts.excerpt, image: blogPosts.featuredImageUrl, publishedAt: blogPosts.publishedAt })
-      .from(blogPosts)
-      .where(published)
-      .orderBy(desc(blogPosts.publishedAt), asc(blogPosts.id))
-      .limit(PAGE_SIZE)
-      .offset((Math.max(1, page) - 1) * PAGE_SIZE);
-    const [{ total }] = await tx.select({ total: count() }).from(blogPosts).where(published);
+    const [items, [{ total }]] = await Promise.all([
+      tx
+        .select({ slug: blogPosts.slug, title: blogPosts.title, excerpt: blogPosts.excerpt, image: blogPosts.featuredImageUrl, publishedAt: blogPosts.publishedAt })
+        .from(blogPosts)
+        .where(published)
+        .orderBy(desc(blogPosts.publishedAt), asc(blogPosts.id))
+        .limit(PAGE_SIZE)
+        .offset((Math.max(1, page) - 1) * PAGE_SIZE),
+      tx.select({ total: count() }).from(blogPosts).where(published),
+    ]);
     return { items, total };
   });
 }

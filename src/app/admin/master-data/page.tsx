@@ -1,4 +1,4 @@
-import { Act, AdminForm, Disclose } from "@/components/AdminForm";
+import { Act, AdminForm, Disclose, PageHeroFields } from "@/components/AdminForm";
 import { DataTable, Field, PageTitle } from "@/components/PanelUI";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Tabs } from "@/components/Tabs";
@@ -29,7 +29,7 @@ const SERVICE_EXTRAS = [
 
 type ServiceExtras = Record<(typeof SERVICE_EXTRAS)[number][0], boolean> & { showOnHome: boolean };
 
-function EditForm({ entity, row }: { entity: Entity; row?: ({ id: string; name: string; sortOrder: number; description?: string | null } & Partial<ServiceExtras>) }) {
+function EditForm({ entity, row }: { entity: Entity; row?: ({ id: string; name: string; sortOrder: number; description?: string | null; bannerImageUrl?: string | null; heading?: string | null; introText?: string | null } & Partial<ServiceExtras>) }) {
   return (
     <AdminForm action={saveMaster} submit={row ? "Save" : `Add ${entity}`} className="grid gap-3 sm:grid-cols-[1fr_100px_auto] sm:items-end">
       <input type="hidden" name="entity" value={entity} />
@@ -39,6 +39,7 @@ function EditForm({ entity, row }: { entity: Entity; row?: ({ id: string; name: 
       {entity === "service" && (
         <>
           <Field label="Description" className="sm:col-span-3"><input name="description" maxLength={1000} defaultValue={row?.description ?? ""} className="input" /></Field>
+          <PageHeroFields row={row} description={false} className="sm:col-span-3" />
           <fieldset className="sm:col-span-3">
             <legend className="label">Package extras photographers can fill in (shown to customers when set)</legend>
             <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">

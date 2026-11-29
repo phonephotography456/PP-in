@@ -31,8 +31,8 @@ export function EditorNav({ back, backLabel, preview, live }: { back: string; ba
   return (
     <div className="mb-4 flex flex-wrap items-center gap-3 text-sm">
       <Link href={back} className="font-semibold underline">← {backLabel}</Link>
-      {preview && <Link href={preview} target="_blank" className="btn-outline btn-sm">Preview</Link>}
-      {live && <Link href={live} target="_blank" className="btn-outline btn-sm">View live page</Link>}
+      {/* Published: Preview opens the real public page. Draft: the admin-only preview. */}
+      {(live ?? preview) && <Link href={(live ?? preview)!} target="_blank" className="btn-outline btn-sm">Preview</Link>}
     </div>
   );
 }

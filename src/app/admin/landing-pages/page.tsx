@@ -26,7 +26,7 @@ export default async function AdminLandingPages() {
               <td>
                 <div className="flex flex-wrap gap-2">
                   <Link href={`/admin/landing-pages/${r.id}`} className="btn-outline btn-sm">Edit</Link>
-                  <Link href={`/admin/landing-pages/${r.id}/preview`} target="_blank" className="btn-outline btn-sm">Preview</Link>
+                  <Link href={r.status === "published" ? `/${r.slug}` : `/admin/landing-pages/${r.id}/preview`} target="_blank" className="btn-outline btn-sm">Preview</Link>
                   <Act action={setLandingStatus} fields={{ id: r.id, status: r.status === "published" ? "draft" : "published" }} label={r.status === "published" ? "Unpublish" : "Publish"} />
                   <Act action={deleteLandingPage} fields={{ id: r.id }} label="Delete" variant="danger" confirm={`Delete "${r.name}"? This cannot be undone.`} />
                 </div>

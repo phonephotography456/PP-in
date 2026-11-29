@@ -8,6 +8,9 @@ const nextConfig: NextConfig = {
   images: {
     remotePatterns: process.env.R2_PUBLIC_URL ? [new URL(`${process.env.R2_PUBLIC_URL.replace(/\/+$/, "")}/**`)] : [],
   },
+  // Public image base URL (not a secret: every image URL contains it), inlined so client components such as the photo
+  // gallery can tell our own images apart and send them through the optimizer too. Credentials stay server-only.
+  env: { R2_PUBLIC_URL: process.env.R2_PUBLIC_URL ?? "" },
   async headers() {
     return [{
       source: "/:path*",

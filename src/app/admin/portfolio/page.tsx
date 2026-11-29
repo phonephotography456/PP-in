@@ -1,5 +1,6 @@
 import { Act } from "@/components/AdminForm";
 import { PageTitle } from "@/components/PanelUI";
+import { Photo } from "@/components/Photo";
 import { StatusBadge } from "@/components/StatusBadge";
 import { IMAGE_STATUSES, getPortfolioImages } from "@/lib/admin-data";
 import { setImageStatus } from "../actions";
@@ -29,9 +30,7 @@ export default async function AdminPortfolio({ searchParams }: PageProps<"/admin
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
         {images.map((img) => (
           <div key={img.id} className="card overflow-hidden">
-            {/* Remote photographer uploads; host is not known at build time, so next/image is not used. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={img.url} alt={img.alt ?? `${img.photographer} – ${img.segment}`} loading="lazy" className="aspect-square w-full bg-surface object-cover" />
+            <Photo src={img.url} alt={img.alt ?? `${img.photographer} – ${img.segment}`} className="aspect-square w-full" sizes="(min-width:1024px) 25vw, (min-width:640px) 33vw, 50vw" />
             <div className="space-y-2 p-3">
               <div className="flex items-center justify-between gap-2">
                 <p className="truncate text-sm font-semibold">{img.photographer}<span className="block truncate text-xs font-normal text-muted">{img.segment}</span></p>

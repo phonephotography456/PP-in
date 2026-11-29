@@ -14,6 +14,7 @@ export * from "./portfolio_images";
 export * from "./homepage_banners";
 export * from "./homepage_featured_items";
 export * from "./homepage_sections";
+export * from "./site_settings";
 export * from "./service_reviews";
 export * from "./blog_posts";
 export * from "./landing_pages";

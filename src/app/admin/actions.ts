@@ -2,10 +2,10 @@
 
 import { revalidatePath, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
-import { asc, count, eq, sql } from "drizzle-orm";
+import { asc, count, eq, inArray, sql } from "drizzle-orm";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packages, photographerPhones, photographers,
-  photographerServices, portfolioImages, serviceReviews, services, smartphoneBrands, smartphoneModels, states,
+  photographerServices, portfolioImages, serviceReviews, services, siteSettings, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
 import { IMAGE_STATUSES, PACKAGE_STATUSES, PHOTOGRAPHER_STATUSES, isUuid, oneOf } from "@/lib/admin-data";
@@ -48,15 +48,17 @@ async function runAndPurge(work: (tx: Tx, stale: string[]) => Promise<string>): 
   return res;
 }
 
-/** Of the given image URLs, those no banner, state/city logo, featured item or CMS page uses any more (checked after the write). */
+/** Of the given image URLs, those no banner, state/city logo or page banner, service banner, featured item, CMS page or site setting uses any more (checked after the write). */
 async function unused(tx: Tx, urls: (string | null | undefined)[]) {
   const out: string[] = [];
   for (const u of new Set(urls.filter((x): x is string => !!x))) {
     const [r] = await tx.execute<{ used: boolean }>(sql`select
       exists (select 1 from ${homepageBanners} where ${homepageBanners.imageUrl} = ${u})
-      or exists (select 1 from ${states} where ${states.imageUrl} = ${u})
-      or exists (select 1 from ${cities} where ${cities.imageUrl} = ${u})
+      or exists (select 1 from ${states} where ${states.imageUrl} = ${u} or ${states.bannerImageUrl} = ${u})
+      or exists (select 1 from ${cities} where ${cities.imageUrl} = ${u} or ${cities.bannerImageUrl} = ${u})
+      or exists (select 1 from ${services} where ${services.bannerImageUrl} = ${u})
       or exists (select 1 from ${homepageFeaturedItems} where ${homepageFeaturedItems.imageUrl} = ${u})
+      or exists (select 1 from ${siteSettings} where ${siteSettings.value} = ${u})
       or exists (select 1 from ${blogPosts} where ${blogPosts.featuredImageUrl} = ${u} or position(${u} in ${blogPosts.content}::text) > 0)
       or exists (select 1 from ${landingPages} where ${landingPages.bannerImageUrl} = ${u} or position(${u} in ${landingPages.content}::text) > 0) as used`);
     if (!r.used) out.push(u);
@@ -145,7 +147,7 @@ const entity = (fd: FormData): Entity => {
 };
 
 export async function saveMaster(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return runAndPurge(async (tx, stale) => {
     const e = entity(fd);
     const n = name(fd, e === "brand" ? 50 : 100);
     const base = { name: n, sortOrder: sortOrder(fd) };
@@ -159,8 +161,12 @@ export async function saveMaster(_: Result, fd: FormData) {
         makeupEnabled: fd.get("makeupEnabled") === "on", costumeEnabled: fd.get("costumeEnabled") === "on",
       };
       const showOnHome = fd.get("showOnHome") === "on";
-      if (rowId) must(await tx.update(services).set({ ...base, ...extras, showOnHome, description }).where(eq(services.id, rowId)).returning({ id: services.id }));
-      else await tx.insert(services).values({ ...base, ...extras, showOnHome, description, slug });
+      const v = { ...base, ...extras, showOnHome, description, ...heroFields(fd) };
+      if (rowId) {
+        const [old] = await tx.select({ url: services.bannerImageUrl }).from(services).where(eq(services.id, rowId));
+        must(await tx.update(services).set(v).where(eq(services.id, rowId)).returning({ id: services.id }));
+        stale.push(...(await unused(tx, [old?.url])));
+      } else await tx.insert(services).values({ ...v, slug });
     } else if (e === "brand") {
       if (rowId) must(await tx.update(smartphoneBrands).set(base).where(eq(smartphoneBrands.id, rowId)).returning({ id: smartphoneBrands.id }));
       else await tx.insert(smartphoneBrands).values({ ...base, slug: slug.slice(0, 50) });
@@ -204,22 +210,35 @@ export async function deleteMaster(_: Result, fd: FormData) {
 }
 
 // ---------- Locations ----------
+/** Page fields (state/city/service): banner image, custom H1, bottom paragraph. Empty = automatic text, no banner. */
+const heroFields = (fd: FormData) => ({
+  bannerImageUrl: httpUrl(fd.get("bannerImageUrl")),
+  heading: str(fd.get("heading"), 200) || null,
+  introText: str(fd.get("introText"), 3000) || null,
+});
+
 export async function saveState(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return runAndPurge(async (tx, stale) => {
     const n = name(fd, 100);
-    const base = { name: n, sortOrder: sortOrder(fd) };
-    if (isUuid(fd.get("id"))) must(await tx.update(states).set(base).where(eq(states.id, id(fd))).returning({ id: states.id }));
-    else await tx.insert(states).values({ ...base, slug: slugify(n) || reject("Name must contain letters or numbers.") });
+    const base = { name: n, sortOrder: sortOrder(fd), ...heroFields(fd), description: str(fd.get("description"), 1000) || null };
+    if (isUuid(fd.get("id"))) {
+      const [old] = await tx.select({ url: states.bannerImageUrl }).from(states).where(eq(states.id, id(fd)));
+      must(await tx.update(states).set(base).where(eq(states.id, id(fd))).returning({ id: states.id }));
+      stale.push(...(await unused(tx, [old?.url])));
+    } else await tx.insert(states).values({ ...base, slug: slugify(n) || reject("Name must contain letters or numbers.") });
     return "State saved.";
   });
 }
 
 export async function saveCity(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return runAndPurge(async (tx, stale) => {
     const n = name(fd, 100);
-    const base = { name: n, sortOrder: sortOrder(fd) };
-    if (isUuid(fd.get("id"))) must(await tx.update(cities).set(base).where(eq(cities.id, id(fd))).returning({ id: cities.id }));
-    else await tx.insert(cities).values({ ...base, stateId: uuidField(fd, "stateId"), slug: slugify(n) || reject("Name must contain letters or numbers.") });
+    const base = { name: n, sortOrder: sortOrder(fd), ...heroFields(fd), description: str(fd.get("description"), 1000) || null };
+    if (isUuid(fd.get("id"))) {
+      const [old] = await tx.select({ url: cities.bannerImageUrl }).from(cities).where(eq(cities.id, id(fd)));
+      must(await tx.update(cities).set(base).where(eq(cities.id, id(fd))).returning({ id: cities.id }));
+      stale.push(...(await unused(tx, [old?.url])));
+    } else await tx.insert(cities).values({ ...base, stateId: uuidField(fd, "stateId"), slug: slugify(n) || reject("Name must contain letters or numbers.") });
     return "City saved.";
   });
 }
@@ -328,6 +347,21 @@ export async function saveLocationLogo(_: Result, fd: FormData) {
     must(await tx.update(t).set({ imageUrl }).where(eq(t.id, id(fd))).returning({ id: t.id }));
     stale.push(...(await unused(tx, [old?.url])));
     return imageUrl ? "Logo saved." : "Logo removed.";
+  });
+}
+
+const BRANDING_KEYS = ["logo_url", "favicon_url"];
+/** Site logo (header + footer) and favicon. An empty field restores the built-in default. */
+export async function saveBranding(_: Result, fd: FormData) {
+  return runAndPurge(async (tx, stale) => {
+    const old = await tx.select().from(siteSettings).where(inArray(siteSettings.key, BRANDING_KEYS));
+    for (const key of BRANDING_KEYS) {
+      const value = httpUrl(fd.get(key));
+      if (value) await tx.insert(siteSettings).values({ key, value }).onConflictDoUpdate({ target: siteSettings.key, set: { value } });
+      else await tx.delete(siteSettings).where(eq(siteSettings.key, key));
+    }
+    stale.push(...(await unused(tx, old.map((r) => r.value))));
+    return "Branding saved.";
   });
 }
 

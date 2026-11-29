@@ -1,5 +1,7 @@
+import Image from "next/image";
 import Link from "next/link";
-import { CONTACT } from "@/lib/site";
+import { ownImage } from "./Photo";
+import { CONTACT, SITE_NAME } from "@/lib/site";
 
 const columns = (services: { slug: string; name: string }[]) => [
   {
@@ -40,14 +42,23 @@ const SOCIAL = [
   ["Facebook", "https://facebook.com"],
 ];
 
-export function SiteFooter({ services }: { services: { slug: string; name: string }[] }) {
+export function SiteFooter({ services, logoUrl }: { services: { slug: string; name: string }[]; logoUrl: string | null }) {
   return (
     <footer className="mt-20 bg-ink text-on-brand">
       <div className="container-page grid gap-10 py-12 lg:grid-cols-[1.4fr_repeat(4,1fr)]">
         <div>
           <Link href="/" className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
-            <span className="grid h-8 w-8 place-items-center rounded-xl bg-canvas text-sm text-ink">P</span>
-            PhonePhotography
+            {logoUrl ? (
+              // Light backing so any logo colour stays visible on the dark footer.
+              <span className="bg-canvas px-2 py-1">
+                <Image src={logoUrl} alt={SITE_NAME} width={200} height={40} unoptimized={!ownImage(logoUrl)} className="h-10 w-auto max-w-[200px] object-contain" />
+              </span>
+            ) : (
+              <>
+                <span className="grid h-8 w-8 place-items-center rounded-xl bg-canvas text-sm text-ink">P</span>
+                PhonePhotography
+              </>
+            )}
           </Link>
           <p className="mt-4 max-w-xs text-sm leading-relaxed text-on-brand/70">
             Find smartphone photographers across India, compare packages and contact them directly.

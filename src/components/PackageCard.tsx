@@ -19,7 +19,7 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
         <span className="absolute left-3 top-3 flex items-center gap-1.5 rounded-sm bg-canvas px-2.5 py-1 text-xs font-bold"><LevelIcon level={pkg.level} size={16} />{LEVEL_LABEL[pkg.level]}</span>
       </div>
       <div className="flex flex-1 flex-col px-5 pb-5">
-        <Photo src={p.logo} alt={`${p.name} logo`} className="-mt-9 h-[72px] w-[72px] rounded-full border-4 border-canvas" />
+        <Photo src={p.logo} alt={`${p.name} logo`} className="-mt-9 h-[72px] w-[72px] rounded-full border-4 border-canvas" sizes="72px" />
         <h3 className="mt-3 flex items-center gap-1.5 text-lg font-bold leading-snug">
           <Link href={serviceHref(p.slug, pkg.serviceSlug)} className="after:absolute after:inset-0">{p.name}</Link>{" "}
           <VerifiedSeal size={18} />

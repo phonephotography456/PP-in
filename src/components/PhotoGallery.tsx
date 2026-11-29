@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Photo } from "./Photo";
+import { Photo, ownImage } from "./Photo";
 
 type Img = { url: string; alt: string | null };
 
@@ -39,7 +39,7 @@ export function PhotoGallery({ images, title }: { images: Img[]; title: string }
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {images.map((i, n) => (
           <button key={i.url} type="button" onClick={() => setOpen(n)} aria-label={`Open photo ${n + 1} of ${count}`} className="block cursor-zoom-in text-left">
-            <Photo src={i.url} alt={i.alt || `${title} photo`} className="aspect-square rounded-2xl transition hover:opacity-90" />
+            <Photo src={i.url} alt={i.alt || `${title} photo`} className="aspect-square rounded-2xl transition hover:opacity-90" sizes="(min-width:640px) 25vw, 50vw" />
           </button>
         ))}
       </div>
@@ -62,7 +62,7 @@ export function PhotoGallery({ images, title }: { images: Img[]; title: string }
           <button type="button" onClick={() => setOpen(null)} aria-label="Close" className={`${arrow} !top-4 right-4 translate-y-0 text-base`}>✕</button>
           {count > 1 && <button type="button" onClick={(e) => { e.stopPropagation(); go(-1); }} aria-label="Previous photo" className={`${arrow} left-3 sm:left-6`}>‹</button>}
           <div className="relative h-[85vh] w-[92vw] max-w-6xl" onClick={(e) => e.stopPropagation()}>
-            <Image key={current.url} src={current.url} alt={current.alt || `${title} photo`} fill unoptimized sizes="92vw" className="object-contain" />
+            <Image key={current.url} src={current.url} alt={current.alt || `${title} photo`} fill unoptimized={!ownImage(current.url)} sizes="92vw" className="object-contain" />
           </div>
           {count > 1 && <button type="button" onClick={(e) => { e.stopPropagation(); go(1); }} aria-label="Next photo" className={`${arrow} right-3 sm:right-6`}>›</button>}
           <p className="absolute bottom-4 left-1/2 -translate-x-1/2 text-sm text-white/80">{(open ?? 0) + 1} / {count}</p>

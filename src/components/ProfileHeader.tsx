@@ -23,7 +23,7 @@ export function ProfileHeader({ p, subtitle, intro }: { p: Profile; subtitle?: R
       <div className="container-page">
         <header className="-mt-12 sm:-mt-14">
           <div className="flex items-end gap-3">
-            <Photo src={avatar} alt={p.name} className="h-24 w-24 shrink-0 rounded-full border-4 border-canvas sm:h-28 sm:w-28" priority />
+            <Photo src={avatar} alt={p.name} className="h-24 w-24 shrink-0 rounded-full border-4 border-canvas sm:h-28 sm:w-28" sizes="112px" priority />
           </div>
           <div className="mt-3 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="max-w-2xl">

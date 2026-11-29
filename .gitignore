@@ -58,3 +58,6 @@ next-env.d.ts
 
 # local seed credentials (generated passwords)
 /seed-credentials.local.json
+
+# Supabase Studio local SQL snippets (may contain credentials)
+supabase/snippets/

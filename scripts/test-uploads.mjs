@@ -34,6 +34,8 @@ const userIds = [A.id, B.id, C.id, D.id];
 const listKeys = async (prefix) => ((await s3.send(new ListObjectsV2Command({ Bucket: process.env.R2_BUCKET, Prefix: prefix }))).Contents ?? []).map((o) => o.Key);
 const keyOf = (url) => url.slice(PUB.length + 1);
 const head = (url) => fetch(url, { method: "HEAD" });
+// An <img> showing `url`: either the stored URL itself or the Next image optimizer serving it (/_next/image?url=…).
+const imgOf = (url) => `section img[src="${url}"], section img[src*="url=${encodeURIComponent(url)}&"]`;
 // After a server action Chrome can hold the router's unread prefetch streams open, so "networkidle" may never come:
 // wait for load, give networkidle a short chance, then let React hydrate.
 const go = async (p, path) => { await p.goto(APP + path, { waitUntil: "load" }); await p.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {}); await p.waitForTimeout(1000); };
@@ -336,7 +338,7 @@ try {
   dpage.on("dialog", (d) => d.accept());
   await go(dpage, "/photographer/profile");
   check("profile page shows 3 image previews with upload controls", (await dpage.locator("section img").count()) === 3 && (await dpage.locator("section input[type=file]").count()) === 3);
-  check("previews point at the stored URLs", (await dpage.locator(`section img[src="${(await phRow(phD)).logo_url}"]`).count()) === 1);
+  check("previews point at the stored URLs", (await dpage.locator(imgOf((await phRow(phD)).logo_url)).count()) === 1);
   const doomed = await phRow(phD);
   const bogus = dpage.locator("form:has(input[name=slot])").nth(2); // photo, logo, banner order
   await bogus.locator("input[name=slot]").evaluate((el) => (el.value = "../../x"));
@@ -368,7 +370,7 @@ try {
   await dpage.waitForTimeout(800);
   const newBanner = (await phRow(phD)).banner_url;
   let shown = 0;
-  for (let i = 0; i < 40 && !shown; i++) { await dpage.waitForTimeout(250); shown = newBanner ? await dpage.locator(`section img[src="${newBanner}"]`).count() : 0; }
+  for (let i = 0; i < 40 && !shown; i++) { await dpage.waitForTimeout(250); shown = newBanner ? await dpage.locator(imgOf(newBanner)).count() : 0; }
   check("profile form upload stores the banner and the preview refreshes", !!newBanner && shown === 1);
 
   // portfolio image delete

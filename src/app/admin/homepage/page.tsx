@@ -1,10 +1,11 @@
 import { Act, AdminForm, AdminImageField, Disclose } from "@/components/AdminForm";
 import { Field, PageTitle } from "@/components/PanelUI";
+import { Photo } from "@/components/Photo";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getHomepage } from "@/lib/admin-data";
 import { HOME_SECTIONS } from "@/lib/home-sections";
 import { LocationLogoPicker } from "@/components/LocationLogoPicker";
-import { addFeatured, deleteBanner, deleteFeatured, moveFeatured, saveBanner, setFeaturedActive, setSectionActive, setServiceOnHome } from "../actions";
+import { addFeatured, deleteBanner, deleteFeatured, moveFeatured, saveBanner, saveBranding, setFeaturedActive, setSectionActive, setServiceOnHome } from "../actions";
 
 export const metadata = { title: "Homepage Management" };
 
@@ -25,12 +26,21 @@ function BannerForm({ b }: { b?: Banner }) {
 }
 
 export default async function HomepageAdmin() {
-  const { banners, featured, options, sections, serviceList, locations } = await getHomepage();
+  const { banners, featured, options, sections, serviceList, locations, branding } = await getHomepage();
   const available = options.filter((o) => !featured.some((f) => f.photographerId === o.id));
   return (
     <>
       <PageTitle title="Homepage Management" />
       <div className="space-y-6">
+        <section className="card p-5 sm:p-6">
+          <h2 className="font-bold">Logo &amp; favicon</h2>
+          <p className="text-sm text-muted">The logo replaces the default mark in the site header and footer. The favicon is the browser tab and home-screen icon; use a square image. Remove either to go back to the default.</p>
+          <AdminForm action={saveBranding} submit="Save branding" className="mt-4 grid gap-4 md:grid-cols-2">
+            <Field label="Logo"><AdminImageField name="logo_url" defaultUrl={branding.logoUrl} optional /></Field>
+            <Field label="Favicon"><AdminImageField name="favicon_url" defaultUrl={branding.faviconUrl} optional /></Field>
+          </AdminForm>
+        </section>
+
         <section className="card p-5 sm:p-6">
           <h2 className="font-bold">Homepage sections</h2>
           <p className="text-sm text-muted">Switch each section on or off. Hidden sections disappear from the homepage straight away.</p>
@@ -78,8 +88,7 @@ export default async function HomepageAdmin() {
             {banners.map((b) => (
               <li key={b.id} className="py-4">
                 <div className="flex flex-wrap items-center gap-4">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={b.imageUrl} alt={b.heading ?? "Banner"} loading="lazy" className="aspect-[16/10] w-40 rounded-2xl bg-surface object-cover" />
+                  <Photo src={b.imageUrl} alt={b.heading ?? "Banner"} className="aspect-[16/10] w-40 shrink-0 rounded-2xl" sizes="160px" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-semibold">{b.heading || "(no heading)"}</p>
                     <p className="line-clamp-2 text-sm text-muted">{b.description}</p>

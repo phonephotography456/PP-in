@@ -288,7 +288,8 @@ try {
   await lpRow.getByRole("button", { name: "Publish", exact: true }).waitFor({ timeout: 10_000 }).catch(() => {});
   check("draft landing page is 404 for visitors", (await status(`/${LP_SLUG}`)) === 404);
   await page.goto(`${APP}/admin/landing-pages/${lp.id}/preview`, { waitUntil: "load" });
-  check("admin can preview the draft landing page", await page.getByText(`Best CMS photographers ${tag}`).isVisible());
+  // The preview content streams in after "load"; isVisible() does not wait, so wait for it explicitly.
+  check("admin can preview the draft landing page", await page.getByText(`Best CMS photographers ${tag}`).waitFor({ timeout: 10_000 }).then(() => true, () => false));
   await page.goto(APP + "/admin/landing-pages", { waitUntil: "load" });
   page.once("dialog", (d) => d.accept());
   await page.locator("tr", { hasText: `CMS LP ${tag}` }).getByRole("button", { name: "Delete" }).click();

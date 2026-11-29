@@ -20,7 +20,7 @@ export function TierCards({ pkgs, serviceName, contact }: { pkgs: PackageDetail[
         return (
           <section key={level} id={level} aria-label={`${LEVEL_LABEL[level]} package`} className={`card flex flex-col overflow-hidden ${level === "standard" ? "border-brand ring-1 ring-brand" : ""}`}>
             <div className="relative">
-              <Photo src={k.images[0]?.url} alt={k.images[0]?.alt || k.name} className="aspect-[16/10]" />
+              <Photo src={k.images[0]?.url} alt={k.images[0]?.alt || k.name} className="aspect-[16/10]" sizes="(min-width:1024px) 33vw, (min-width:640px) 50vw, 100vw" />
               <div className="absolute inset-x-3 bottom-0 flex items-center justify-between gap-2 rounded-t-md border border-b-0 border-line bg-canvas px-4 py-2">
                 <span className="flex items-center gap-1.5 text-sm font-bold"><LevelIcon level={level} />{LEVEL_LABEL[level]}</span>
                 <Price base={k.basePrice} offer={k.offerPrice} size="text-base" />

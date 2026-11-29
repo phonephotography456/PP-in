@@ -2,6 +2,7 @@ import { Act } from "@/components/AdminForm";
 import { ImageUpload } from "@/components/ImageUpload";
 import { PanelForm } from "@/components/PanelForm";
 import { Field, PageTitle } from "@/components/PanelUI";
+import { Photo } from "@/components/Photo";
 import { StateCity } from "@/components/StateCity";
 import { getProfileData } from "@/lib/photographer";
 import { removeProfileImage, saveProfile } from "../actions";
@@ -26,8 +27,7 @@ export default async function ProfilePage() {
             <div key={slot}>
               <p className="label">{label}</p>
               <div className={`grid place-items-center overflow-hidden border border-dashed border-line bg-surface text-xs text-muted ${slot === "banner" ? "aspect-[3/1]" : "aspect-square"}`}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                {url ? <img src={url} alt={label} className="h-full w-full object-cover" /> : "No image"}
+                {url ? <Photo src={url} alt={label} className="h-full w-full" sizes={slot === "banner" ? "(min-width:768px) 50vw, 100vw" : "240px"} /> : "No image"}
               </div>
               <div className="flex flex-wrap items-start gap-2">
                 <ImageUpload kind={kind} single label={url ? "Replace" : "Upload"} />

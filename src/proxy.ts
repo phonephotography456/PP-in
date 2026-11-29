@@ -64,10 +64,15 @@ export async function proxy(request: NextRequest) {
     },
   );
 
-  // getUser() validates the JWT with Supabase Auth; getSession() would trust the cookie.
-  const { data } = await supabase.auth.getUser();
-  const role = data.user?.app_metadata?.role as Role | undefined;
-  if (!data.user) return NextResponse.redirect(new URL(area.login, request.url));
+  // getClaims() refreshes an expired session and verifies the access token's signature and expiry locally against the
+  // project's published signing keys (asymmetric keys; with legacy shared-secret keys it falls back to an Auth server
+  // round trip). Unlike getSession() it never trusts an unverified cookie. The page then calls getUser() once more
+  // (lib/auth.ts, memoised per render), which also catches sessions revoked server-side, so the proxy no longer needs
+  // its own Auth round trip on every navigation.
+  const { data } = await supabase.auth.getClaims();
+  const claims = data?.claims;
+  const role = claims?.app_metadata?.role as Role | undefined;
+  if (!claims?.sub) return NextResponse.redirect(new URL(area.login, request.url));
   if (role !== area.role) return NextResponse.redirect(new URL(role ? HOME[role] : area.login, request.url));
   return response;
 }

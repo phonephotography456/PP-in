@@ -2,6 +2,7 @@
 import { startTransition, useActionState, useState, type FormEvent, type ReactNode } from "react";
 import type { Result } from "@/app/admin/actions";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from "./ImageUpload";
+import { Photo } from "./Photo";
 
 type Action = (prev: Result, fd: FormData) => Promise<Result>;
 
@@ -72,9 +73,7 @@ export function AdminImageField({ name, defaultUrl, optional = false, round = fa
   return (
     <div className="flex flex-wrap items-center gap-3">
       <input type="hidden" name={name} value={url} required />
-      {url && (/* eslint-disable-next-line @next/next/no-img-element */
-        <img src={url} alt="Selected" className={round ? "h-14 w-14 rounded-full bg-surface object-cover" : "aspect-[16/10] w-32 rounded-xl bg-surface object-cover"} />
-      )}
+      {url && <Photo src={url} alt="Selected" className={round ? "h-14 w-14 rounded-full" : "aspect-[16/10] w-32 rounded-xl"} sizes={round ? "56px" : "128px"} />}
       <label className="btn-outline btn-sm cursor-pointer">
         {busy ? "Uploading…" : url ? "Replace image" : "Upload image"}
         <input type="file" accept={IMAGE_TYPES.join(",")} disabled={busy} className="sr-only"
@@ -110,5 +109,28 @@ export function Disclose({ label, children, className = "" }: { label: string; c
       <summary className="btn-outline btn-sm cursor-pointer list-none">{label}</summary>
       <div className="card mt-2 p-4">{children}</div>
     </details>
+  );
+}
+
+/** Page hero inputs shared by the state, city and service forms. All optional: empty keeps the auto heading. */
+export function PageHeroFields({ row, description = true, className = "" }: {
+  row?: { bannerImageUrl?: string | null; heading?: string | null; description?: string | null; introText?: string | null };
+  /** Services keep their own description input. */ description?: boolean;
+  className?: string;
+}) {
+  return (
+    <fieldset className={`grid gap-3 ${className}`}>
+      <legend className="label">Page banner (optional, shown at the top of this page)</legend>
+      <div><span className="label">Banner image</span><AdminImageField name="bannerImageUrl" defaultUrl={row?.bannerImageUrl ?? undefined} optional /></div>
+      <div><span className="label">H1 heading</span><input name="heading" maxLength={200} defaultValue={row?.heading ?? ""} className="input" placeholder="Leave empty for the automatic heading" /></div>
+      {description && (
+        <div><span className="label">Description</span><textarea name="description" maxLength={1000} defaultValue={row?.description ?? ""} className="input min-h-20" /></div>
+      )}
+      <div>
+        <span className="label">Bottom paragraph</span>
+        <textarea name="introText" maxLength={3000} defaultValue={row?.introText ?? ""} className="input min-h-24"
+          placeholder="Shown at the bottom of the page. Leave empty for the automatic text (photographer count, cities, lowest price)." />
+      </div>
+    </fieldset>
   );
 }

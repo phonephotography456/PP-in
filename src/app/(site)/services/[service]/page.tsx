@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { CityStrip } from "@/components/CityStrip";
+import { LocationStrip } from "@/components/CityStrip";
 import { JsonLd } from "@/components/JsonLd";
+import { JoinCta } from "@/components/JoinCta";
+import { PageHero } from "@/components/PageHero";
 import { FiltersBar, FiltersFallback } from "@/components/FiltersBar";
 import { PackageResults, readFilters } from "@/components/Listing";
 import { inr } from "@/lib/format";
@@ -39,9 +41,7 @@ export async function generateMetadata({ params, searchParams }: PageProps<"/ser
 export default function ServicePage({ params, searchParams }: PageProps<"/services/[service]">) {
   return (
     // No boundary around Body: params are static (generateStaticParams), so heading and intro are part of the shell.
-    <div className="container-page py-8">
-      <Body params={params} searchParams={searchParams} />
-    </div>
+    <Body params={params} searchParams={searchParams} />
   );
 }
 
@@ -53,44 +53,48 @@ async function Body({ params, searchParams }: Pick<PageProps<"/services/[service
   const cov = await getCoverage({ service: s.slug });
   const lower = s.name.toLowerCase();
   const crumbs = [{ name: "Services", path: "/services" }, { name: s.name, path }];
+  const h1 = s.heading || `${s.name} photographers`;
 
   return (
     <>
-      <JsonLd data={breadcrumbJsonLd(crumbs)} />
-      <nav aria-label="Breadcrumb" className="mb-3 text-sm text-muted">
-        <Link href="/services" className="hover:underline">Services</Link> / {s.name}
-      </nav>
-      <h1 className="heading-page">{s.name} photographers</h1>
-      {s.description && <p className="mt-2 max-w-3xl text-muted">{s.description}</p>}
-      <p className="mt-2 max-w-3xl text-muted">
-        {cov.photographers
-          ? `${plural(cov.photographers, "approved smartphone photographer")} ${cov.photographers === 1 ? "offers" : "offer"} ${lower} packages in ${andList(cov.places.map((c) => c.cityName))}${cov.from ? `, starting from ${inr(cov.from)}` : ""}. Filter by city, phone and budget, then open a package to see the photographer's full portfolio.`
-          : `No ${lower} packages are published yet. Check back soon, or browse other services.`}
-      </p>
+      {s.bannerImageUrl && <PageHero imageUrl={s.bannerImageUrl} alt={h1} title={h1} text={s.description} />}
+      <div className={`container-page ${s.bannerImageUrl ? "pb-8 pt-2" : "py-8"}`}>
+        <JsonLd data={breadcrumbJsonLd(crumbs)} />
+        {!s.bannerImageUrl && <h1 className="heading-page">{h1}</h1>}
+        {!s.bannerImageUrl && s.description && <p className="mt-2 max-w-3xl text-muted">{s.description}</p>}
 
-      {/* Canonical city pages for this service (only cities that have it), not filtered duplicates of this page. */}
-      {cov.places.length > 0 && (
-        <div className="mt-6"><CityStrip items={cov.places.map((c) => ({ key: `${c.stateSlug}/${c.citySlug}`, name: c.cityName, href: `/photographers/${c.stateSlug}/${c.citySlug}/${s.slug}`, imageUrl: null }))} /></div>
-      )}
+        <LocationStrip className="mt-6" />
 
-      <div className="mt-8 grid gap-8 lg:grid-cols-[260px_1fr]">
-        <aside className="lg:sticky lg:top-24 lg:self-start">
-          <div className="card p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="font-bold">Filters</h2>
-              <Link href={path} className="text-sm font-semibold underline">Reset</Link>
+        <div className="mt-8 grid gap-8 lg:grid-cols-[260px_1fr]">
+          <aside className="lg:sticky lg:top-24 lg:self-start">
+            <div className="card p-5">
+              <div className="mb-4 flex items-center justify-between">
+                <h2 className="font-bold">Filters</h2>
+                <Link href={path} className="text-sm font-semibold underline">Reset</Link>
+              </div>
+              <Suspense fallback={<FiltersFallback vertical action={path} fixedService={s.slug} />}>
+                <FiltersBar vertical action={path} fixedService={s.slug} searchParams={searchParams} />
+              </Suspense>
             </div>
-            <Suspense fallback={<FiltersFallback vertical action={path} fixedService={s.slug} />}>
-              <FiltersBar vertical action={path} fixedService={s.slug} searchParams={searchParams} />
+          </aside>
+
+          <div className="min-w-0">
+            <Suspense fallback={<p className="text-sm text-muted">Loading packages…</p>}>
+              <PackageResults inline basePath={path} force={{ service: s.slug }} searchParams={searchParams} />
             </Suspense>
           </div>
-        </aside>
-
-        <div className="min-w-0">
-          <Suspense fallback={<p className="text-sm text-muted">Loading packages…</p>}>
-            <PackageResults inline basePath={path} force={{ service: s.slug }} searchParams={searchParams} />
-          </Suspense>
         </div>
+
+        {/* Breadcrumb + factual intro sit below the listings; the hero carries the page's own heading and text. */}
+        <nav aria-label="Breadcrumb" className="mt-12 text-sm text-muted">
+          <Link href="/services" className="hover:underline">Services</Link> / {s.name}
+        </nav>
+        <p className="mt-2 whitespace-pre-line text-muted">
+          {s.introText || (cov.photographers
+            ? `${plural(cov.photographers, "approved smartphone photographer")} ${cov.photographers === 1 ? "offers" : "offer"} ${lower} packages in ${andList(cov.places.map((c) => c.cityName))}${cov.from ? `, starting from ${inr(cov.from)}` : ""}. Filter by city, phone and budget, then open a package to see the photographer's full portfolio.`
+            : `No ${lower} packages are published yet. Check back soon, or browse other services.`)}
+        </p>
+        <div className="mt-12"><JoinCta /></div>
       </div>
     </>
   );

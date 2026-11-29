@@ -8,17 +8,20 @@ import type { withAnon } from "@/db/with-anon";
  */
 export type Tx = Parameters<Parameters<typeof withAnon>[0]>[0];
 
+/** Admin page columns (banner image, custom H1, bottom paragraph) shared by states, cities and services. */
+const hero = (t: typeof states | typeof cities | typeof services) => ({ bannerImageUrl: t.bannerImageUrl, heading: t.heading, introText: t.introText });
+
 export async function findLocation(tx: Tx, stateSlug: string, citySlug?: string) {
-  const [state] = await tx.select({ id: states.id, slug: states.slug, name: states.name }).from(states).where(and(eq(states.slug, stateSlug), eq(states.isActive, true))).limit(1);
+  const [state] = await tx.select({ id: states.id, slug: states.slug, name: states.name, ...hero(states), description: states.description }).from(states).where(and(eq(states.slug, stateSlug), eq(states.isActive, true))).limit(1);
   if (!state) return null;
-  const stateCities = await tx.select({ slug: cities.slug, name: cities.name }).from(cities).where(and(eq(cities.stateId, state.id), eq(cities.isActive, true))).orderBy(asc(cities.sortOrder), asc(cities.name));
+  const stateCities = await tx.select({ slug: cities.slug, name: cities.name, ...hero(cities), description: cities.description }).from(cities).where(and(eq(cities.stateId, state.id), eq(cities.isActive, true))).orderBy(asc(cities.sortOrder), asc(cities.name));
   if (!citySlug) return { state, city: null, cities: stateCities };
   const city = stateCities.find((c) => c.slug === citySlug);
   return city ? { state, city, cities: stateCities } : null;
 }
 
 export async function findService(tx: Tx, slug: string) {
-  const [s] = await tx.select({ slug: services.slug, name: services.name, description: services.description }).from(services).where(and(eq(services.slug, slug), eq(services.status, "active"))).limit(1);
+  const [s] = await tx.select({ slug: services.slug, name: services.name, description: services.description, ...hero(services) }).from(services).where(and(eq(services.slug, slug), eq(services.status, "active"))).limit(1);
   return s ?? null;
 }
 

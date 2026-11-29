@@ -25,6 +25,11 @@ export const services = pgTable(
     costumeEnabled: boolean("costume_enabled").default(true).notNull(),
     /** Admin switch: this service gets a package section on the homepage. */
     showOnHome: boolean("show_on_home").default(false).notNull(),
+    /** Page hero (admin): banner image and custom H1; NULL = auto heading. */
+    bannerImageUrl: text("banner_image_url"),
+    heading: varchar("heading", { length: 200 }),
+    /** Bottom paragraph (admin); NULL = automatic intro. */
+    introText: text("intro_text"),
     status: serviceStatusEnum("status").default("active").notNull(),
     sortOrder: integer("sort_order").default(0).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

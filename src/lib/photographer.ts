@@ -65,15 +65,18 @@ export function completion(p: {
 
 export const getDashboardData = () =>
   asPhotographer(async (tx, me) => {
-    const [p] = await tx.select().from(photographers).where(eq(photographers.id, me.id));
-    const svc = await tx.select({ id: photographerServices.id }).from(photographerServices).where(eq(photographerServices.photographerId, me.id));
-    const pk = await tx.select({ status: packages.status }).from(packages).where(eq(packages.photographerId, me.id));
-    const ph = await tx.select({ id: photographerPhones.id }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id));
-    const imgs = await tx
-      .select({ status: portfolioImages.status })
-      .from(portfolioImages)
-      .innerJoin(portfolioSegments, eq(portfolioSegments.id, portfolioImages.segmentId))
-      .where(eq(portfolioSegments.photographerId, me.id));
+    // Independent reads, sent together instead of one after another.
+    const [[p], svc, pk, ph, imgs] = await Promise.all([
+      tx.select().from(photographers).where(eq(photographers.id, me.id)),
+      tx.select({ id: photographerServices.id }).from(photographerServices).where(eq(photographerServices.photographerId, me.id)),
+      tx.select({ status: packages.status }).from(packages).where(eq(packages.photographerId, me.id)),
+      tx.select({ id: photographerPhones.id }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id)),
+      tx
+        .select({ status: portfolioImages.status })
+        .from(portfolioImages)
+        .innerJoin(portfolioSegments, eq(portfolioSegments.id, portfolioImages.segmentId))
+        .where(eq(portfolioSegments.photographerId, me.id)),
+    ]);
     const counts = { models: ph.length, services: svc.length, packages: pk.length };
     return {
       p, counts, completion: completion(p, counts),
@@ -84,31 +87,35 @@ export const getDashboardData = () =>
 
 export const getProfileData = () =>
   asPhotographer(async (tx, me) => {
-    const [p] = await tx.select().from(photographers).where(eq(photographers.id, me.id));
-    const stateRows = await tx.select({ id: states.id, name: states.name, active: states.isActive }).from(states).orderBy(asc(states.sortOrder), asc(states.name));
-    const cityRows = await tx.select({ id: cities.id, stateId: cities.stateId, name: cities.name, active: cities.isActive }).from(cities).orderBy(asc(cities.sortOrder), asc(cities.name));
-    const models = await tx
-      .select({ id: smartphoneModels.id, name: smartphoneModels.name, status: smartphoneModels.status, brandId: smartphoneBrands.id, brand: smartphoneBrands.name, brandStatus: smartphoneBrands.status })
-      .from(smartphoneModels)
-      .innerJoin(smartphoneBrands, eq(smartphoneBrands.id, smartphoneModels.brandId))
-      .orderBy(asc(smartphoneBrands.sortOrder), asc(smartphoneBrands.name), asc(smartphoneModels.sortOrder), asc(smartphoneModels.name));
-    const mine = await tx.select({ modelId: photographerPhones.modelId }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id));
+    const [[p], stateRows, cityRows, models, mine] = await Promise.all([
+      tx.select().from(photographers).where(eq(photographers.id, me.id)),
+      tx.select({ id: states.id, name: states.name, active: states.isActive }).from(states).orderBy(asc(states.sortOrder), asc(states.name)),
+      tx.select({ id: cities.id, stateId: cities.stateId, name: cities.name, active: cities.isActive }).from(cities).orderBy(asc(cities.sortOrder), asc(cities.name)),
+      tx
+        .select({ id: smartphoneModels.id, name: smartphoneModels.name, status: smartphoneModels.status, brandId: smartphoneBrands.id, brand: smartphoneBrands.name, brandStatus: smartphoneBrands.status })
+        .from(smartphoneModels)
+        .innerJoin(smartphoneBrands, eq(smartphoneBrands.id, smartphoneModels.brandId))
+        .orderBy(asc(smartphoneBrands.sortOrder), asc(smartphoneBrands.name), asc(smartphoneModels.sortOrder), asc(smartphoneModels.name)),
+      tx.select({ modelId: photographerPhones.modelId }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id)),
+    ]);
     return { p, states: stateRows, cities: cityRows, models, selected: new Set(mine.map((m) => m.modelId)) };
   });
 
 export const getServicesData = () =>
   asPhotographer(async (tx, me) => {
-    const mine = await tx
-      .select({ id: services.id, name: services.name, slug: services.slug, status: services.status, travelStay: services.travelStayEnabled, location: services.locationEnabled, makeup: services.makeupEnabled, costume: services.costumeEnabled })
-      .from(photographerServices)
-      .innerJoin(services, eq(services.id, photographerServices.serviceId))
-      .where(eq(photographerServices.photographerId, me.id))
-      .orderBy(asc(services.sortOrder), asc(services.name));
-    const active = await tx.select({ id: services.id, name: services.name }).from(services).where(eq(services.status, "active")).orderBy(asc(services.sortOrder), asc(services.name));
-    const pk = await tx.select().from(packages).where(eq(packages.photographerId, me.id));
-    const imgs = pk.length
-      ? await tx.select().from(packageImages).where(inArray(packageImages.packageId, pk.map((k) => k.id))).orderBy(asc(packageImages.sortOrder))
-      : [];
+    const [mine, active, pk, imgs] = await Promise.all([
+      tx
+        .select({ id: services.id, name: services.name, slug: services.slug, status: services.status, travelStay: services.travelStayEnabled, location: services.locationEnabled, makeup: services.makeupEnabled, costume: services.costumeEnabled })
+        .from(photographerServices)
+        .innerJoin(services, eq(services.id, photographerServices.serviceId))
+        .where(eq(photographerServices.photographerId, me.id))
+        .orderBy(asc(services.sortOrder), asc(services.name)),
+      tx.select({ id: services.id, name: services.name }).from(services).where(eq(services.status, "active")).orderBy(asc(services.sortOrder), asc(services.name)),
+      tx.select().from(packages).where(eq(packages.photographerId, me.id)),
+      // Images of this photographer's packages, joined on the owner, so they load alongside the packages, not after them.
+      tx.select({ img: packageImages }).from(packageImages).innerJoin(packages, eq(packages.id, packageImages.packageId))
+        .where(eq(packages.photographerId, me.id)).orderBy(asc(packageImages.sortOrder)).then((r) => r.map((x) => x.img)),
+    ]);
     const have = new Set(mine.map((s) => s.id));
     return {
       me,

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Act, AdminForm, AdminImageField } from "./AdminForm";
+import { Photo } from "./Photo";
 import { saveLocationLogo } from "@/app/admin/actions";
 
 type State = { id: string; name: string; imageUrl: string | null };
@@ -49,8 +50,7 @@ export function LocationLogoPicker({ states, cities }: { states: State[]; cities
         <ul className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {saved.map((l) => (
             <li key={`${l.kind}:${l.id}`} className="flex items-center gap-3 rounded-xl border border-line p-3">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={l.imageUrl} alt="" className="h-12 w-12 shrink-0 rounded-full bg-surface object-cover" />
+              <Photo src={l.imageUrl} alt="" className="h-12 w-12 shrink-0 rounded-full" sizes="48px" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold">{l.label}</p>
                 <p className="text-xs text-muted">{l.kind === "state" ? "State" : "City"}</p>

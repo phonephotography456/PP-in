@@ -2,15 +2,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { JsonLd } from "@/components/JsonLd";
+import { JoinCta } from "@/components/JoinCta";
 import { homeJsonLd } from "@/lib/jsonld";
-import { CityStrip } from "@/components/CityStrip";
+import { LocationStrip } from "@/components/CityStrip";
 import { Faq } from "@/components/Faq";
 import { FiltersBar, FiltersFallback } from "@/components/FiltersBar";
 import { PackageCard } from "@/components/PackageCard";
-import { Photo } from "@/components/Photo";
+import { PageHero } from "@/components/PageHero";
 import { PhotographerCard } from "@/components/PhotographerCard";
 import { readFilters, type SP } from "@/components/Listing";
-import { getBanner, getFeaturedPhotographers, getFilterOptions, getHiddenSections, getLinkableServices, getLocationStrip, getServiceShowcase, getStatesWithCounts, type Filters } from "@/lib/public";
+import { getBanner, getFeaturedPhotographers, getFilterOptions, getHiddenSections, getLinkableServices, getServiceShowcase, getStatesWithCounts, type Filters } from "@/lib/public";
 import type { HomeSectionKey } from "@/lib/home-sections";
 import { andList, isFiltered, pageMetadata, shareImage } from "@/lib/seo";
 
@@ -62,15 +63,7 @@ export default function Home({ searchParams }: PageProps<"/">) {
       <Show k="states"><States /></Show>
 
       <Show k="join">
-        <section className="container-page pt-16">
-          <div className="flex flex-col items-start justify-between gap-4 rounded-3xl bg-brand-soft p-8 sm:flex-row sm:items-center sm:p-10">
-            <div>
-              <h2 className="text-xl font-bold sm:text-2xl">Shoot on a smartphone? Join as a photographer.</h2>
-              <p className="mt-1 text-muted">Create your profile, list packages and get enquiries on WhatsApp.</p>
-            </div>
-            <Link href="/photographer/register" className="btn-primary shrink-0">Become a Photographer</Link>
-          </div>
-        </section>
+        <section className="container-page pt-16"><JoinCta /></section>
       </Show>
 
       <Show k="services"><Services /></Show>
@@ -87,32 +80,16 @@ async function Show({ k, children, fallback = null }: { k: HomeSectionKey; child
 
 async function Hero() {
   const b = await getBanner();
-  const content = (
-    <>
-      <Photo wide src={b?.imageUrl} alt={b?.heading ?? "PhonePhotography banner"} className={`h-[380px] sm:h-[480px] ${b?.imageUrl ? "" : "!bg-ink"}`} priority />
-      <div className="absolute inset-0 bg-gradient-to-t from-scrim/60 via-scrim/10 to-transparent">
-        <div className="container-page flex h-full flex-col justify-end pb-14 sm:pb-16">
-          <h1 className="text-3xl font-extrabold leading-tight tracking-tight text-on-brand text-balance sm:text-5xl">{b?.heading || HERO_TITLE}</h1>
-          <p className="mt-3 max-w-xl text-on-brand/90 sm:text-lg">{b?.description || HERO_TEXT}</p>
-        </div>
-      </div>
-    </>
-  );
+  const hero = <PageHero tall imageUrl={b?.imageUrl} alt={b?.heading ?? "PhonePhotography banner"} title={b?.heading || HERO_TITLE} text={b?.description || HERO_TEXT} />;
   const link = b?.linkUrl;
   const internal = !!link && link.startsWith("/") && !link.startsWith("//");
-  if (link && internal) return <Link href={link} className="relative block">{content}</Link>;
-  if (link?.startsWith("https://")) return <a href={link} target="_blank" rel="noopener noreferrer" className="relative block">{content}</a>;
-  return <section className="relative">{content}</section>;
+  if (link && internal) return <Link href={link} className="block">{hero}</Link>;
+  if (link?.startsWith("https://")) return <a href={link} target="_blank" rel="noopener noreferrer" className="block">{hero}</a>;
+  return hero;
 }
 
-async function Cities() {
-  const items = await getLocationStrip();
-  if (!items.length) return null;
-  return (
-    <section className="container-page pt-10">
-      <CityStrip items={items} />
-    </section>
-  );
+function Cities() {
+  return <LocationStrip className="container-page pt-10" />;
 }
 
 // One section per service the admin marked "show on home": 4 packages (1 Basic, 2 Standard, 1 Premium) from different photographers. The filter bar applies to all.

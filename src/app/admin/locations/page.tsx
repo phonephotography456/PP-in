@@ -1,4 +1,4 @@
-import { Act, AdminForm, Disclose } from "@/components/AdminForm";
+import { Act, AdminForm, Disclose, PageHeroFields } from "@/components/AdminForm";
 import { Field, PageTitle } from "@/components/PanelUI";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getLocations } from "@/lib/admin-data";
@@ -7,13 +7,15 @@ import { deleteLocation, saveCity, saveState, setLocationActive } from "../actio
 export const metadata = { title: "Locations" };
 
 function NameForm({ action, hidden, row, submit }: {
-  action: typeof saveState; hidden: Record<string, string>; row?: { name: string; sortOrder: number }; submit: string;
+  action: typeof saveState; hidden: Record<string, string>; submit: string;
+  row?: { name: string; sortOrder: number; bannerImageUrl: string | null; heading: string | null; description: string | null; introText: string | null };
 }) {
   return (
     <AdminForm action={action} submit={submit} className="grid gap-3 sm:grid-cols-[1fr_90px_auto] sm:items-end">
       {Object.entries(hidden).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
       <Field label="Name"><input name="name" required maxLength={100} defaultValue={row?.name} className="input" /></Field>
       <Field label="Order"><input name="sortOrder" type="number" min={0} max={9999} defaultValue={row?.sortOrder ?? 0} className="input" /></Field>
+      <PageHeroFields row={row} className="sm:col-span-3" />
     </AdminForm>
   );
 }
