@@ -1,16 +1,19 @@
 import { createClient } from "@/lib/supabase/server";
-import { emailFailed, findAccount, sentInfo } from "@/lib/auth-email";
+import { emailFailed, findAccount, sentInfo, wrongPortal } from "@/lib/auth-email";
 import { limited } from "@/lib/rate-limit";
 import { body, email, fail } from "@/lib/validate";
 
 export async function POST(req: Request) {
-  const addr = email((await body(req)).email);
+  const b = await body(req);
+  const addr = email(b.email);
   if (!addr) return fail("Enter a valid email address.");
 
   const rl = await limited(req, "forgot", addr);
   if (rl) return rl;
 
-  if (!(await findAccount(addr))) return fail("No account found with this email. Check it or create an account.", 404);
+  // Only email a reset code to an account of this portal (user or photographer).
+  const blocked = wrongPortal(await findAccount(addr), b.portal);
+  if (blocked) return blocked;
 
   const supabase = await createClient();
   const { error } = await supabase.auth.resetPasswordForEmail(addr);

@@ -1,7 +1,8 @@
 import "server-only";
 import { randomBytes, randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { User } from "@supabase/supabase-js";
+import { db } from "@/db";
 import { withUser } from "@/db/with-user";
 import { photographers } from "@/db/schema";
 
@@ -13,7 +14,9 @@ const slugify = (s: string) =>
  * Idempotent (unique user_id); runs under RLS as the user. Data comes from signup metadata.
  */
 export async function ensurePhotographerProfile(user: User) {
-  const name = String(user.user_metadata?.business_name ?? "").trim() || "New Photographer";
+  // Email signup stores business_name; Google sign-up only has the Google profile name.
+  const meta = user.user_metadata ?? {};
+  const name = String(meta.business_name || meta.full_name || meta.name || "").trim() || "New Photographer";
   const phone = String(user.user_metadata?.phone ?? "").trim() || null;
   // No ON CONFLICT: Postgres also applies SELECT policies to the new row for ON CONFLICT,
   // and owner-read cannot see a row that does not exist yet. Check first, tolerate a race.
@@ -34,4 +37,14 @@ export async function ensurePhotographerProfile(user: User) {
   } catch (e) {
     if ((e as { code?: string }).code !== "23505") throw e; // concurrent request created it
   }
+}
+
+/**
+ * Turns a brand-new Google account created from the photographer page into a photographer. Only flips customer to
+ * photographer (never touches admin). Runs on the server-only connection: app_metadata is not writable by users.
+ */
+export async function claimPhotographerRole(userId: string) {
+  await db.execute(sql`
+    update auth.users set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"role":"photographer"}'::jsonb
+    where id = ${userId} and raw_app_meta_data->>'role' = 'customer'`);
 }

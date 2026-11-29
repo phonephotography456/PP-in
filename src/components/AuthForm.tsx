@@ -30,7 +30,8 @@ const PORTAL_COPY: Partial<Record<Portal, Partial<Record<Mode, { title: string; 
 export function AuthForm({ mode, portal }: { mode: Mode; portal: Portal }) {
   const router = useRouter();
   const params = useSearchParams();
-  const [error, setError] = useState("");
+  // A failed Google sign-in comes back with ?error=<message> (set by /auth/callback); shown as plain text.
+  const [error, setError] = useState(() => params.get("error")?.slice(0, 200) ?? "");
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const base = BASE[portal];
@@ -70,6 +71,21 @@ export function AuthForm({ mode, portal }: { mode: Mode; portal: Portal }) {
 
   return (
     <AuthLayout portal={portal} title={heading.title} subtitle={heading.subtitle}>
+      {(mode === "login" || mode === "register") && portal !== "admin" && (
+        <>
+          {/* Plain link: the server starts the Google flow and keeps the PKCE verifier in a cookie. */}
+          <a href={`/api/auth/google?portal=${portal}${q}`}
+            className={`btn w-full gap-3 border py-3.5 text-base ${dark ? "border-on-brand/20 bg-on-brand/5 text-on-brand hover:bg-on-brand/10" : "border-line bg-canvas text-ink hover:border-ink"}`}>
+            <GoogleIcon />
+            {mode === "register" ? "Sign up with Google" : "Continue with Google"}
+          </a>
+          <div className={`my-6 flex items-center gap-4 text-xs font-medium uppercase tracking-wider ${dark ? "text-on-brand/40" : "text-muted"}`}>
+            <span className={`h-px flex-1 ${dark ? "bg-on-brand/15" : "bg-line"}`} />
+            or with email
+            <span className={`h-px flex-1 ${dark ? "bg-on-brand/15" : "bg-line"}`} />
+          </div>
+        </>
+      )}
       <form method="post" onSubmit={onSubmit} className="space-y-5">
         {mode === "register" && (
           <div>
@@ -89,7 +105,7 @@ export function AuthForm({ mode, portal }: { mode: Mode; portal: Portal }) {
           <input id="auth-email" name="email" type="email" required className={input} placeholder="you@example.com"
             defaultValue={params.get("email") ?? ""} autoComplete="email" />
         </div>
-        {needsCode && <OtpStatus email={params.get("email") ?? ""} type={mode === "reset" ? "recovery" : "signup"} dark={dark} />}
+        {needsCode && <OtpStatus email={params.get("email") ?? ""} type={mode === "reset" ? "recovery" : "signup"} portal={portal} dark={dark} />}
         {needsCode && (
           <div>
             <label htmlFor="auth-code" className={label}>6-digit code</label>
@@ -153,7 +169,7 @@ const timing = (j: Json) => (j.sentAt ? `&sent=${j.sentAt}&ttl=${j.expiresIn ?? 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 /** "Code sent to …", a live expiry countdown and a Resend button with a cooldown. */
-function OtpStatus({ email, type, dark }: { email: string; type: "signup" | "recovery"; dark: boolean }) {
+function OtpStatus({ email, type, portal, dark }: { email: string; type: "signup" | "recovery"; portal: Portal; dark: boolean }) {
   const params = useSearchParams();
   const [sent, setSent] = useState(() => {
     const at = Number(params.get("sent"));
@@ -178,7 +194,7 @@ function OtpStatus({ email, type, dark }: { email: string; type: "signup" | "rec
   async function resend() {
     setError("");
     setBusy(true);
-    const { res, json } = await postJson("resend", { email, type });
+    const { res, json } = await postJson("resend", { email, type, portal });
     setBusy(false);
     if (!res?.ok || !json.sentAt) return setError(json.error ?? "Network error. Check your connection and try again.");
     setSent({ at: json.sentAt, ttl: json.expiresIn ?? 600, cd: json.resendIn ?? 60, again: true });
@@ -207,5 +223,16 @@ function OtpStatus({ email, type, dark }: { email: string; type: "signup" | "rec
         {busy ? "Sending…" : wait > 0 ? `Resend code in ${clock(wait)}` : "Resend code"}
       </button>
     </div>
+  );
+}
+
+function GoogleIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden className="shrink-0 rounded-full bg-white p-0.5">
+      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
+      <path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
+      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z" />
+      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" />
+    </svg>
   );
 }

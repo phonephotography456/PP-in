@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { emailFailed, findAccount, sentInfo } from "@/lib/auth-email";
+import { emailFailed, findAccount, sentInfo, wrongPortal } from "@/lib/auth-email";
 import { limited } from "@/lib/rate-limit";
 import { body, email, fail } from "@/lib/validate";
 
@@ -14,7 +14,8 @@ export async function POST(req: Request) {
   if (rl) return rl;
 
   const account = await findAccount(addr);
-  if (!account) return fail("No account found with this email.", 404);
+  const blocked = wrongPortal(account, b.portal);
+  if (blocked || !account) return blocked ?? fail("No account found with this email.", 404);
   if (type === "signup" && account.confirmed) return fail("This email is already verified. Please log in.", 409);
 
   const supabase = await createClient();
