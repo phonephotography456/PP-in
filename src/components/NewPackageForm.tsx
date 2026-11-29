@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { PanelForm } from "./PanelForm";
+import { FieldError, PanelForm } from "./PanelForm";
+import { RequiredMark } from "./PanelUI";
 import { IMAGE_MAX_BYTES, IMAGE_TYPES, postImage } from "./ImageUpload";
 import type { Result } from "@/app/photographer/(panel)/actions";
 
@@ -43,19 +44,23 @@ export function NewPackageForm({ action, children }: { action: Action; children:
 
   return (
     <PanelForm action={create} submit="Create package" className="grid gap-3" onSuccess={onSuccess}>
+      {children}
       <div>
-        <p className="label">Banner image (required)</p>
-        <p className="-mt-1 mb-2 text-xs text-muted">The main picture on the package card. JPEG, PNG or WebP, up to 5 MB.</p>
+        <p className="label">Banner image<RequiredMark /></p>
         {preview && (
           <div className="mb-2 aspect-[16/9] w-full max-w-xs overflow-hidden border border-line bg-surface">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={preview} alt="Banner preview" className="h-full w-full object-cover" />
           </div>
         )}
-        <input type="file" required accept={IMAGE_TYPES.join(",")} className="input" onChange={(e) => pick(e.target.files?.[0])} />
+        <label className="btn-outline relative inline-block cursor-pointer text-xs">
+          {file ? "Change image" : "Upload banner image"}
+          {/* sr-only (not display:none) so the browser can still flag it as required. */}
+          <input type="file" required data-field="banner" accept={IMAGE_TYPES.join(",")} className="sr-only" onChange={(e) => pick(e.target.files?.[0])} />
+        </label>
+        <FieldError name="banner" />
         {error && <p role="alert" className="mt-1 text-xs font-semibold text-danger-strong">{error}</p>}
       </div>
-      {children}
     </PanelForm>
   );
 }

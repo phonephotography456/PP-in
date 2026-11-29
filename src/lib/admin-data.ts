@@ -57,7 +57,15 @@ export const getDashboard = () =>
   });
 
 // ---------- Photographers ----------
-export const getPhotographers = (f: { q?: string; status?: string }) =>
+/** Admin photographer list orders. Rows without the date (setup not finished / never approved) go last. */
+export const PHOTOGRAPHER_SORTS = {
+  submitted: "Latest submitted first",
+  approved: "Latest approved first",
+  registered: "Latest registered first",
+} as const;
+const SORT_COLUMN = { submitted: photographers.submittedAt, approved: photographers.approvedAt, registered: photographers.createdAt };
+
+export const getPhotographers = (f: { q?: string; status?: string; sort?: string }) =>
   asAdmin(async (tx) => {
     const conds: SQL[] = [];
     const status = oneOf(PHOTOGRAPHER_STATUSES, f.status);
@@ -69,7 +77,8 @@ export const getPhotographers = (f: { q?: string; status?: string }) =>
     return tx
       .select({
         id: photographers.id, name: photographers.businessName, status: photographers.status, phone: photographers.phone,
-        email: photographers.email, createdAt: photographers.createdAt, city: cities.name, state: states.name,
+        email: photographers.email, createdAt: photographers.createdAt, submittedAt: photographers.submittedAt, approvedAt: photographers.approvedAt,
+        city: cities.name, state: states.name,
         phones: sql<string[]>`array(select b.name || ' ' || m.name from ${photographerPhones} pp
           join ${smartphoneModels} m on m.id = pp.model_id join ${smartphoneBrands} b on b.id = m.brand_id
           where pp.photographer_id = "photographers"."id" order by pp.created_at)`,
@@ -78,7 +87,7 @@ export const getPhotographers = (f: { q?: string; status?: string }) =>
       .leftJoin(cities, eq(cities.id, photographers.cityId))
       .leftJoin(states, eq(states.id, photographers.stateId))
       .where(and(...conds))
-      .orderBy(desc(photographers.createdAt))
+      .orderBy(sql`${SORT_COLUMN[oneOf(Object.keys(PHOTOGRAPHER_SORTS) as (keyof typeof PHOTOGRAPHER_SORTS)[], f.sort) ?? "submitted"]} desc nulls last`, desc(photographers.createdAt))
       .limit(100);
   });
 
@@ -86,7 +95,7 @@ export const getPhotographerDetail = (id: string) =>
   asAdmin(async (tx) => {
     const [p] = await tx.select().from(photographers).where(eq(photographers.id, id)).limit(1);
     if (!p) return null;
-    const [svc, phones, pkgs, images] = await Promise.all([
+    const [svc, phones, pkgs, images, stateRows, cityRows] = await Promise.all([
       tx.select({ name: services.name }).from(photographerServices).innerJoin(services, eq(services.id, photographerServices.serviceId)).where(eq(photographerServices.photographerId, id)),
       tx.select({ model: smartphoneModels.name, brand: smartphoneBrands.name }).from(photographerPhones)
         .innerJoin(smartphoneModels, eq(smartphoneModels.id, photographerPhones.modelId))
@@ -97,8 +106,11 @@ export const getPhotographerDetail = (id: string) =>
       tx.select({ status: portfolioImages.status, n: count() }).from(portfolioImages)
         .innerJoin(portfolioSegments, eq(portfolioSegments.id, portfolioImages.segmentId))
         .where(eq(portfolioSegments.photographerId, id)).groupBy(portfolioImages.status),
+      // Location pickers for the admin edit form (only admins change a photographer's state / city after setup).
+      tx.select({ id: states.id, name: states.name, active: states.isActive }).from(states).orderBy(asc(states.sortOrder), asc(states.name)),
+      tx.select({ id: cities.id, stateId: cities.stateId, name: cities.name, active: cities.isActive }).from(cities).orderBy(asc(cities.sortOrder), asc(cities.name)),
     ]);
-    return { p, services: svc.map((s) => s.name), phones: phones.map((x) => `${x.brand} ${x.model}`), packages: pkgs, images };
+    return { p, services: svc.map((s) => s.name), phones: phones.map((x) => `${x.brand} ${x.model}`), packages: pkgs, images, states: stateRows, cities: cityRows };
   });
 
 export const getReviews = (f: { photographerId?: string; serviceId?: string; status?: string }) =>

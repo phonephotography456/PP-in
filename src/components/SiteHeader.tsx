@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ownImage } from "./Photo";
 import { SITE_NAME } from "@/lib/site";
+import { AccountMenu } from "./AccountMenu";
 import { LoginMenu } from "./LoginMenu";
 import { ServicesMenu } from "./ServicesMenu";
 import { MobileMenu } from "./MobileMenu";
@@ -30,8 +31,10 @@ export function SiteHeader({ services, logoUrl }: { services: { slug: string; na
           <Link href="/contact-us" className="hover:text-brand">Contact</Link>
         </nav>
         <div className="hidden items-center gap-2 lg:flex">
-          <Link href="/photographer/register" className="btn-outline btn-sm">Become a Photographer</Link>
-          <LoginMenu />
+          <AccountMenu>
+            <Link href="/photographer/register" className="btn-outline btn-sm">Become a Photographer</Link>
+            <LoginMenu />
+          </AccountMenu>
         </div>
         <MobileMenu services={services} />
       </div>

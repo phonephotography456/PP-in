@@ -1,15 +1,15 @@
 import Image from "next/image";
+import Link from "next/link";
 import { Act } from "@/components/AdminForm";
-import { InclusionsField } from "@/components/InclusionsField";
 import { Modal } from "@/components/Modal";
-import { NewPackageForm } from "@/components/NewPackageForm";
+import { PackageForm } from "@/components/PackageForm";
 import { PanelForm } from "@/components/PanelForm";
-import { Field, PageTitle } from "@/components/PanelUI";
+import { Field, PageTitle, RequiredMark } from "@/components/PanelUI";
 import { PanelPrice } from "@/components/PanelPrice";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ImageUpload } from "@/components/ImageUpload";
 import { LEVELS, MAX_PACKAGE_IMAGES, MIN_PACKAGE_IMAGES, getServicesData } from "@/lib/photographer";
-import { addService, deletePackage, deletePackageImage, movePackage, removeService, savePackage } from "../actions";
+import { addService, deletePackage, deletePackageImage, movePackage, removeService } from "../actions";
 
 export const metadata = { title: "Services & Packages" };
 
@@ -19,61 +19,12 @@ type Pkg = Data["packages"][number];
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 type Svc = Data["mine"][number];
-const EXTRA_FIELDS = [
-  ["travelStayIncluded", "Travel & Stay", "travelStay"],
-  ["locationIncluded", "Location", "location"],
-  ["makeupIncluded", "Makeup", "makeup"],
-  ["costumeIncluded", "Costume", "costume"],
-] as const;
-const triValue = (v: boolean | null) => (v === null ? "" : v ? "yes" : "no");
-
-function PackageForm({ svc, level, pkg }: { svc: Svc; level: string; pkg?: Pkg }) {
-  const serviceId = svc.id;
-  const extras = EXTRA_FIELDS.filter(([, , on]) => svc[on]);
-  const fields = (
-    <>
-      <input type="hidden" name="serviceId" value={serviceId} />
-      <input type="hidden" name="level" value={level} />
-      {pkg && <input type="hidden" name="id" value={pkg.id} />}
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Base price (₹)"><input name="basePrice" required inputMode="decimal" placeholder="Min 1999" className="input" defaultValue={pkg ? Number(pkg.basePrice) : undefined} /></Field>
-        <Field label="Offer price (₹)"><input name="offerPrice" required inputMode="decimal" placeholder="Min 1999" className="input" defaultValue={pkg ? Number(pkg.offerPrice) : undefined} /></Field>
-      </div>
-      <p className="-mt-1 text-xs text-muted">Offer price is what customers pay. Base price is the original price shown struck through.</p>
-      <Field label="What's included"><InclusionsField defaultValue={pkg?.inclusions ?? ""} /></Field>
-      {extras.length > 0 && (
-        <div>
-          <p className="label">Also covered (optional)</p>
-          <p className="-mt-1 mb-2 text-xs text-muted">Leave as &quot;Not mentioned&quot; for anything that does not apply. Only what you set is shown on the package.</p>
-          <div className="grid grid-cols-2 gap-3">
-            {extras.map(([name, label]) => (
-              <Field key={name} label={label}>
-                <select name={name} className="input" defaultValue={pkg ? triValue(pkg[name]) : ""}>
-                  <option value="">Not mentioned</option>
-                  <option value="yes">Included</option>
-                  <option value="no">Not included</option>
-                </select>
-              </Field>
-            ))}
-          </div>
-        </div>
-      )}
-      <Field label="YouTube video link (optional)"><input name="youtubeUrl" type="url" maxLength={300} placeholder="https://www.youtube.com/watch?v=..." className="input" defaultValue={pkg?.youtubeUrl ?? ""} /></Field>
-      <Field label="Detailed description"><textarea name="detailedDescription" maxLength={8000} className="input min-h-24" defaultValue={pkg?.detailedDescription ?? ""} /></Field>
-      {pkg?.status === "published" && <p className="text-xs text-muted">Saving changes sends this live package back for review.</p>}
-    </>
-  );
-  return pkg
-    ? <PanelForm action={savePackage} submit="Save package" className="grid gap-3">{fields}</PanelForm>
-    : <NewPackageForm action={savePackage}>{fields}</NewPackageForm>;
-}
 
 function PackageImages({ pkg }: { pkg: Pkg }) {
   const n = pkg.images.length;
   return (
-    <div className="mb-5 border-b border-line pb-5">
-      <p className="label">Banner image (required)</p>
-      <p className="-mt-1 mb-2 text-xs text-muted">The main picture on the package card.</p>
+    <div className="mt-5 border-t border-line pt-5">
+      <p className="label">Banner image<RequiredMark /></p>
       <div className="grid grid-cols-3 gap-2">
         {pkg.images.map((img, i) => (
           <div key={img.id} className={`relative aspect-square overflow-hidden bg-surface ${i === 0 ? "ring-2 ring-ink" : ""}`}>
@@ -87,7 +38,6 @@ function PackageImages({ pkg }: { pkg: Pkg }) {
           </div>
         ))}
       </div>
-      {n < MIN_PACKAGE_IMAGES && <p className="mt-2 text-xs text-muted">Upload a banner image before submitting for review.</p>}
       {pkg.status !== "inactive" && <ImageUpload kind="package" targetId={pkg.id} remaining={Math.max(0, MAX_PACKAGE_IMAGES - n)} single label="Upload banner image" />}
     </div>
   );
@@ -121,13 +71,13 @@ function Tier({ svc, level, pkg }: { svc: Svc; level: string; pkg?: Pkg }) {
           <Act action={deletePackage} fields={{ id: pkg.id }} label="Delete" variant="danger" confirm={`Delete your ${cap(level)} package for ${svc.name}?\n\nThis will also permanently delete its banner image. This cannot be undone. Packages with customer reviews cannot be deleted.`} />
         </div>
       )}
-      {!locked && <div className="mt-3"><Modal label="Edit" title={`Edit ${cap(level)} package`} subtitle={svc.name}><PackageImages pkg={pkg} /><PackageForm svc={svc} level={level} pkg={pkg} /></Modal></div>}
+      {!locked && <div className="mt-3"><Modal label="Edit" title={`Edit ${cap(level)} package`} subtitle={svc.name}><PackageForm svc={svc} level={level} pkg={pkg} /><PackageImages pkg={pkg} /></Modal></div>}
     </div>
   );
 }
 
 export default async function ServicesPage() {
-  const { mine, addable, packages } = await getServicesData();
+  const { mine, addable, packages, portfolioFilled } = await getServicesData();
   return (
     <>
       <PageTitle title="Services & Packages" sub="One Basic, Standard and Premium package per service. You do not need all three." />
@@ -161,6 +111,12 @@ export default async function ServicesPage() {
                     : <Tier key={level} svc={s} level={level} pkg={pkg} />;
                 })}
               </div>
+              {/* Same rule as My Portfolio: a service gets its portfolio once it has a package that is not deactivated. */}
+              {list.some((k) => k.status !== "inactive") && (
+                <Link href={`/photographer/portfolio#${s.slug}`} className="btn-outline btn-sm mt-4">
+                  {portfolioFilled.includes(s.slug) ? "Edit portfolio" : "Add portfolio"}
+                </Link>
+              )}
             </section>
           );
         })}

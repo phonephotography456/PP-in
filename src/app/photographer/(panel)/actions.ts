@@ -7,24 +7,49 @@ import {
   cities, packageImages, packages, photographerPhones, photographers, photographerServices,
   portfolioImages, portfolioSegments, services, smartphoneModels, states,
 } from "@/db/schema";
-import { dbMessage, slugify } from "@/lib/admin";
+import { dbMessage } from "@/lib/admin";
 import { LEVEL_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isUuid } from "@/lib/admin-data";
-import { requirePhotographer, asPhotographer, completion, LEVELS, type PanelTx } from "@/lib/photographer";
+import { requirePhotographer, asPhotographer, completion, LEVELS, MAX_SMARTPHONES, PORTFOLIO_VIDEO_FIELDS, type PanelTx } from "@/lib/photographer";
 import { PUBLIC_TAG } from "@/lib/public";
 import { purgeUrls } from "@/lib/r2";
 import { createClient } from "@/lib/supabase/server";
-import { email as emailOf, passwordOk, str } from "@/lib/validate";
+import { email as emailOf, passwordOk, phone10, str } from "@/lib/validate";
 
-export type Result = { ok?: string; error?: string; id?: string } | null;
+/** `field` = name of the input the error belongs to; the form shows it under that box. */
+export type Result = { ok?: string; error?: string; field?: string; id?: string } | null;
 
-class Rejected extends Error {}
-const reject = (msg: string): never => {
-  throw new Rejected(msg);
+class Rejected extends Error {
+  constructor(message: string, readonly field?: string) { super(message); }
+}
+const reject = (msg: string, field?: string): never => {
+  throw new Rejected(msg, field);
 };
 
+/** Field error returned (not thrown) after a partial save, so the transaction keeps the valid fields. */
+type FieldFailure = { error: string; field?: string };
+
+/**
+ * Runs every field check and keeps each valid value plus the first error, so one bad field never discards what the
+ * photographer typed in the others. Save `values`, then return `failed(error)` (or the success message).
+ */
+async function collect<T extends Record<string, () => unknown>>(checks: T) {
+  const values: Partial<{ [K in keyof T]: Awaited<ReturnType<T[K]>> }> = {};
+  let error: Rejected | null = null;
+  for (const key of Object.keys(checks) as (keyof T)[]) {
+    try {
+      values[key] = (await checks[key]()) as Awaited<ReturnType<T[typeof key]>>;
+    } catch (e) {
+      if (!(e instanceof Rejected)) throw e;
+      error ??= e;
+    }
+  }
+  return { values, error };
+}
+const failed = (e: Rejected): FieldFailure => ({ error: e.message, field: e.field });
+
 /** Every action: verify photographer first, run under RLS, map errors to a safe message, refresh pages. */
-async function run(work: (tx: PanelTx, me: { id: string }) => Promise<string | { ok: string; id: string }>): Promise<Result> {
+async function run(work: (tx: PanelTx, me: { id: string }) => Promise<string | { ok: string; id: string } | FieldFailure>): Promise<Result> {
   try {
     const out = await asPhotographer((tx, me) => work(tx, me));
     revalidatePath("/photographer", "layout");
@@ -32,7 +57,7 @@ async function run(work: (tx: PanelTx, me: { id: string }) => Promise<string | {
     updateTag(PUBLIC_TAG);
     return typeof out === "string" ? { ok: out } : out;
   } catch (e) {
-    if (e instanceof Rejected) return { error: e.message };
+    if (e instanceof Rejected) return { error: e.message, field: e.field };
     if ((e as { digest?: string }).digest?.startsWith("NEXT_REDIRECT")) throw e;
     const code = (e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code;
     if (code === "23505") return { error: "That already exists." };
@@ -41,75 +66,168 @@ async function run(work: (tx: PanelTx, me: { id: string }) => Promise<string | {
 }
 
 const uuid = (fd: FormData, k: string) => (isUuid(fd.get(k)) ? (fd.get(k) as string) : reject("Invalid selection."));
-const phone = (v: FormDataEntryValue | null, label: string, required = false) => {
-  const s = str(v, 20);
-  if (!s) return required ? reject(`${label} is required.`) : null;
-  return /^\+?[0-9][0-9 ()-]{6,19}$/.test(s) ? s : reject(`Enter a valid ${label.toLowerCase()} number.`);
+const phone = (fd: FormData, name: string, label: string, required = false) => {
+  const v = fd.get(name);
+  if (!str(v, 20)) return required ? reject(`${label} is required.`, name) : null;
+  return phone10(v) || reject(`${label} must be a 10-digit mobile number.`, name);
 };
-const socialUrl = (v: FormDataEntryValue | null, label: string) => {
-  const s = str(v, 500);
+const socialUrl = (fd: FormData, name: string, label: string) => {
+  const s = str(fd.get(name), 500);
   if (!s) return null;
   let protocol: string;
   try {
     protocol = new URL(s).protocol;
   } catch {
-    return reject(`Enter a valid ${label} link.`);
+    return reject(`Enter a valid ${label} link.`, name);
   }
-  return protocol === "https:" ? s : reject(`${label} link must start with https://`);
+  return protocol === "https:" ? s : reject(`${label} link must start with https://`, name);
+};
+/** Required on every profile save: an https://instagram.com/... link. */
+const instagramUrl = (fd: FormData) => {
+  const s = socialUrl(fd, "instagramUrl", "Instagram") ?? reject("Instagram link is required.", "instagramUrl");
+  return /^(www\.)?instagram\.com$/.test(new URL(s).hostname) ? s : reject("Enter your instagram.com profile link.", "instagramUrl");
 };
 
 // ---------- Profile ----------
+/** State/city from the form, validated (inactive ones only if already saved). `required` = both must be chosen. */
+async function checkLocation(tx: PanelTx, cur: { stateId: string | null; cityId: string | null }, fd: FormData, required = false) {
+  const stateId = isUuid(fd.get("stateId")) ? (fd.get("stateId") as string) : null;
+  const cityId = isUuid(fd.get("cityId")) ? (fd.get("cityId") as string) : null;
+  if (required && !stateId) reject("Choose your state.", "stateId");
+  if (required && !cityId) reject("Choose your city.", "cityId");
+  if (cityId && !stateId) reject("Choose a state first.", "stateId");
+  if (stateId) {
+    const [s] = await tx.select({ active: states.isActive }).from(states).where(eq(states.id, stateId));
+    if (!s || (!s.active && cur.stateId !== stateId)) reject("That state is not available.", "stateId");
+  }
+  if (cityId) {
+    const [c] = await tx.select({ active: cities.isActive, stateId: cities.stateId }).from(cities).where(eq(cities.id, cityId));
+    if (!c || c.stateId !== stateId || (!c.active && cur.cityId !== cityId)) reject("That city is not available for the chosen state.", "cityId");
+  }
+  return { stateId, cityId };
+}
+
+/** Saves the selected smartphone models. Only ACTIVE ones are added/removed; deactivated links stay as history. Returns the new count. */
+async function syncModels(tx: PanelTx, me: { id: string }, fd: FormData) {
+  const wanted = [...new Set(fd.getAll("modelId").filter(isUuid))] as string[];
+  const active = wanted.length
+    ? await tx.select({ id: smartphoneModels.id }).from(smartphoneModels).where(and(inArray(smartphoneModels.id, wanted), eq(smartphoneModels.status, "active")))
+    : [];
+  if (active.length !== wanted.length) reject("One of the selected smartphone models is not available.", "modelId");
+  const have = await tx.select({ modelId: photographerPhones.modelId }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id));
+  const haveIds = new Set(have.map((h) => h.modelId));
+  const activeHave = have.length
+    ? await tx.select({ id: smartphoneModels.id }).from(smartphoneModels).where(and(inArray(smartphoneModels.id, [...haveIds]), eq(smartphoneModels.status, "active")))
+    : [];
+  // Kept deactivated models count towards the limit too; checked before anything is written.
+  if (haveIds.size - activeHave.length + wanted.length > MAX_SMARTPHONES) reject(`Select at most ${MAX_SMARTPHONES} smartphones.`, "modelId");
+  const drop = activeHave.map((m) => m.id).filter((m) => !wanted.includes(m));
+  if (drop.length) await tx.delete(photographerPhones).where(and(eq(photographerPhones.photographerId, me.id), inArray(photographerPhones.modelId, drop)));
+  const add = wanted.filter((m) => !haveIds.has(m));
+  if (add.length) await tx.insert(photographerPhones).values(add.map((modelId) => ({ photographerId: me.id, modelId })));
+  return haveIds.size - drop.length + add.length;
+}
+
+/** Saves every valid field even when another one has an error (that error is returned and shown under its box). */
 export async function saveProfile(_: Result, fd: FormData) {
   return run(async (tx, me) => {
-    const businessName = str(fd.get("businessName"), 150) || reject("Name is required.");
     const [cur] = await tx.select().from(photographers).where(eq(photographers.id, me.id));
-    const stateId = isUuid(fd.get("stateId")) ? (fd.get("stateId") as string) : null;
-    const cityId = isUuid(fd.get("cityId")) ? (fd.get("cityId") as string) : null;
-    if (cityId && !stateId) reject("Choose a state first.");
-    if (stateId) {
-      const [s] = await tx.select({ active: states.isActive }).from(states).where(eq(states.id, stateId));
-      if (!s || (!s.active && cur.stateId !== stateId)) reject("That state is not available.");
-    }
-    if (cityId) {
-      const [c] = await tx.select({ active: cities.isActive, stateId: cities.stateId }).from(cities).where(eq(cities.id, cityId));
-      if (!c || c.stateId !== stateId || (!c.active && cur.cityId !== cityId)) reject("That city is not available for the chosen state.");
-    }
-
-    // Models: only add/remove ACTIVE ones; links to since-deactivated models are kept as history.
-    const wanted = [...new Set(fd.getAll("modelId").filter(isUuid))] as string[];
-    const active = wanted.length
-      ? await tx.select({ id: smartphoneModels.id }).from(smartphoneModels).where(and(inArray(smartphoneModels.id, wanted), eq(smartphoneModels.status, "active")))
-      : [];
-    if (active.length !== wanted.length) reject("One of the selected smartphone models is not available.");
-    const have = await tx.select({ modelId: photographerPhones.modelId }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id));
-    const haveIds = new Set(have.map((h) => h.modelId));
-    const activeHave = have.length
-      ? await tx.select({ id: smartphoneModels.id }).from(smartphoneModels).where(and(inArray(smartphoneModels.id, [...haveIds]), eq(smartphoneModels.status, "active")))
-      : [];
-    const drop = activeHave.map((m) => m.id).filter((m) => !wanted.includes(m));
-    if (drop.length) await tx.delete(photographerPhones).where(and(eq(photographerPhones.photographerId, me.id), inArray(photographerPhones.modelId, drop)));
-    const add = wanted.filter((m) => !haveIds.has(m));
-    if (add.length) await tx.insert(photographerPhones).values(add.map((modelId) => ({ photographerId: me.id, modelId })));
-
-    const next = {
-      businessName,
-      phone: phone(fd.get("phone"), "Phone"),
-      whatsapp: phone(fd.get("whatsapp"), "WhatsApp"),
-      email: emailOf(fd.get("email")) || null,
-      about: str(fd.get("about"), 4000) || null,
-      instagramUrl: socialUrl(fd.get("instagramUrl"), "Instagram"),
-      youtubeUrl: socialUrl(fd.get("youtubeUrl"), "YouTube"),
-      websiteUrl: socialUrl(fd.get("websiteUrl"), "Website"),
-      stateId, cityId,
-    };
-    const [svc] = await tx.select({ n: count() }).from(photographerServices).where(eq(photographerServices.photographerId, me.id));
-    const [pk] = await tx.select({ n: count() }).from(packages).where(eq(packages.photographerId, me.id));
-    const done = completion({ ...cur, ...next }, { models: haveIds.size - drop.length + add.length, services: svc.n, packages: pk.n });
+    if (!cur) reject("Profile not found.");
+    const { values: { models, ...next }, error } = await collect({
+      businessName: () => str(fd.get("businessName"), 150) || reject("Name is required.", "businessName"),
+      phone: () => phone(fd, "phone", "Phone"),
+      whatsapp: () => phone(fd, "whatsapp", "WhatsApp"),
+      email: () => emailOf(fd.get("email")) || null,
+      about: () => str(fd.get("about"), 4000) || null,
+      models: () => syncModels(tx, me, fd),
+      instagramUrl: () => instagramUrl(fd),
+      youtubeUrl: () => socialUrl(fd, "youtubeUrl", "YouTube"),
+      websiteUrl: () => socialUrl(fd, "websiteUrl", "Website"),
+    });
+    const [[ph], [svc], [pk]] = await Promise.all([
+      models === undefined ? tx.select({ n: count() }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id)) : [{ n: models }],
+      tx.select({ n: count() }).from(photographerServices).where(eq(photographerServices.photographerId, me.id)),
+      tx.select({ n: count() }).from(packages).where(eq(packages.photographerId, me.id)),
+    ]);
+    const done = completion({ ...cur, ...next }, { models: ph.n, services: svc.n, packages: pk.n });
     // status / user_id are not touched here; guard_photographer_privileged_columns also blocks them in the DB.
-    const rows = await tx.update(photographers).set({ ...next, isProfileComplete: done.core }).where(eq(photographers.id, me.id)).returning({ id: photographers.id });
-    if (!rows.length) reject("Profile not found.");
-    return "Profile saved.";
+    // State / city are not saved here: after setup only an admin changes them (DB guard enforces it too).
+    await tx.update(photographers).set({ ...next, isProfileComplete: done.core }).where(eq(photographers.id, me.id));
+    return error ? failed(error) : "Profile saved.";
   });
+}
+
+// ---------- First-time setup (5 steps; /photographer/setup) ----------
+// Each step saves its own fields, then moves to the next step. Valid fields are saved even when another field has an
+// error, so a photographer who leaves and comes back finds what they entered; the step only advances when all are valid.
+// Step 2 (photos) saves through the image upload.
+const nextStep = (r: Result, step: number) => (r?.ok ? redirect(`/photographer/setup?step=${step}`) : r);
+
+/** Step 1: name, phone, WhatsApp, state and city (all required). */
+export async function saveSetupBasics(_: Result, fd: FormData) {
+  const r = await run(async (tx, me) => {
+    const [cur] = await tx.select().from(photographers).where(eq(photographers.id, me.id));
+    const { values: { location, ...rest }, error } = await collect({
+      businessName: () => str(fd.get("businessName"), 150) || reject("Name is required.", "businessName"),
+      phone: () => phone(fd, "phone", "Phone", true),
+      whatsapp: () => phone(fd, "whatsapp", "WhatsApp", true),
+      location: () => checkLocation(tx, cur, fd, true),
+    });
+    const next = { ...rest, ...location };
+    if (Object.keys(next).length) await tx.update(photographers).set(next).where(eq(photographers.id, me.id));
+    return error ? failed(error) : "Saved.";
+  });
+  return nextStep(r, 2);
+}
+
+/** Step 3: about text and at least one smartphone. */
+export async function saveSetupAbout(_: Result, fd: FormData) {
+  const r = await run(async (tx, me) => {
+    const { values: { about, models }, error } = await collect({
+      about: () => str(fd.get("about"), 4000) || reject("Tell customers a little about yourself.", "about"),
+      models: () => syncModels(tx, me, fd),
+    });
+    if (about) await tx.update(photographers).set({ about }).where(eq(photographers.id, me.id));
+    if (error) return failed(error);
+    return models! < 1 ? failed(new Rejected("Select at least one smartphone you shoot with.", "modelId")) : "Saved.";
+  });
+  return nextStep(r, 4);
+}
+
+/** Step 4: social links (Instagram required; YouTube and website optional). */
+export async function saveSetupSocial(_: Result, fd: FormData) {
+  const r = await run(async (tx, me) => {
+    const { values, error } = await collect({
+      instagramUrl: () => instagramUrl(fd),
+      youtubeUrl: () => socialUrl(fd, "youtubeUrl", "YouTube"),
+      websiteUrl: () => socialUrl(fd, "websiteUrl", "Website"),
+    });
+    if (Object.keys(values).length) await tx.update(photographers).set(values).where(eq(photographers.id, me.id));
+    return error ? failed(error) : "Saved.";
+  });
+  return nextStep(r, 5);
+}
+
+/** Step 5 done: re-checks steps 1-3 and the first package, submits draft packages for review, opens the dashboard. */
+export async function finishSetup(): Promise<Result> {
+  const r = await run(async (tx, me) => {
+    const [p] = await tx.select().from(photographers).where(eq(photographers.id, me.id));
+    const [[ph], [svc], pkgs] = await Promise.all([
+      tx.select({ n: count() }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id)),
+      tx.select({ n: count() }).from(photographerServices).where(eq(photographerServices.photographerId, me.id)),
+      tx.select({ id: packages.id, status: packages.status, images: count(packageImages.id) }).from(packages)
+        .leftJoin(packageImages, eq(packageImages.packageId, packages.id)).where(eq(packages.photographerId, me.id)).groupBy(packages.id),
+    ]);
+    const done = completion(p, { models: ph.n, services: svc.n, packages: pkgs.length });
+    if (!done.core || !p.profilePhotoUrl || !p.bannerUrl || !p.instagramUrl) reject("Some earlier steps are not finished yet.");
+    if (!pkgs.length) reject("Add your first package.");
+    const ready = pkgs.filter((k) => (k.status === "draft" || k.status === "rejected") && k.images > 0).map((k) => k.id);
+    if (!ready.length && !pkgs.some((k) => k.status === "pending_review" || k.status === "published")) reject("Upload the package banner image first.");
+    if (ready.length) await tx.update(packages).set({ status: "pending_review" }).where(and(eq(packages.photographerId, me.id), inArray(packages.id, ready)));
+    await tx.update(photographers).set({ onboardingCompleted: true, isProfileComplete: true }).where(eq(photographers.id, me.id));
+    return "Setup complete.";
+  });
+  return r?.ok ? redirect("/photographer/dashboard") : r;
 }
 
 const IMAGE_SLOTS = {
@@ -164,24 +282,24 @@ export async function removeService(_: Result, fd: FormData) {
 
 // ---------- Packages ----------
 const MIN_PRICE = 1999; // also enforced by DB checks on packages
-const parseMoney = (v: FormDataEntryValue | null, label: string) => {
-  const n = Number(str(v, 12).replace(/,/g, ""));
-  return Number.isFinite(n) && n >= MIN_PRICE && n < 100_000_000 ? Math.round(n * 100) / 100 : reject(`Enter ${label} of at least ₹${MIN_PRICE}.`);
+const parseMoney = (fd: FormData, name: string, label: string) => {
+  const n = Number(str(fd.get(name), 12).replace(/,/g, ""));
+  return Number.isFinite(n) && n >= MIN_PRICE && n < 100_000_000 ? Math.round(n * 100) / 100 : reject(`Enter ${label} of at least ₹${MIN_PRICE}.`, name);
 };
-/** Offer (selling) price must be > 0 and no higher than the base (original) price. Also enforced by DB checks. */
-function parsePrices(base: FormDataEntryValue | null, offer: FormDataEntryValue | null) {
-  const basePrice = parseMoney(base, "a base price");
-  const offerPrice = parseMoney(offer, "an offer price");
-  if (offerPrice > basePrice) reject("Offer price cannot be higher than the base price.");
+/** Offer (selling) price must be below the base (original) price. Also enforced by DB checks. */
+function parsePrices(fd: FormData) {
+  const basePrice = parseMoney(fd, "basePrice", "a base price");
+  const offerPrice = parseMoney(fd, "offerPrice", "an offer price");
+  if (offerPrice >= basePrice) reject("Offer price must be less than the base price.", "offerPrice");
   return { basePrice: basePrice.toFixed(2), offerPrice: offerPrice.toFixed(2) };
 }
 
-/** Optional YouTube link, stored as the canonical watch URL. */
-function youtubeField(v: FormDataEntryValue | null) {
+/** Optional YouTube link, stored as the canonical watch URL. `field` = input name the error is shown under. */
+function youtubeField(v: FormDataEntryValue | null, field: string) {
   const raw = str(v, 300);
   if (!raw) return null;
   const id = youtubeId(raw);
-  return id ? youtubeWatchUrl(id) : reject("Enter a valid YouTube video link (for example https://www.youtube.com/watch?v=...).");
+  return id ? youtubeWatchUrl(id) : reject("Enter a valid YouTube video link (for example https://www.youtube.com/watch?v=...).", field);
 }
 
 /** Optional extra: "yes" = included, "no" = not included, anything else = not specified (null). */
@@ -193,14 +311,13 @@ export async function savePackage(_: Result, fd: FormData) {
     const level = fd.get("level");
     if (!LEVELS.includes(level as (typeof LEVELS)[number])) reject("Invalid package level.");
     const serviceId = uuid(fd, "serviceId");
-    const [svc] = await tx.select({ travel: services.travelStayEnabled, location: services.locationEnabled, makeup: services.makeupEnabled, costume: services.costumeEnabled }).from(services).where(eq(services.id, serviceId));
+    const [svc] = await tx.select({ name: services.name, slug: services.slug, travel: services.travelStayEnabled, location: services.locationEnabled, makeup: services.makeupEnabled, costume: services.costumeEnabled }).from(services).where(eq(services.id, serviceId));
     if (!svc) reject("Service not found.");
     const values = {
       name: LEVEL_LABEL[level as (typeof LEVELS)[number]], // package names are fixed: Basic / Standard / Premium
-      ...parsePrices(fd.get("basePrice"), fd.get("offerPrice")),
-      inclusions: str(fd.get("inclusions"), 4000).split("\n").map((l) => l.trim()).filter(Boolean).join("\n") || reject("List what is included."),
+      ...parsePrices(fd),
+      inclusions: str(fd.get("inclusions"), 4000).split("\n").map((l) => l.trim()).filter(Boolean).join("\n") || reject("List what is included.", "inclusions"),
       detailedDescription: str(fd.get("detailedDescription"), 8000) || null,
-      youtubeUrl: youtubeField(fd.get("youtubeUrl")),
       travelStayIncluded: svc.travel ? triState(fd.get("travelStayIncluded")) : null,
       locationIncluded: svc.location ? triState(fd.get("locationIncluded")) : null,
       makeupIncluded: svc.makeup ? triState(fd.get("makeupIncluded")) : null,
@@ -212,13 +329,18 @@ export async function savePackage(_: Result, fd: FormData) {
       const [cur] = await tx.select({ status: packages.status }).from(packages).where(and(eq(packages.id, id as string), eq(packages.photographerId, me.id)));
       if (!cur) reject("Package not found.");
       if (cur.status === "inactive") reject("This package was deactivated by an admin.");
-      const rows = await tx.update(packages).set(values).where(and(eq(packages.id, id as string), eq(packages.photographerId, me.id))).returning({ id: packages.id });
+      // Editing a live package sends it back to admin review; it is hidden from customers until approved again.
+      const live = cur.status === "published";
+      const rows = await tx.update(packages).set(live ? { ...values, status: "pending_review" } : values)
+        .where(and(eq(packages.id, id as string), eq(packages.photographerId, me.id))).returning({ id: packages.id });
       if (!rows.length) reject("Package not found.");
-      return "Package saved.";
+      return live ? "Package saved and sent for approval." : "Package saved.";
     }
     const [have] = await tx.select({ id: packages.id }).from(packages).where(and(eq(packages.photographerId, me.id), eq(packages.serviceId, serviceId), eq(packages.level, level as (typeof LEVELS)[number])));
     if (have) reject(`You already have a ${level} package for this service.`);
     const [created] = await tx.insert(packages).values({ ...values, price: values.offerPrice, photographerId: me.id, serviceId, level: level as (typeof LEVELS)[number], status: "draft" }).returning({ id: packages.id });
+    // First package of a service opens that service's portfolio (slug = service slug, as the public page expects).
+    await tx.insert(portfolioSegments).values({ photographerId: me.id, name: svc.name, slug: svc.slug }).onConflictDoNothing();
     return { ok: "Package created as a draft.", id: created.id };
   });
 }
@@ -280,45 +402,17 @@ export async function deletePackageImage(_: Result, fd: FormData) {
   return res;
 }
 
-// ---------- Portfolio ----------
-export async function createSegment(_: Result, fd: FormData) {
+// ---------- Portfolio (one per service; segments are created with the service's first package) ----------
+/** Up to 3 YouTube videos per service portfolio; empty boxes are skipped, repeats kept once. */
+export async function savePortfolioVideos(_: Result, fd: FormData) {
   return run(async (tx, me) => {
-    const name = str(fd.get("name"), 100) || reject("Segment name is required.");
-    const base = slugify(name) || "segment";
-    const taken = new Set((await tx.select({ s: portfolioSegments.slug }).from(portfolioSegments).where(eq(portfolioSegments.photographerId, me.id))).map((r) => r.s));
-    let slug = base;
-    for (let i = 2; taken.has(slug); i++) slug = `${base}-${i}`;
-    await tx.insert(portfolioSegments).values({ photographerId: me.id, name, slug, description: str(fd.get("description"), 500) || null });
-    return "Segment created.";
-  });
-}
-
-export async function renameSegment(_: Result, fd: FormData) {
-  return run(async (tx, me) => {
-    const name = str(fd.get("name"), 100) || reject("Segment name is required.");
-    const rows = await tx.update(portfolioSegments).set({ name, description: str(fd.get("description"), 500) || null })
+    const urls = PORTFOLIO_VIDEO_FIELDS.flatMap((f) => youtubeField(fd.get(f), f) ?? []);
+    const videoUrls = [...new Set(urls)];
+    const rows = await tx.update(portfolioSegments).set({ videoUrls })
       .where(and(eq(portfolioSegments.id, uuid(fd, "id")), eq(portfolioSegments.photographerId, me.id))).returning({ id: portfolioSegments.id });
-    if (!rows.length) reject("Segment not found.");
-    return "Segment updated.";
+    if (!rows.length) reject("Portfolio not found.");
+    return "Videos saved.";
   });
-}
-
-export async function deleteSegment(_: Result, fd: FormData) {
-  const urls: string[] = [];
-  let owner = "";
-  const res = await run(async (tx, me) => {
-    owner = me.id;
-    const id = uuid(fd, "id");
-    const files = await tx.select({ u: portfolioImages.imageUrl }).from(portfolioImages)
-      .innerJoin(portfolioSegments, eq(portfolioSegments.id, portfolioImages.segmentId))
-      .where(and(eq(portfolioSegments.id, id), eq(portfolioSegments.photographerId, me.id)));
-    const rows = await tx.delete(portfolioSegments).where(and(eq(portfolioSegments.id, id), eq(portfolioSegments.photographerId, me.id))).returning({ id: portfolioSegments.id });
-    if (!rows.length) reject("Segment not found.");
-    urls.push(...files.map((f) => f.u));
-    return "Segment deleted.";
-  });
-  if (res?.ok) await purgeUrls(urls, owner);
-  return res;
 }
 
 export async function deletePortfolioImage(_: Result, fd: FormData) {

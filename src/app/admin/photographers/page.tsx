@@ -5,9 +5,11 @@ import { PanelPrice } from "@/components/PanelPrice";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Tabs } from "@/components/Tabs";
 import {
-  PHOTOGRAPHER_STATUSES, REVIEW_STATUSES, getPhotographerDetail, getPhotographerOptions, getPhotographers, getReviews,
+  PHOTOGRAPHER_SORTS, PHOTOGRAPHER_STATUSES, REVIEW_STATUSES, getPhotographerDetail, getPhotographerOptions, getPhotographers, getReviews,
   getServiceOptions, isUuid,
 } from "@/lib/admin-data";
+import { StateCity } from "@/components/StateCity";
+import { PHONE_INPUT } from "@/lib/validate";
 import { setPhotographerStatus, setReviewStatus, updatePhotographer } from "../actions";
 
 export const metadata = { title: "Admin Photographers" };
@@ -15,6 +17,9 @@ export const metadata = { title: "Admin Photographers" };
 type Params = Record<string, string | string[] | undefined>;
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** Date and time in India time, e.g. "29 Nov 2026, 7:45 pm". */
+const when = (d: Date | null, empty: string) =>
+  d ? d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : empty;
 
 function StatusActions({ id, status }: { id: string; status: string }) {
   const f = (s: string) => ({ id, status: s });
@@ -49,6 +54,8 @@ async function Detail({ id }: { id: string }) {
         <div><dt className="text-muted">Phone / WhatsApp</dt><dd>{[p.phone, p.whatsapp].filter(Boolean).join(" / ") || "—"}</dd></div>
         <div><dt className="text-muted">Services</dt><dd>{d.services.join(", ") || "—"}</dd></div>
         <div><dt className="text-muted">Smartphones</dt><dd>{d.phones.join(", ") || "—"}</dd></div>
+        <div><dt className="text-muted">Submitted for approval</dt><dd>{when(p.submittedAt, "Setup not finished yet")}</dd></div>
+        <div><dt className="text-muted">Approved</dt><dd>{when(p.approvedAt, p.status === "approved" ? "Before approval times were recorded" : "Not approved yet")}</dd></div>
         <div><dt className="text-muted">Profile complete</dt><dd>{p.isProfileComplete ? "Yes" : "No"}</dd></div>
         <div><dt className="text-muted">Portfolio images</dt><dd>{imgs("approved")} approved · {imgs("pending_review")} pending · {imgs("rejected")} rejected</dd></div>
       </dl>
@@ -71,8 +78,9 @@ async function Detail({ id }: { id: string }) {
         <input type="hidden" name="id" value={p.id} />
         <Field label="Business name"><input name="name" required maxLength={150} defaultValue={p.businessName} className="input" /></Field>
         <Field label="Email"><input name="email" type="email" maxLength={255} defaultValue={p.email ?? ""} className="input" /></Field>
-        <Field label="Phone"><input name="phone" maxLength={20} defaultValue={p.phone ?? ""} className="input" /></Field>
-        <Field label="WhatsApp"><input name="whatsapp" maxLength={20} defaultValue={p.whatsapp ?? ""} className="input" /></Field>
+        <Field label="Phone"><input name="phone" {...PHONE_INPUT} defaultValue={p.phone ?? ""} className="input" /></Field>
+        <Field label="WhatsApp"><input name="whatsapp" {...PHONE_INPUT} defaultValue={p.whatsapp ?? ""} className="input" /></Field>
+        <StateCity states={d.states} cities={d.cities} stateId={p.stateId} cityId={p.cityId} />
         <Field label="About" className="sm:col-span-2"><textarea name="about" maxLength={5000} defaultValue={p.about ?? ""} className="input min-h-24" /></Field>
       </AdminForm>
     </section>
@@ -82,8 +90,9 @@ async function Detail({ id }: { id: string }) {
 async function PhotographersTab({ sp }: { sp: Params }) {
   const q = first(sp.q) ?? "";
   const status = first(sp.status) ?? "";
+  const sort = first(sp.sort) ?? "submitted";
   const view = first(sp.view);
-  const rows = await getPhotographers({ q, status });
+  const rows = await getPhotographers({ q, status, sort });
   return (
     <>
       {isUuid(view) && <Detail id={view} />}
@@ -93,15 +102,20 @@ async function PhotographersTab({ sp }: { sp: Params }) {
           <option value="">All statuses</option>
           {PHOTOGRAPHER_STATUSES.map((s) => <option key={s} value={s}>{cap(s)}</option>)}
         </select>
+        <select name="sort" defaultValue={sort} aria-label="Sort by" className="input sm:max-w-[220px]">
+          {Object.entries(PHOTOGRAPHER_SORTS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
         <button className="btn-outline">Filter</button>
       </form>
-      <DataTable head={["Photographer", "Location", "Phones", "Status", "Actions"]}>
-        {rows.length === 0 && <tr><td colSpan={5} className="text-muted">No photographers match.</td></tr>}
+      <DataTable head={["Photographer", "Location", "Phones", "Submitted", "Approved", "Status", "Actions"]}>
+        {rows.length === 0 && <tr><td colSpan={7} className="text-muted">No photographers match.</td></tr>}
         {rows.map((p) => (
           <tr key={p.id}>
             <td className="font-semibold">{p.name}<div className="text-xs font-normal text-muted">{p.email ?? p.phone}</div></td>
             <td className="text-muted">{[p.city, p.state].filter(Boolean).join(", ") || "—"}</td>
             <td className="text-muted">{p.phones.join(", ") || "—"}</td>
+            <td className="whitespace-nowrap text-muted">{when(p.submittedAt, "Setup not finished")}</td>
+            <td className="whitespace-nowrap text-muted">{when(p.approvedAt, "—")}</td>
             <td><StatusBadge status={p.status} /></td>
             <td>
               <div className="flex flex-wrap items-start gap-2">

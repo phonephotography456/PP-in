@@ -1,5 +1,5 @@
 import "server-only";
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import {
   cities, packageImages, packages, photographerPhones, photographers, photographerServices,
   portfolioImages, portfolioSegments, services, smartphoneBrands, smartphoneModels, states,
@@ -14,6 +14,10 @@ export type Level = (typeof LEVELS)[number];
 export const MAX_PACKAGE_IMAGES = 1;
 export const MIN_PACKAGE_IMAGES = 1;
 export const MAX_PORTFOLIO_IMAGES = 50;
+/** Smartphone models a photographer can list (checked in syncModels; the pickers stop at this many). */
+export const MAX_SMARTPHONES = 2;
+/** Input names of a service portfolio's video links: at most 3 (also enforced by a DB check). */
+export const PORTFOLIO_VIDEO_FIELDS = ["video1", "video2", "video3"] as const;
 
 /**
  * Verified photographer identity or redirect. Every panel page and server action starts here;
@@ -103,7 +107,7 @@ export const getProfileData = () =>
 
 export const getServicesData = () =>
   asPhotographer(async (tx, me) => {
-    const [mine, active, pk, imgs] = await Promise.all([
+    const [mine, active, pk, imgs, filled] = await Promise.all([
       tx
         .select({ id: services.id, name: services.name, slug: services.slug, status: services.status, travelStay: services.travelStayEnabled, location: services.locationEnabled, makeup: services.makeupEnabled, costume: services.costumeEnabled })
         .from(photographerServices)
@@ -115,21 +119,47 @@ export const getServicesData = () =>
       // Images of this photographer's packages, joined on the owner, so they load alongside the packages, not after them.
       tx.select({ img: packageImages }).from(packageImages).innerJoin(packages, eq(packages.id, packageImages.packageId))
         .where(eq(packages.photographerId, me.id)).orderBy(asc(packageImages.sortOrder)).then((r) => r.map((x) => x.img)),
+      // Service slugs whose portfolio already has a video or an active photo ("Edit portfolio" instead of "Add portfolio").
+      tx.select({ slug: portfolioSegments.slug }).from(portfolioSegments)
+        .where(and(eq(portfolioSegments.photographerId, me.id), sql`(cardinality(${portfolioSegments.videoUrls}) > 0 or exists (
+          select 1 from ${portfolioImages} where ${portfolioImages.segmentId} = ${portfolioSegments.id} and ${portfolioImages.status} <> 'inactive'))`)),
     ]);
     const have = new Set(mine.map((s) => s.id));
     return {
       me,
       mine,
+      portfolioFilled: filled.map((f) => f.slug),
       addable: active.filter((s) => !have.has(s.id)),
       packages: pk.map((k) => ({ ...k, images: imgs.filter((i) => i.packageId === k.id) })),
     };
   });
 
+/**
+ * One portfolio per service that has at least one package (not deactivated), in service order. A portfolio is the
+ * segment whose slug equals the service slug. `used` counts every active image, as the upload limit does.
+ */
 export const getPortfolioData = () =>
   asPhotographer(async (tx, me) => {
-    const segs = await tx.select().from(portfolioSegments).where(eq(portfolioSegments.photographerId, me.id)).orderBy(asc(portfolioSegments.sortOrder), asc(portfolioSegments.createdAt));
+    const [offered, segs] = await Promise.all([
+      tx.selectDistinct({ name: services.name, slug: services.slug, sortOrder: services.sortOrder }).from(packages)
+        .innerJoin(services, eq(services.id, packages.serviceId))
+        .where(and(eq(packages.photographerId, me.id), ne(packages.status, "inactive")))
+        .orderBy(asc(services.sortOrder), asc(services.name)),
+      tx.select().from(portfolioSegments).where(eq(portfolioSegments.photographerId, me.id)),
+    ]);
     const imgs = segs.length
       ? await tx.select().from(portfolioImages).where(inArray(portfolioImages.segmentId, segs.map((s) => s.id))).orderBy(asc(portfolioImages.sortOrder), asc(portfolioImages.createdAt))
       : [];
-    return { me, segments: segs.map((s) => ({ ...s, images: imgs.filter((i) => i.segmentId === s.id) })) };
+    const portfolios = offered.flatMap((svc) => {
+      const seg = segs.find((s) => s.slug === svc.slug);
+      return seg ? [{ id: seg.id, slug: svc.slug, service: svc.name, videoUrls: seg.videoUrls, images: imgs.filter((i) => i.segmentId === seg.id) }] : [];
+    });
+    return { portfolios, used: imgs.filter((i) => i.status !== "inactive").length };
+  });
+
+/** False while a new photographer still has to finish the 5-step setup (/photographer/setup). */
+export const isOnboarded = () =>
+  asPhotographer(async (tx, me) => {
+    const [row] = await tx.select({ done: photographers.onboardingCompleted }).from(photographers).where(eq(photographers.id, me.id));
+    return row?.done ?? true;
   });

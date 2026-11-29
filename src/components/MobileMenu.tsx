@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { Avatar, signOut, useAccount } from "./AccountMenu";
 type Svc = { slug: string; name: string };
 
 // Rendered in a portal: the header uses backdrop-blur, which would trap a fixed child inside the 64px header.
@@ -9,6 +10,7 @@ type Svc = { slug: string; name: string };
 export function MobileMenu({ services: items }: { services: Svc[] }) {
   const [open, setOpen] = useState(false);
   const [services, setServices] = useState(false);
+  const [account] = useAccount();
 
   useEffect(() => {
     if (!open) return;
@@ -61,8 +63,21 @@ export function MobileMenu({ services: items }: { services: Svc[] }) {
           </nav>
 
           <div className="grid shrink-0 gap-3 px-6 pb-6 pt-4">
-            <Link href="/photographer/register" onClick={close} className="btn-outline w-full py-3.5 text-base">Become a Photographer</Link>
-            <Link href="/photographer/login" onClick={close} className="btn-primary w-full py-3.5 text-base">Login</Link>
+            {account ? (
+              <>
+                <div className="flex items-center gap-3 border-t border-line pt-4">
+                  <Avatar account={account} size={40} />
+                  <p className="min-w-0 truncate font-semibold">{account.name}</p>
+                </div>
+                {account.role !== "customer" && <Link href={account.home} onClick={close} className="btn-outline w-full py-3.5 text-base">Dashboard</Link>}
+                <button type="button" onClick={signOut} className="btn-primary w-full py-3.5 text-base">Sign out</button>
+              </>
+            ) : (
+              <>
+                <Link href="/photographer/register" onClick={close} className="btn-outline w-full py-3.5 text-base">Become a Photographer</Link>
+                <Link href="/photographer/login" onClick={close} className="btn-primary w-full py-3.5 text-base">Login</Link>
+              </>
+            )}
           </div>
           </div>
         </div>,

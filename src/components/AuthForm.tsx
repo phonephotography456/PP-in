@@ -3,6 +3,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { AuthLayout } from "./AuthLayout";
+import { RequiredMark } from "./PanelUI";
+import { PHONE_INPUT } from "@/lib/validate";
 
 export type Portal = "photographer" | "customer" | "admin";
 type Mode = "login" | "register" | "verify" | "forgot" | "reset";
@@ -89,7 +91,7 @@ export function AuthForm({ mode, portal }: { mode: Mode; portal: Portal }) {
       <form method="post" onSubmit={onSubmit} className="space-y-5">
         {mode === "register" && (
           <div>
-            <label htmlFor="auth-name" className={label}>{portal === "photographer" ? "Business name" : "Full name"}</label>
+            <label htmlFor="auth-name" className={label}>{portal === "photographer" ? "Business name" : "Full name"}<RequiredMark /></label>
             <input id="auth-name" name="name" required maxLength={150} className={input} autoComplete={portal === "photographer" ? "organization" : "name"}
               placeholder={portal === "photographer" ? "e.g. Mumbai Moments" : "e.g. Priya Sharma"} />
           </div>
@@ -97,18 +99,18 @@ export function AuthForm({ mode, portal }: { mode: Mode; portal: Portal }) {
         {mode === "register" && portal === "photographer" && (
           <div>
             <label htmlFor="auth-phone" className={label}>Phone <span className="font-normal opacity-60">(optional)</span></label>
-            <input id="auth-phone" name="phone" type="tel" maxLength={20} className={input} autoComplete="tel" placeholder="+91 98765 43210" />
+            <input id="auth-phone" name="phone" {...PHONE_INPUT} className={input} autoComplete="tel-national" />
           </div>
         )}
         <div>
-          <label htmlFor="auth-email" className={label}>Email</label>
+          <label htmlFor="auth-email" className={label}>Email<RequiredMark /></label>
           <input id="auth-email" name="email" type="email" required className={input} placeholder="you@example.com"
             defaultValue={params.get("email") ?? ""} autoComplete="email" />
         </div>
         {needsCode && <OtpStatus email={params.get("email") ?? ""} type={mode === "reset" ? "recovery" : "signup"} portal={portal} dark={dark} />}
         {needsCode && (
           <div>
-            <label htmlFor="auth-code" className={label}>6-digit code</label>
+            <label htmlFor="auth-code" className={label}>6-digit code<RequiredMark /></label>
             <input id="auth-code" name="code" required inputMode="numeric" pattern="\d{6}" maxLength={6} placeholder="••••••"
               className={`${input} text-center text-lg font-bold tracking-[0.5em]`} autoComplete="one-time-code" />
           </div>
@@ -116,7 +118,7 @@ export function AuthForm({ mode, portal }: { mode: Mode; portal: Portal }) {
         {needsPassword && (
           <div>
             <div className="flex items-baseline justify-between">
-              <label htmlFor="auth-password" className={label}>{mode === "reset" ? "New password" : "Password"}</label>
+              <label htmlFor="auth-password" className={label}>{mode === "reset" ? "New password" : "Password"}<RequiredMark /></label>
               {mode === "login" && portal !== "admin" && (
                 <Link href={`${base}/forgot-password`} className={`text-xs ${dark ? "text-on-brand/60 hover:text-on-brand" : "text-muted hover:text-ink"}`}>Forgot password?</Link>
               )}

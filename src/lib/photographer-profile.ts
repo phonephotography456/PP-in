@@ -4,7 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import type { User } from "@supabase/supabase-js";
 import { db } from "@/db";
 import { withUser } from "@/db/with-user";
-import { photographers } from "@/db/schema";
+import { photographers, serviceReviews } from "@/db/schema";
 
 const slugify = (s: string) =>
   s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "photographer";
@@ -37,6 +37,12 @@ export async function ensurePhotographerProfile(user: User) {
   } catch (e) {
     if ((e as { code?: string }).code !== "23505") throw e; // concurrent request created it
   }
+}
+
+/** True when the account has written a review, i.e. it is really used as a customer account. Server-only read. */
+export async function hasCustomerActivity(userId: string) {
+  const rows = await db.select({ id: serviceReviews.id }).from(serviceReviews).where(eq(serviceReviews.reviewerUserId, userId)).limit(1);
+  return rows.length > 0;
 }
 
 /**

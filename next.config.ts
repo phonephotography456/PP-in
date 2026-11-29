@@ -4,6 +4,9 @@ const nextConfig: NextConfig = {
   /* config options here */
   output: "standalone",
   poweredByHeader: false,
+  // Dev only: Supabase Auth redirects to 127.0.0.1 (supabase/config.toml site_url); without this the dev server
+  // blocks its JS for that host and the page never becomes interactive.
+  allowedDevOrigins: ["127.0.0.1"],
   // Only our own storage may go through the image optimizer (full-width hero/banner images, see components/Photo.tsx).
   images: {
     remotePatterns: process.env.R2_PUBLIC_URL ? [new URL(`${process.env.R2_PUBLIC_URL.replace(/\/+$/, "")}/**`)] : [],

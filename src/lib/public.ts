@@ -481,7 +481,6 @@ export type PackageDetail = {
   shortDescription: string | null; inclusions: string[]; detailedDescription: string | null;
   extras: PackageExtras;
   images: { url: string; alt: string | null }[];
-  videoId: string | null;
 };
 export type PortfolioImage = { url: string; alt: string | null; segment: string };
 
@@ -582,10 +581,12 @@ export async function getProfileService(slug: string, serviceSlug: string) {
       .where(and(eq(packages.photographerId, p.id), eq(packages.serviceId, service.id), eq(packages.status, "published")));
     if (!pk.length) return null; // service not offered (or nothing published) => 404
     // Everything below depends only on the photographer, service and packages above: load it in one go.
-    const [imgs, portfolio, published, reviews] = await Promise.all([
+    const [imgs, portfolio, [segment], published, reviews] = await Promise.all([
       tx.select().from(packageImages).where(inArray(packageImages.packageId, pk.map((k) => k.id))).orderBy(asc(packageImages.sortOrder), asc(packageImages.createdAt)),
       // Service portfolio = the photographer's approved images in the segment whose slug equals the service slug.
       portfolioFor(tx, p.id, service.slug),
+      tx.select({ videoUrls: portfolioSegments.videoUrls }).from(portfolioSegments)
+        .where(and(eq(portfolioSegments.photographerId, p.id), eq(portfolioSegments.slug, service.slug))).limit(1),
       // Every published package of this photographer, so a reviewer can pick the service and the package.
       tx
         .select({ id: packages.id, level: packages.level, serviceId: services.id, serviceName: services.name })
@@ -606,13 +607,12 @@ export async function getProfileService(slug: string, serviceSlug: string) {
               travelStayIncluded: service.travel ? k.travelStayIncluded : null, locationIncluded: service.location ? k.locationIncluded : null,
               makeupIncluded: service.makeup ? k.makeupIncluded : null, costumeIncluded: service.costume ? k.costumeIncluded : null,
             }),
-            videoId: youtubeId(k.youtubeUrl),
             images: imgs.filter((i) => i.packageId === k.id).map((i) => ({ url: i.imageUrl, alt: i.altText })),
           }]
         : [];
     });
-    // Videos = the YouTube links of this service's published packages (Basic, Standard, Premium: at most 3).
-    const videos = details.flatMap((d) => (d.videoId ? [d.videoId] : [])).slice(0, PORTFOLIO_VIDEOS);
+    // Videos = only this service portfolio's own YouTube links (up to 3), in the order the photographer entered them.
+    const videos = (segment?.videoUrls ?? []).flatMap((u) => youtubeId(u) ?? []).slice(0, PORTFOLIO_VIDEOS);
     const reviewTargets: ReviewTarget[] = [];
     for (const r of published) {
       const t = reviewTargets.find((x) => x.serviceId === r.serviceId) ?? reviewTargets[reviewTargets.push({ serviceId: r.serviceId, serviceName: r.serviceName, packages: [] }) - 1];

@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { isValidElement, type ReactNode } from "react";
+import { FieldError } from "./PanelForm";
 
 export function PageTitle({ title, sub, action }: { title: string; sub?: string; action?: ReactNode }) {
   return (
@@ -21,11 +22,23 @@ export function Stat({ label, value }: { label: string; value: string | number }
   );
 }
 
-export function Field({ label, children, className = "" }: { label: string; children: ReactNode; className?: string }) {
+/** Red star shown after the label of every mandatory field. */
+export const RequiredMark = () => <span className="text-danger-strong" aria-hidden> *</span>;
+
+/**
+ * Label + control + its error message (inside a PanelForm). The star and the error key come from the direct child
+ * control's `required` / `name`; pass `required` / `name` when the control is nested in a custom widget.
+ */
+export function Field({ label, children, className = "", required = false, name }: {
+  label: string; children: ReactNode; className?: string; required?: boolean; name?: string;
+}) {
+  const child = isValidElement<{ required?: boolean; name?: string }>(children) ? children.props : {};
+  const key = name ?? child.name;
   return (
     <div className={className}>
-      <label className="label">{label}</label>
+      <label className="label">{label}{(required || child.required) && <RequiredMark />}</label>
       {children}
+      {key && <FieldError name={key} />}
     </div>
   );
 }

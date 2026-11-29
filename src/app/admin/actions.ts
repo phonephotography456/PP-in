@@ -2,9 +2,9 @@
 
 import { revalidatePath, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
-import { asc, count, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import {
-  blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packages, photographerPhones, photographers,
+  blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones, photographers,
   photographerServices, portfolioImages, serviceReviews, services, siteSettings, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
@@ -15,7 +15,7 @@ import { purgeAdminUrls } from "@/lib/r2";
 import { RESERVED_SLUGS } from "@/lib/resolve";
 import { docImages, docIsEmpty, sanitizeDoc, type RichNode } from "@/lib/rich-text";
 import { createClient } from "@/lib/supabase/server";
-import { email, str } from "@/lib/validate";
+import { email, phone10, str } from "@/lib/validate";
 
 export type Result = { ok?: string; error?: string } | null;
 type Tx = Parameters<Parameters<typeof asAdmin>[0]>[0];
@@ -96,21 +96,42 @@ const must = (rows: unknown[]) => (rows.length ? undefined : reject("Record not 
 export async function setPhotographerStatus(_: Result, fd: FormData) {
   return run(async (tx) => {
     const status = oneOf(PHOTOGRAPHER_STATUSES, fd.get("status")) ?? reject("Invalid status.");
-    must(await tx.update(photographers).set({ status }).where(eq(photographers.id, id(fd))).returning({ id: photographers.id }));
-    return `Photographer ${status}.`;
+    const photographerId = id(fd);
+    must(await tx.update(photographers).set({ status }).where(eq(photographers.id, photographerId)).returning({ id: photographers.id }));
+    if (status !== "approved") return `Photographer ${status}.`;
+    // Approving the account also publishes the packages it submitted for review (those with a banner image; the DB
+    // refuses to publish one without). Later edits send a package back to review on their own.
+    const published = await tx.update(packages).set({ status: "published" })
+      .where(and(eq(packages.photographerId, photographerId), eq(packages.status, "pending_review"),
+        sql`exists (select 1 from ${packageImages} where ${packageImages.packageId} = ${packages.id})`))
+      .returning({ id: packages.id });
+    return `Photographer approved.${published.length ? ` ${published.length} package${published.length > 1 ? "s" : ""} published.` : ""}`;
   });
 }
+
+const optionalPhone = (v: FormDataEntryValue | null, label: string) =>
+  str(v, 20) ? phone10(v) || reject(`${label} must be a 10-digit mobile number.`) : null;
 
 export async function updatePhotographer(_: Result, fd: FormData) {
   return run(async (tx) => {
     const rawEmail = str(fd.get("email"));
     const mail = rawEmail ? email(rawEmail) || reject("Enter a valid email.") : null;
+    // State / city: only admins change them after setup. Both empty, or a city that belongs to the chosen state.
+    const stateId = isUuid(fd.get("stateId")) ? (fd.get("stateId") as string) : null;
+    const cityId = isUuid(fd.get("cityId")) ? (fd.get("cityId") as string) : null;
+    if (cityId && !stateId) reject("Choose a state first.");
+    if (stateId && !cityId) reject("Choose a city.");
+    if (cityId) {
+      const [c] = await tx.select({ stateId: cities.stateId }).from(cities).where(eq(cities.id, cityId));
+      if (!c || c.stateId !== stateId) reject("That city is not in the chosen state.");
+    }
     must(await tx.update(photographers).set({
       businessName: name(fd, 150),
-      phone: str(fd.get("phone"), 20) || null,
-      whatsapp: str(fd.get("whatsapp"), 20) || null,
+      phone: optionalPhone(fd.get("phone"), "Phone"),
+      whatsapp: optionalPhone(fd.get("whatsapp"), "WhatsApp"),
       email: mail,
       about: str(fd.get("about"), 5000) || null,
+      stateId, cityId,
     }).where(eq(photographers.id, id(fd))).returning({ id: photographers.id }));
     return "Photographer saved.";
   });

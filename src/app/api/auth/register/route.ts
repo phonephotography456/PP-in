@@ -1,7 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { emailFailed, findAccount, sentInfo } from "@/lib/auth-email";
 import { limited } from "@/lib/rate-limit";
-import { body, email, fail, passwordOk, str } from "@/lib/validate";
+import { body, email, fail, passwordOk, phone10, str } from "@/lib/validate";
 
 const LABEL: Record<string, string> = { photographer: "a photographer", customer: "a customer", admin: "an admin" };
 
@@ -15,6 +15,8 @@ export async function POST(req: Request) {
   if (!addr) return fail("Enter a valid email address.");
   if (!passwordOk(b.password)) return fail("Password must be 8-72 characters.");
   if (!name) return fail(photographer ? "Business name is required." : "Name is required.");
+  const phone = photographer && str(b.phone, 20) ? phone10(b.phone) : "";
+  if (photographer && str(b.phone, 20) && !phone) return fail("Phone must be a 10-digit mobile number.");
 
   const rl = await limited(req, "register", addr);
   if (rl) return rl;
@@ -40,7 +42,7 @@ export async function POST(req: Request) {
     password: b.password,
     options: {
       data: photographer
-        ? { signup_role: "photographer", business_name: name, phone: str(b.phone, 20) }
+        ? { signup_role: "photographer", business_name: name, phone }
         : { full_name: name },
     },
   });

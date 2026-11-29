@@ -35,6 +35,11 @@ export const photographers = pgTable(
     cityId: uuid("city_id").references(() => cities.id, { onDelete: "set null" }),
     status: photographerStatusEnum("status").default("pending").notNull(),
     isProfileComplete: boolean("is_profile_complete").default(false).notNull(),
+    /** False until a new photographer finishes the 5-step setup (existing rows were set to true). */
+    onboardingCompleted: boolean("onboarding_completed").default(false).notNull(),
+    /** Set by the DB trigger stamp_photographer_review_dates only: setup finished / status last became approved. */
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
