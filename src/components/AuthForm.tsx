@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { AuthLayout } from "./AuthLayout";
 
 export type Portal = "photographer" | "customer" | "admin";
@@ -47,18 +47,15 @@ export function AuthForm({ mode, portal }: { mode: Mode; portal: Portal }) {
     setError("");
     setBusy(true);
     const data = Object.fromEntries(new FormData(e.currentTarget));
-    const res = await fetch(`/api/auth/${c.endpoint}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...data, portal, role: portal === "photographer" ? "photographer" : "customer" }),
-    });
-    const json = await res.json().catch(() => ({}));
+    const { res, json } = await postJson(c.endpoint, { ...data, portal, role: portal === "photographer" ? "photographer" : "customer" });
     setBusy(false);
-    if (!res.ok) return setError(json.error ?? "Something went wrong.");
     const email = encodeURIComponent(String(data.email ?? ""));
+    // Unverified account trying to log in: straight to the code screen, where a new code can be requested.
+    if (res?.status === 403 && json.unverified) return router.push(`${base}/verify?email=${email}${q}`);
+    if (!res?.ok) return setError(json.error ?? "Network error. Check your connection and try again.");
     if (mode === "login" || mode === "verify") return router.replace(next || (json.redirect ?? "/"));
-    if (mode === "register") return router.push(`${base}/verify?email=${email}${q}`);
-    if (mode === "forgot") return router.push(`${base}/reset-password?email=${email}`);
+    if (mode === "register") return router.push(`${base}/verify?email=${email}${timing(json)}${q}`);
+    if (mode === "forgot") return router.push(`${base}/reset-password?email=${email}${timing(json)}`);
     router.push(`${base}/login`);
   }
 
@@ -92,6 +89,7 @@ export function AuthForm({ mode, portal }: { mode: Mode; portal: Portal }) {
           <input id="auth-email" name="email" type="email" required className={input} placeholder="you@example.com"
             defaultValue={params.get("email") ?? ""} autoComplete="email" />
         </div>
+        {needsCode && <OtpStatus email={params.get("email") ?? ""} type={mode === "reset" ? "recovery" : "signup"} dark={dark} />}
         {needsCode && (
           <div>
             <label htmlFor="auth-code" className={label}>6-digit code</label>
@@ -135,5 +133,79 @@ export function AuthForm({ mode, portal }: { mode: Mode; portal: Portal }) {
         {mode !== "login" && mode !== "register" && <Link href={loginHref} className={link}>Back to log in</Link>}
       </p>
     </AuthLayout>
+  );
+}
+
+type Json = { error?: string; unverified?: boolean; redirect?: string; sentAt?: number; expiresIn?: number; resendIn?: number };
+
+async function postJson(endpoint: string, payload: unknown): Promise<{ res: Response | null; json: Json }> {
+  try {
+    const res = await fetch(`/api/auth/${endpoint}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    return { res, json: await res.json().catch(() => ({})) };
+  } catch {
+    return { res: null, json: {} };
+  }
+}
+
+/** Code timing carried to the verify / reset screen in the URL, so the countdown survives the navigation. */
+const timing = (j: Json) => (j.sentAt ? `&sent=${j.sentAt}&ttl=${j.expiresIn ?? 600}&cd=${j.resendIn ?? 60}` : "");
+
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+/** "Code sent to …", a live expiry countdown and a Resend button with a cooldown. */
+function OtpStatus({ email, type, dark }: { email: string; type: "signup" | "recovery"; dark: boolean }) {
+  const params = useSearchParams();
+  const [sent, setSent] = useState(() => {
+    const at = Number(params.get("sent"));
+    return at ? { at, ttl: Number(params.get("ttl")) || 600, cd: Number(params.get("cd")) || 60, again: false } : null;
+  });
+  // Clock starts after mount: reading Date.now() during render would differ between server and browser (hydration).
+  const [now, setNow] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const first = setTimeout(tick, 0);
+    const id = setInterval(tick, 1000);
+    return () => { clearTimeout(first); clearInterval(id); };
+  }, []);
+
+  const elapsed = sent && now ? Math.max(0, Math.floor((now - sent.at) / 1000)) : 0;
+  const left = sent ? Math.max(0, sent.ttl - elapsed) : 0;
+  const wait = sent ? Math.max(0, sent.cd - elapsed) : 0;
+
+  async function resend() {
+    setError("");
+    setBusy(true);
+    const { res, json } = await postJson("resend", { email, type });
+    setBusy(false);
+    if (!res?.ok || !json.sentAt) return setError(json.error ?? "Network error. Check your connection and try again.");
+    setSent({ at: json.sentAt, ttl: json.expiresIn ?? 600, cd: json.resendIn ?? 60, again: true });
+    setNow(Date.now());
+  }
+
+  const box = dark ? "border-on-brand/15 bg-on-brand/5" : "border-line bg-surface";
+  const muted = dark ? "text-on-brand/60" : "text-muted";
+  return (
+    <div className={`rounded-xl border px-4 py-3 text-sm ${box}`} aria-live="polite">
+      {sent ? (
+        <>
+          <p className="font-semibold">{sent.again ? "New code sent" : "Code sent"} to <span className="break-words">{email || "your email"}</span></p>
+          <p className={`mt-0.5 ${muted}`}>
+            {left > 0
+              ? <>Code expires in <span className="font-semibold tabular-nums">{clock(left)}</span>. Check spam if you do not see it.</>
+              : "This code has expired. Send a new one."}
+          </p>
+        </>
+      ) : (
+        <p className={muted}>Enter the code we emailed to <span className="break-words font-semibold">{email || "you"}</span>. Did not get it? Send a new one.</p>
+      )}
+      {error && <p role="alert" className={`mt-2 font-medium ${dark ? "text-on-brand" : "text-danger-strong"}`}>{error}</p>}
+      <button type="button" onClick={resend} disabled={busy || wait > 0 || !email}
+        className={`mt-2 text-sm font-semibold underline underline-offset-4 disabled:no-underline disabled:opacity-50 ${dark ? "text-on-brand" : "text-ink"}`}>
+        {busy ? "Sending…" : wait > 0 ? `Resend code in ${clock(wait)}` : "Resend code"}
+      </button>
+    </div>
   );
 }

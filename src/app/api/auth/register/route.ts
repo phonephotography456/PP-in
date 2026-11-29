@@ -1,6 +1,9 @@
 import { createClient } from "@/lib/supabase/server";
+import { emailFailed, findAccount, sentInfo } from "@/lib/auth-email";
 import { limited } from "@/lib/rate-limit";
 import { body, email, fail, passwordOk, str } from "@/lib/validate";
+
+const LABEL: Record<string, string> = { photographer: "a photographer", customer: "a customer", admin: "an admin" };
 
 // Public registration. role: "photographer" | "customer" only; anything else is a customer.
 // The role is stamped into app_metadata by the assign_default_role DB trigger.
@@ -9,13 +12,29 @@ export async function POST(req: Request) {
   const addr = email(b.email);
   const photographer = b.role === "photographer";
   const name = str(b.name, 150);
-  if (!addr || !passwordOk(b.password)) return fail("Enter a valid email and a password of 8-72 characters.");
+  if (!addr) return fail("Enter a valid email address.");
+  if (!passwordOk(b.password)) return fail("Password must be 8-72 characters.");
   if (!name) return fail(photographer ? "Business name is required." : "Name is required.");
 
   const rl = await limited(req, "register", addr);
   if (rl) return rl;
 
   const supabase = await createClient();
+  const existing = await findAccount(addr);
+  if (existing?.confirmed) {
+    const wanted = photographer ? "photographer" : "customer";
+    const msg = existing.role && existing.role !== wanted
+      ? `This email is already registered as ${LABEL[existing.role] ?? "another account"}. Use a different email.`
+      : "An account with this email already exists. Please log in instead.";
+    return fail(msg, 409);
+  }
+  if (existing) {
+    // Registered but never verified: send a fresh code instead of creating a second account.
+    const { error } = await supabase.auth.resend({ type: "signup", email: addr });
+    if (error) return emailFailed("register", error);
+    return Response.json({ ok: true, message: `This email is not verified yet. We sent a new code to ${addr}.`, ...sentInfo() });
+  }
+
   const { error } = await supabase.auth.signUp({
     email: addr,
     password: b.password,
@@ -25,8 +44,6 @@ export async function POST(req: Request) {
         : { full_name: name },
     },
   });
-  if (error?.status === 429) return fail("Too many attempts. Please try again later.", 429);
-  if (error && error.code !== "user_already_exists") return fail("Could not register. Please try again.");
-  // Same response whether or not the email already exists (no account enumeration).
-  return Response.json({ ok: true, message: "Check your email for a 6-digit verification code." });
+  if (error) return emailFailed("register", error);
+  return Response.json({ ok: true, message: `We sent a 6-digit code to ${addr}.`, ...sentInfo() });
 }

@@ -19,7 +19,9 @@ export async function POST(req: Request) {
 
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signInWithPassword({ email: addr, password });
-  if (error?.code === "email_not_confirmed") return fail("Email not verified. Enter the code we sent you.", 403);
+  if (error?.code === "email_not_confirmed") {
+    return Response.json({ error: "Email not verified yet. Enter the code we sent you, or resend it.", unverified: true }, { status: 403 });
+  }
   if (error || !data.user) return fail("Invalid email or password.", 401);
 
   if (roleOf(data.user) !== portal) {

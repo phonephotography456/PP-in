@@ -68,6 +68,7 @@ export const LIMITS = {
   verify: [20, 5, 15 * MIN],
   login: [20, 5, 15 * MIN],
   forgot: [10, 3, HOUR],
+  resend: [10, 5, HOUR],
   reset: [20, 5, 15 * MIN],
 } as const;
 
