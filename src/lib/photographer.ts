@@ -1,11 +1,13 @@
 import "server-only";
+import { cookies } from "next/headers";
 import { and, asc, count, eq, inArray, ne, sql } from "drizzle-orm";
 import {
   cities, packageImages, packages, photographerPhones, photographers, photographerServices,
   portfolioImages, portfolioSegments, services, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { withUser } from "@/db/with-user";
-import { requireRole } from "@/lib/auth";
+import { getUser, requireRole, roleOf } from "@/lib/auth";
+import { isUuid } from "@/lib/admin-data";
 import { ensurePhotographerProfile } from "@/lib/photographer-profile";
 
 export const LEVELS = packages.level.enumValues;
@@ -25,10 +27,39 @@ export const PORTFOLIO_VIDEO_FIELDS = ["video1", "video2", "video3"] as const;
  */
 export const requirePhotographer = (strict = false) => requireRole("photographer", "/photographer/login", strict);
 
+/**
+ * "Add photographer" (admin): the admin sets a new photographer up through the same setup steps. While the admin is in
+ * those steps this cookie holds that photographer's id, and asPhotographer / the image upload act on it. It only counts
+ * for a verified admin (anyone else's cookie is ignored), and an admin can edit every photographer anyway.
+ */
+export const ACTING_COOKIE = "pp_add_photographer";
+export const ACTING_COOKIE_OPTIONS = { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 60 * 60 * 8 } as const;
+
+/** The verified admin and the photographer they are setting up, or null for everyone else. */
+export async function actingTarget() {
+  const id = (await cookies()).get(ACTING_COOKIE)?.value;
+  if (!isUuid(id)) return null;
+  const admin = await getUser();
+  return admin && roleOf(admin) === "admin" ? { admin, id } : null;
+}
+
+/** Where the setup steps live: the admin's page while an admin sets a photographer up, else the photographer's own. */
+export const setupPath = async () => ((await actingTarget()) ? "/admin/photographers/add" : "/photographer/setup");
+
 export type PanelTx = Parameters<Parameters<typeof withUser>[1]>[0];
 
 /** Transaction as the photographer's own JWT: Postgres RLS + guard triggers apply on top of app checks. */
 export async function asPhotographer<T>(fn: (tx: PanelTx, me: { id: string; userId: string; status: (typeof photographers.status.enumValues)[number] }) => Promise<T>, strict = false) {
+  const acting = await actingTarget();
+  if (acting) {
+    // RLS runs as the admin (is_admin()); the photographer is the one named in the cookie.
+    const out = await withUser(acting.admin.id, async (tx) => {
+      const [me] = await tx.select({ id: photographers.id, userId: photographers.userId, status: photographers.status }).from(photographers).where(eq(photographers.id, acting.id)).limit(1);
+      return me ? fn(tx, me) : null;
+    });
+    if (out === null) throw new Error("Photographer profile unavailable");
+    return out;
+  }
   const user = await requirePhotographer(strict);
   const run = () =>
     withUser(user.id, async (tx) => {

@@ -2,6 +2,8 @@ import "server-only";
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, lt, lte, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { connection } from "next/server";
 import { cacheLife, cacheTag } from "next/cache";
+import { CACHE_LIFE, type CacheLifeName } from "@/lib/cache-life";
+import { BLOG_TAG, HOME_TAG, INDEX_TAG, PUBLIC_TAG, blogPostTag, landingTag, locationTags, photographerTag } from "@/lib/cache-tags";
 import {
   blogPosts, cities, homepageBanners, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones, photographers,
   photographerServices, portfolioImages, portfolioSegments, serviceReviews, services, siteSettings, smartphoneBrands, smartphoneModels, states,
@@ -17,14 +19,20 @@ import { findListing, findLocation, findService, type Tx } from "@/lib/resolve";
  * predicates below repeat those rules on purpose (defence in depth, and they keep the SQL readable).
  *
  * Reads are cached ("use cache" + pub()): visitors are served from memory and the DB is hit once per cache
- * entry, not once per request. Admin and photographer writes call updateTag(PUBLIC_TAG) so edits show at once.
+ * entry, not once per request. Writes invalidate only the tags they touch (lib/invalidate.ts), so edits show at once.
  */
-export const PUBLIC_TAG = "public";
-/** Call first inside a "use cache" function: shared lifetime ("public" profile in next.config.ts) + invalidation tag. */
-const pub = () => {
-  cacheLife("public");
-  cacheTag(PUBLIC_TAG);
+export { PUBLIC_TAG };
+/**
+ * Call first inside a "use cache" function. `life` = lifetime profile from next.config.ts (target lifetimes per page
+ * type); tags = the narrow invalidation tags of lib/cache-tags.ts. Every entry also carries PUBLIC_TAG (flush all).
+ */
+type Life = CacheLifeName;
+const pub = (life: Life, ...tags: string[]) => {
+  cacheLife(CACHE_LIFE[life]);
+  cacheTag(PUBLIC_TAG, ...tags);
 };
+/** Lifetime of a read filtered by location / service: the page type it mostly serves. */
+const lifeOf = (f: { state?: string; city?: string; service?: string }): Life => (f.city ? "city" : f.state ? "state" : f.service ? "service" : "public");
 
 /** Uncached read, only for unbounded input (free-text search) that must not fill the cache. */
 const dynamic = async <T>(fn: (tx: Tx) => Promise<T>) => {
@@ -45,7 +53,7 @@ export type FilterOptions = Awaited<ReturnType<typeof getFilterOptions>>;
 
 export async function getFilterOptions() {
   "use cache";
-  pub();
+  pub("public", INDEX_TAG);
   return withAnon(async (tx) => {
     const [svc, st, ci, models] = await Promise.all([
       tx.select({ slug: services.slug, name: services.name, description: services.description, showOnHome: services.showOnHome }).from(services).where(eq(services.status, "active")).orderBy(asc(services.sortOrder), asc(services.name)),
@@ -189,7 +197,7 @@ const searchQuery = (f: Filters, limit: number, page: number) => async (tx: Tx) 
 
 async function searchCached(f: Filters, limit: number, page: number) {
   "use cache";
-  pub();
+  pub(lifeOf(f), ...locationTags(f));
   return withAnon(searchQuery(f, limit, page));
 }
 
@@ -204,7 +212,7 @@ export async function searchPackages(f: Filters, opts: { page?: number; limit?: 
 const SHOWCASE_SLOTS: Level[] = ["basic", "standard", "standard", "premium"];
 export async function getServiceShowcase(f: Filters & { service: string }) {
   "use cache";
-  pub();
+  pub("home", HOME_TAG, ...locationTags(f));
   return withAnon(async (tx) => {
     // The mix needs at most SHOWCASE_SLOTS.length different photographers per level. Rank in SQL: a plain "cheapest N"
     // cut-off lost the dearer levels (premium) once a service had more than N cheaper packages.
@@ -272,7 +280,7 @@ async function withServices(tx: Tx, rows: (Omit<PhotographerCardData, "services"
 
 export async function listPhotographers(f: { state?: string; city?: string; service?: string }, page = 1) {
   "use cache";
-  pub();
+  pub(lifeOf(f), ...locationTags(f));
   return withAnon(async (tx) => {
     const where = photographerWhere(f);
     const from = () => tx.select(photographerCols).from(photographers).leftJoin(cities, eq(cities.id, photographers.cityId)).leftJoin(states, eq(states.id, photographers.stateId));
@@ -289,7 +297,7 @@ export async function listPhotographers(f: { state?: string; city?: string; serv
 // ---------- Homepage ----------
 export async function getBanner() {
   "use cache";
-  pub();
+  pub("home", HOME_TAG);
   return withAnon(async (tx) => {
     const [b] = await tx.select().from(homepageBanners).where(eq(homepageBanners.isActive, true)).orderBy(asc(homepageBanners.sortOrder), desc(homepageBanners.createdAt)).limit(1);
     return b ?? null;
@@ -302,7 +310,7 @@ export async function getBanner() {
  */
 export async function getLocationStrip() {
   "use cache";
-  pub();
+  pub("home", HOME_TAG, INDEX_TAG);
   return withAnon(async (tx) => {
     const [st, ci] = await Promise.all([
       tx.select({ name: states.name, slug: states.slug, imageUrl: states.imageUrl }).from(states)
@@ -323,7 +331,7 @@ export async function getLocationStrip() {
 /** Keys of homepage sections the admin switched off. */
 export async function getHiddenSections() {
   "use cache";
-  pub();
+  pub("home", HOME_TAG);
   return withAnon(async (tx) => {
     const rows = await tx.select({ key: homepageSections.key }).from(homepageSections).where(eq(homepageSections.isActive, false));
     return new Set(rows.map((r) => r.key));
@@ -333,7 +341,7 @@ export async function getHiddenSections() {
 /** Admin-set logo, favicon, footer copyright line and social links (logo/favicon null = built-in default). Shared by the site header/footer and root metadata. */
 export async function getBranding() {
   "use cache";
-  pub();
+  pub("public");
   return withAnon(async (tx) => {
     const rows = await tx.select().from(siteSettings).where(inArray(siteSettings.key, ["logo_url", "favicon_url", "footer_copyright", "footer_social"]));
     const get = (k: string) => rows.find((r) => r.key === k)?.value ?? null;
@@ -343,7 +351,7 @@ export async function getBranding() {
 
 export async function getFeaturedPhotographers() {
   "use cache";
-  pub();
+  pub("home", HOME_TAG, INDEX_TAG);
   return withAnon(async (tx) => {
     const rows = await tx
       .select(photographerCols)
@@ -360,7 +368,7 @@ export async function getFeaturedPhotographers() {
 
 export async function getStatesWithCounts() {
   "use cache";
-  pub();
+  pub("state", INDEX_TAG);
   return withAnon(async (tx) => {
     const rows = await tx
       .select({
@@ -379,7 +387,7 @@ export async function getStatesWithCounts() {
 
 export async function getLocations() {
   "use cache";
-  pub();
+  pub("public", INDEX_TAG);
   return withAnon(async (tx) => {
     // Approved photographers per city: one grouped aggregate, inner-joined (so cities without any drop out, which is
     // what the old EXISTS filter did) instead of a counting subquery plus an EXISTS subquery per city.
@@ -405,24 +413,24 @@ export async function getLocations() {
 // ---------- Location / service slug resolution (invalid slug => null => 404) ----------
 export async function resolveListing(state: string, second?: string, third?: string) {
   "use cache";
-  pub();
+  pub(second ? "city" : "state", ...locationTags({ state, city: second }));
   return withAnon((tx) => findListing(tx, state, second, third));
 }
 export async function resolveLocation(stateSlug: string, citySlug?: string) {
   "use cache";
-  pub();
+  pub(citySlug ? "city" : "state", ...locationTags({ state: stateSlug, city: citySlug }));
   return withAnon((tx) => findLocation(tx, stateSlug, citySlug));
 }
 export async function resolveService(slug: string) {
   "use cache";
-  pub();
+  pub("service", INDEX_TAG);
   return withAnon((tx) => findService(tx, slug));
 }
 
 /** Approved photographers (active location) matching the filters. Used for indexability decisions. */
 export async function countPhotographers(state?: string, city?: string, service?: string) {
   "use cache";
-  pub();
+  pub(lifeOf({ state, city, service }), ...locationTags({ state, city }));
   return withAnon(async (tx) => {
     const [{ total }] = await tx
       .select({ total: count() })
@@ -444,7 +452,7 @@ export type Coverage = Awaited<ReturnType<typeof getCoverage>>;
  */
 export async function getCoverage(f: { state?: string; city?: string; service?: string }) {
   "use cache";
-  pub();
+  pub(lifeOf(f), ...locationTags(f));
   return withAnon(async (tx) => {
     const rows = await tx
       .select({
@@ -494,7 +502,7 @@ export async function getLinkableServices() {
 /** Services that have published packages, with their banner image: the internal-link cards shown on blog pages. */
 export async function getExploreServices() {
   "use cache";
-  pub();
+  pub("public", INDEX_TAG);
   const linkable = await getLinkableServices();
   if (!linkable.length) return [];
   const banners = await withAnon((tx) =>
@@ -513,7 +521,7 @@ export type PortfolioImage = { url: string; alt: string | null; segment: string 
 
 export async function getProfile(slug: string) {
   "use cache";
-  pub();
+  pub("profile", photographerTag(slug));
   return withAnon(async (tx) => {
     const [p] = await tx
       .select({
@@ -588,7 +596,7 @@ async function approvedReviews(tx: Tx, photographerId: string, serviceId: string
 
 export async function getProfileService(slug: string, serviceSlug: string) {
   "use cache";
-  pub();
+  pub("profile", photographerTag(slug));
   return withAnon(async (tx) => {
     const [p] = await tx
       .select({ id: photographers.id })
@@ -655,7 +663,7 @@ export async function getProfileService(slug: string, serviceSlug: string) {
 
 export async function getBlogPosts(page = 1) {
   "use cache";
-  pub();
+  pub("public", BLOG_TAG);
   return withAnon(async (tx) => {
     const published = eq(blogPosts.status, "published");
     const [items, [{ total }]] = await Promise.all([
@@ -674,13 +682,13 @@ export async function getBlogPosts(page = 1) {
 
 export async function getBlogPost(slug: string) {
   "use cache";
-  pub();
+  pub("blog", blogPostTag(slug));
   return withAnon((tx) => findBlogPost(tx, publishedBlog(slug)));
 }
 
 export async function getLandingPage(slug: string) {
   "use cache";
-  pub();
+  pub("public", landingTag(slug));
   return withAnon((tx) => findLandingPage(tx, publishedLanding(slug)));
 }
 

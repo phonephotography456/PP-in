@@ -9,7 +9,7 @@ import { PanelPrice } from "@/components/PanelPrice";
 import { Field, RequiredMark } from "@/components/PanelUI";
 import { Photo } from "@/components/Photo";
 import { PhotographerLocation } from "@/components/StateCity";
-import { LEVELS, MAX_SMARTPHONES, getProfileData, getServicesData } from "@/lib/photographer";
+import { LEVELS, MAX_SMARTPHONES, actingTarget, getProfileData, getServicesData } from "@/lib/photographer";
 import { CheckboxLimit } from "@/components/CheckboxLimit";
 import { INSTAGRAM_INPUT, PHONE_INPUT } from "@/lib/validate";
 import { addService, finishSetup, removeService, saveSetupAbout, saveSetupBasics, saveSetupSocial } from "../(panel)/actions";
@@ -65,7 +65,7 @@ export default async function SetupPage({ searchParams }: PageProps<"/photograph
     !n || n === 5 ? getServicesData() : null,
   ]);
   let [{ p, states, cities, models, selected }, services] = await load(asked);
-  if (p.onboardingCompleted) redirect("/photographer/dashboard");
+  if (p.onboardingCompleted) redirect((await actingTarget()) ? `/admin/photographers?view=${p.id}` : "/photographer/dashboard");
 
   const s1 = !!(p.businessName && p.phone && p.whatsapp && p.stateId && (p.cityId || p.otherCity));
   const s2 = !!(p.profilePhotoUrl && p.bannerUrl);

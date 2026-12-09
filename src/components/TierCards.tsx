@@ -2,6 +2,7 @@ import { LevelIcon } from "./LevelIcon";
 import { Photo } from "./Photo";
 import { Price } from "./Price";
 import { PackageExtras } from "./PackageCard";
+import { ContactButton } from "./ContactGate";
 import { LEVELS, LEVEL_LABEL, telHref, whatsappHref } from "@/lib/format";
 import type { PackageDetail } from "@/lib/public";
 
@@ -36,8 +37,8 @@ export function TierCards({ pkgs, serviceName, contact }: { pkgs: PackageDetail[
               <PackageExtras extras={k.extras} />
               {(wa || tel) && (
                 <div className="mt-auto grid grid-cols-2 gap-2 pt-4">
-                  {wa ? <a href={wa} target="_blank" rel="noopener noreferrer" className="btn-primary">WhatsApp</a> : <span />}
-                  {tel ? <a href={tel} className="btn-outline">Call Now</a> : <span />}
+                  {wa ? <ContactButton tel={tel} wa={wa} label="WhatsApp" className="btn-primary" /> : <span />}
+                  {tel ? <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-outline" /> : <span />}
                 </div>
               )}
             </div>

@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node scripts/test-rls.mjs && node scripts/test-pricing.mjs && node scripts/test-database.mjs",
+    "test:cache": "node scripts/test-cache.mjs",
     "seed:dev": "node scripts/seed-dev.mjs"
   },
   "dependencies": {

@@ -249,8 +249,9 @@ async function PhotographersTab({ sp }: { sp: Params }) {
   const { rows, hasNext } = await getPhotographers({ q, status, sort, page });
   return (
     <>
+      <div className="mb-4"><Link href="/admin/photographers/add" className="btn-primary btn-sm">Add photographer</Link></div>
       <form className="mb-4 flex flex-col gap-3 sm:flex-row">
-        <input name="q" defaultValue={q} className="input sm:max-w-xs" placeholder="Search name, email, phone…" />
+        <input name="q"defaultValue={q} className="input sm:max-w-xs" placeholder="Search name, email, phone…" />
         <select name="status" defaultValue={status} className="input sm:max-w-[180px]">
           <option value="">All statuses</option>
           {PHOTOGRAPHER_STATUSES.map((s) => <option key={s} value={s}>{cap(s)}</option>)}

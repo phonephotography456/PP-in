@@ -3,7 +3,8 @@ import { LevelIcon } from "./LevelIcon";
 import { VerifiedSeal } from "./VerifiedRating";
 import { Photo } from "./Photo";
 import { Price } from "./Price";
-import { LEVEL_LABEL, serviceHref, telHref } from "@/lib/format";
+import { ContactButton } from "./ContactGate";
+import { LEVEL_LABEL, serviceHref, telHref, whatsappHref } from "@/lib/format";
 import type { PackageCardData, PackageExtras as PackageExtrasData } from "@/lib/public";
 
 // Global rule: every package card (stretched link) opens the photographer's page for that service.
@@ -11,6 +12,7 @@ import type { PackageCardData, PackageExtras as PackageExtrasData } from "@/lib/
 export function PackageCard({ pkg }: { pkg: PackageCardData }) {
   const p = pkg.photographer;
   const tel = telHref(p.phone);
+  const wa = whatsappHref(p.whatsapp, `Hi ${p.name}, I'm interested in your ${pkg.serviceName} ${LEVEL_LABEL[pkg.level]} package. I found you on PhonePhotography.in.`);
   const details = serviceHref(p.slug, pkg.serviceSlug);
   return (
     <div className="group relative flex flex-col overflow-hidden rounded-2xl border border-line bg-canvas transition hover:border-ink shadow-[0_2px_12px_rgba(0,0,0,0.06)] hover:shadow-[0_4px_16px_rgba(0,0,0,0.09)]">
@@ -32,7 +34,7 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
         <Location city={p.city} state={p.state} />
         <PackageExtras extras={pkg.extras} />
         <div className="relative z-10 mt-auto grid grid-cols-2 gap-3 pt-4">
-          {tel ? <a href={tel} className="btn-primary">Call Now</a> : <span />}
+          {tel || wa ? <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-primary" /> : <span />}
           <Link href={details} className="btn-outline">View Details</Link>
         </div>
       </div>
@@ -81,13 +83,13 @@ export function PackageExtras({ extras }: { extras: PackageExtrasData }) {
   );
 }
 
-/** Call / WhatsApp buttons; each renders only when the photographer has that contact. */
+/** Call / WhatsApp buttons; each renders only when the photographer has that contact. Both open the contact notice first. */
 export function Contact({ tel, wa }: { tel: string | null; wa: string | null }) {
   if (!tel && !wa) return null;
   return (
     <div className="relative z-10 mt-auto grid grid-cols-2 gap-3 pt-4">
-      {tel ? <a href={tel} className="btn-primary">Call Now</a> : <span />}
-      {wa ? <a href={wa} target="_blank" rel="noopener noreferrer" className="btn-outline">WhatsApp</a> : <span />}
+      {tel ? <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-primary" /> : <span />}
+      {wa ? <ContactButton tel={tel} wa={wa} label="WhatsApp" className="btn-outline" /> : <span />}
     </div>
   );
 }

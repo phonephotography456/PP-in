@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs/config";
+import { CACHE_LIFE } from "./src/lib/cache-life";
+import { PRIVATE_SOURCES, edgeHeaderRules } from "./src/lib/edge-cache";
 import { exposedSecrets } from "./src/lib/env";
 
 // Fail the build before a server secret is baked into the browser bundle. Names only, never values.
@@ -50,7 +52,11 @@ const nextConfig: NextConfig = {
     return [{ source: "/photographers/:path*", destination: "/phone-photographers/:path*", permanent: true }];
   },
   async headers() {
-    return [{
+    return [
+      ...edgeHeaderRules(),
+      // Session-dependent areas and auth routes: no shared cache may ever keep them (also covers their static login pages).
+      ...PRIVATE_SOURCES.map((source) => ({ source, headers: [{ key: "Cache-Control", value: "private, no-store" }] })),
+      {
       source: "/:path*",
       headers: [
         { key: "Content-Security-Policy", value: cspEnforced.join("; ") },
@@ -75,9 +81,10 @@ const nextConfig: NextConfig = {
   // Drop Sentry's debug logging and (browser-unused) tracing code from the bundles where the bundler can.
   compiler: { define: { __SENTRY_DEBUG__: "false" } },
   cacheComponents: true,
-  // Public pages: served from memory for up to an hour, dropped after a day. Admin/photographer writes
-  // invalidate the "public" tag immediately, so the long lifetime never shows stale approved data.
-  cacheLife: { public: { stale: 300, revalidate: 3600, expire: 86400 } },
+  // Public pages: served from memory, refreshed in the background after `revalidate`, dropped after `expire`. Target
+  // lifetimes per page type (a page lives as long as its shortest read). Admin/photographer writes invalidate the
+  // narrow tags they touch immediately (lib/invalidate.ts), so a long lifetime never shows stale approved data.
+  cacheLife: CACHE_LIFE,
   partialPrefetching: true,
   turbopack: {
     rules: {

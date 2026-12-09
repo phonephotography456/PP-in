@@ -1,6 +1,7 @@
 "use server";
 
-import { revalidatePath, updateTag } from "next/cache";
+import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { and, count, eq, inArray } from "drizzle-orm";
 import {
@@ -8,11 +9,12 @@ import {
   portfolioImages, portfolioSegments, services, smartphoneModels, states,
 } from "@/db/schema";
 import { db } from "@/db";
-import { dbMessage } from "@/lib/admin";
+import { approvePhotographer, dbMessage } from "@/lib/admin";
 import { LEVEL_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isUuid } from "@/lib/admin-data";
-import { requirePhotographer, asPhotographer, completion, LEVELS, MAX_SMARTPHONES, PORTFOLIO_VIDEO_FIELDS, type PanelTx } from "@/lib/photographer";
-import { PUBLIC_TAG } from "@/lib/public";
+import { requirePhotographer, asPhotographer, actingTarget, ACTING_COOKIE, completion, LEVELS, MAX_SMARTPHONES, PORTFOLIO_VIDEO_FIELDS, setupPath, type PanelTx } from "@/lib/photographer";
+import { Invalidation } from "@/lib/cache-tags";
+import { flush, footprintOf } from "@/lib/invalidate";
 import { purgeUrls } from "@/lib/r2";
 import { createClient } from "@/lib/supabase/server";
 import { OTHER_CITY, email as emailOf, passwordOk, phone10, str } from "@/lib/validate";
@@ -51,10 +53,17 @@ const failed = (e: Rejected): FieldFailure => ({ error: e.message, field: e.fiel
 
 /** Every action: verify photographer first, run under RLS, map errors to a safe message, refresh pages. */
 async function run(work: (tx: PanelTx, me: { id: string }) => Promise<string | { ok: string; id: string } | FieldFailure>): Promise<Result> {
+  const inv = new Invalidation();
   try {
-    const out = await asPhotographer((tx, me) => work(tx, me), true);
-    revalidatePath("/photographer", "layout"); // public pages refresh through PUBLIC_TAG below
-    updateTag(PUBLIC_TAG);
+    const out = await asPhotographer(async (tx, me) => {
+      inv.photographer(await footprintOf(tx, { id: me.id })); // where this photographer shows before the change ...
+      const result = await work(tx, me);
+      inv.photographer(await footprintOf(tx, { id: me.id })); // ... and after (a service or the location may have changed)
+      return result;
+    }, true);
+    // Only a committed write gets here (a thrown error rolled it back): refresh just this photographer's public pages.
+    revalidatePath("/photographer", "layout");
+    await flush(inv, "action");
     return typeof out === "string" ? { ok: out } : out;
   } catch (e) {
     if (e instanceof Rejected) return { error: e.message, field: e.field };
@@ -180,7 +189,7 @@ export async function saveProfile(_: Result, fd: FormData) {
 // Each step saves its own fields, then moves to the next step. Valid fields are saved even when another field has an
 // error, so a photographer who leaves and comes back finds what they entered; the step only advances when all are valid.
 // Step 2 (photos) saves through the image upload.
-const nextStep = (r: Result, step: number) => (r?.ok ? redirect(`/photographer/setup?step=${step}`) : r);
+const nextStep = async (r: Result, step: number) => (r?.ok ? redirect(`${await setupPath()}?step=${step}`) : r);
 
 /** Step 1: name, phone, WhatsApp, state and city (all required). */
 export async function saveSetupBasics(_: Result, fd: FormData) {
@@ -229,7 +238,8 @@ export async function saveSetupSocial(_: Result, fd: FormData) {
 
 /** Step 5 done: re-checks steps 1-3 and the first package, submits draft packages for review, opens the dashboard. */
 export async function finishSetup(): Promise<Result> {
-  const r = await run(async (tx, me) => {
+  const adding = await actingTarget();
+  const r =await run(async (tx, me) => {
     const [p] = await tx.select().from(photographers).where(eq(photographers.id, me.id));
     const [[ph], [svc], pkgs] = await Promise.all([
       tx.select({ n: count() }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id)),
@@ -244,9 +254,13 @@ export async function finishSetup(): Promise<Result> {
     if (!ready.length && !pkgs.some((k) => k.status === "pending_review" || k.status === "published")) reject("Upload the package banner image first.");
     if (ready.length) await tx.update(packages).set({ status: "pending_review" }).where(and(eq(packages.photographerId, me.id), inArray(packages.id, ready)));
     await tx.update(photographers).set({ onboardingCompleted: true, isProfileComplete: true }).where(eq(photographers.id, me.id));
+    if (adding) await approvePhotographer(tx, me.id); // an admin adding the photographer approves it right away (also publishes the package)
     return "Setup complete.";
   });
-  return r?.ok ? redirect("/photographer/dashboard") : r;
+  if (!r?.ok) return r;
+  if (!adding) return redirect("/photographer/dashboard");
+  (await cookies()).delete(ACTING_COOKIE);
+  return redirect(`/admin/photographers?view=${adding.id}`);
 }
 
 const IMAGE_SLOTS = {
@@ -414,6 +428,8 @@ export async function setServiceVisible(_: Result, fd: FormData) {
 export async function deactivateAccount(_: Result, fd: FormData): Promise<Result> {
   if (str(fd.get("confirm"), 20) !== "deactivate") return { error: "Type deactivate to confirm.", field: "confirm" };
   const user = await requirePhotographer(true);
+  const [mine] = await db.select({ id: photographers.id }).from(photographers).where(eq(photographers.userId, user.id)).limit(1);
+  const inv = new Invalidation().photographer(mine ? await footprintOf(db, { id: mine.id }) : null);
   try {
     const rows = await db.update(photographers).set({ status: "inactive" })
       .where(and(eq(photographers.userId, user.id), eq(photographers.status, "approved"))).returning({ id: photographers.id });
@@ -422,7 +438,7 @@ export async function deactivateAccount(_: Result, fd: FormData): Promise<Result
     return { error: dbMessage(e) };
   }
   revalidatePath("/photographer", "layout");
-  updateTag(PUBLIC_TAG);
+  await flush(inv, "action");
   redirect("/photographer/deactivated");
 }
 

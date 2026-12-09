@@ -1,4 +1,4 @@
-import { revalidatePath, revalidateTag } from "next/cache";
+import { revalidatePath } from "next/cache";
 import { and, count, eq, max, ne, sql } from "drizzle-orm";
 import { packageImages, packages, photographers, portfolioImages, portfolioSegments } from "@/db/schema";
 import { withUser } from "@/db/with-user";
@@ -7,8 +7,9 @@ import { isUuid } from "@/lib/admin-data";
 import { getUser, roleOf } from "@/lib/auth";
 import { sameOrigin } from "@/lib/csrf";
 import { ImageRejected, MAX_UPLOAD_BYTES, processImage } from "@/lib/image";
-import { MAX_PACKAGE_IMAGES, MAX_PORTFOLIO_IMAGES } from "@/lib/photographer";
-import { PUBLIC_TAG } from "@/lib/public";
+import { MAX_PACKAGE_IMAGES, MAX_PORTFOLIO_IMAGES, actingTarget } from "@/lib/photographer";
+import { Invalidation } from "@/lib/cache-tags";
+import { flush, footprintOf } from "@/lib/invalidate";
 import { userLimit } from "@/lib/rate-limit";
 import { deleteKey, objectKey, publicUrl, purgeUrls, putImage, r2Configured } from "@/lib/r2";
 import { log } from "@/lib/log";
@@ -39,7 +40,10 @@ export async function POST(req: Request) {
 
     const user = await getUser();
     if (!user) fail(401, "Sign in to upload images.");
-    if (roleOf(user) !== "photographer") fail(403, "Only photographers can upload images.");
+    // An admin adding a photographer uploads for that photographer (see actingTarget); everyone else only for themselves.
+    const acting = await actingTarget();
+    if (!acting && roleOf(user) !== "photographer") fail(403, "Only photographers can upload images.");
+    const mine = acting ? eq(photographers.id, acting.id) : eq(photographers.userId, user!.id);
     if (!r2Configured()) fail(503, "Image storage is not configured.");
     if (!(await userLimit(`upload:${user!.id}`, 60, 60_000)).ok) fail(429, "Too many uploads. Wait a minute and try again.");
 
@@ -62,17 +66,18 @@ export async function POST(req: Request) {
     const replaced: { url?: string; owner?: string } = {}; // old profile image, removed after commit
 
     // The object key is built from the caller's own profile id (read under RLS), never from client input.
-    const [owner] = await withUser(user!.id, (tx) => tx.select({ id: photographers.id }).from(photographers).where(eq(photographers.userId, user!.id)).limit(1));
+    const [owner] = await withUser(user!.id, (tx) => tx.select({ id: photographers.id }).from(photographers).where(mine).limit(1));
     if (!owner) fail(404, "Photographer profile not found.");
     const key = profileSlot ? objectKey("profile", owner.id, profileSlot.slot) : objectKey(kind === "package" ? "packages" : "portfolio", owner.id, target);
     const url = publicUrl(key);
     stored.key = key; // set before the upload: a half-finished one is removed too
     await putImage(key, webp);
 
+    const inv = new Invalidation();
     const result = await withUser(user!.id, async (tx) => {
       // FOR UPDATE: two concurrent replacements of the same slot run one after the other, so no old file is missed.
       const [me] = await tx.select({ id: photographers.id, status: photographers.status, profilePhotoUrl: photographers.profilePhotoUrl, logoUrl: photographers.logoUrl, bannerUrl: photographers.bannerUrl })
-        .from(photographers).where(eq(photographers.userId, user!.id)).limit(1).for("update");
+        .from(photographers).where(mine).limit(1).for("update");
       if (!me) return fail(404, "Photographer profile not found.");
 
       let message = "Image uploaded.";
@@ -104,6 +109,7 @@ export async function POST(req: Request) {
         [{ id }] = await tx.insert(portfolioImages).values({ segmentId: target, imageUrl: url, sortOrder: (top ?? -1) + 1 }).returning({ id: portfolioImages.id });
         message = "Image uploaded. It appears publicly after admin review.";
       }
+      inv.photographer(await footprintOf(tx, { id: me.id })); // portfolio / package / profile images change this photographer's pages only
       stored.committing = true; // from here a failure may be a lost COMMIT reply: the row can exist
       return { id, url, message };
     });
@@ -111,7 +117,7 @@ export async function POST(req: Request) {
 
     if (replaced.url) await purgeUrls([replaced.url], replaced.owner!); // after commit; never fails the request
     revalidatePath("/photographer", "layout");
-    revalidateTag(PUBLIC_TAG, { expire: 0 });
+    await flush(inv, "route");
     return json(201, { ok: true, ...result });
   } catch (e) {
     // A check or insert failed after the upload: remove the orphan. A failed COMMIT keeps the file, because the database

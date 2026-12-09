@@ -1,23 +1,26 @@
 "use server";
 
-import { revalidatePath, updateTag } from "next/cache";
+import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import {
-  blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones, photographers,
+  blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packages, photographerPhones, photographers,
   photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages, services, siteSettings, smartphoneBrands, teamMembers, smartphoneModels, states,
 } from "@/db/schema";
-import { asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
+import { approvePhotographer, asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
 import { IMAGE_STATUSES, PACKAGE_STATUSES, PHOTOGRAPHER_STATUSES, isUuid, oneOf } from "@/lib/admin-data";
 import { youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isHomeSectionKey } from "@/lib/home-sections";
-import { PUBLIC_TAG } from "@/lib/public";
 import { purgeAdminUrls } from "@/lib/r2";
 import { RESERVED_SLUGS } from "@/lib/resolve";
 import { docImages, docIsEmpty, sanitizeDoc, type RichNode } from "@/lib/rich-text";
 import { createClient } from "@/lib/supabase/server";
 import { SOCIAL_MAX } from "@/lib/footer";
-import { OTHER_CITY, email, phone10, str } from "@/lib/validate";
+import { Invalidation } from "@/lib/cache-tags";
+import { flush, footprintOf } from "@/lib/invalidate";
+import { ACTING_COOKIE, ACTING_COOKIE_OPTIONS } from "@/lib/photographer";
+import { OTHER_CITY, email, passwordOk, phone10, str } from "@/lib/validate";
 
 export type Result = { ok?: string; error?: string } | null;
 type Tx = Parameters<Parameters<typeof asAdmin>[0]>[0];
@@ -27,12 +30,17 @@ function reject(msg: string): never {
   throw new Rejected(msg);
 }
 
-/** Every action: verify admin first, run, map errors to a message, refresh admin + public pages. */
-async function run(work: (tx: Tx) => Promise<string>): Promise<Result> {
+/**
+ * Every action: verify admin first, run, map errors to a message, refresh admin + public pages. `inv` collects what the
+ * write changed on the public site; it is applied only after the transaction committed (a failed write invalidates
+ * nothing). An action that records nothing flushes every public page (safe default).
+ */
+async function run(work: (tx: Tx, inv: Invalidation) => Promise<string>): Promise<Result> {
+  const inv = new Invalidation();
   try {
-    const ok = await asAdmin(work, true);
-    revalidatePath("/admin", "layout"); // public pages refresh through PUBLIC_TAG below
-    updateTag(PUBLIC_TAG);
+    const ok = await asAdmin((tx) => work(tx, inv), true);
+    revalidatePath("/admin", "layout");
+    await flush(inv, "action");
     return { ok };
   } catch (e) {
     if (e instanceof Rejected) return { error: e.message };
@@ -43,9 +51,9 @@ async function run(work: (tx: Tx) => Promise<string>): Promise<Result> {
 }
 
 /** run(), then delete the admin uploads the action left unused: only after the DB change committed. */
-async function runAndPurge(work: (tx: Tx, stale: string[]) => Promise<string>): Promise<Result> {
+async function runAndPurge(work: (tx: Tx, stale: string[], inv: Invalidation) => Promise<string>): Promise<Result> {
   const stale: string[] = [];
-  const res = await run((tx) => work(tx, stale));
+  const res = await run((tx, inv) => work(tx, stale, inv));
   if (res?.ok && stale.length) await purgeAdminUrls(stale);
   return res;
 }
@@ -94,37 +102,61 @@ const linkUrl = (v: FormDataEntryValue | null) => {
 };
 const must = (rows: unknown[]) => (rows.length ? undefined : reject("Record not found."));
 
+/** Photographer footprint of a package, portfolio segment / image or review: which pages show it. */
+const ownerFootprint = {
+  package: async (tx: Tx, pid: string) => { const [r] = await tx.select({ o: packages.photographerId }).from(packages).where(eq(packages.id, pid)); return r ? footprintOf(tx, { id: r.o }) : null; },
+  segment: async (tx: Tx, sid: string) => { const [r] = await tx.select({ o: portfolioSegments.photographerId }).from(portfolioSegments).where(eq(portfolioSegments.id, sid)); return r ? footprintOf(tx, { id: r.o }) : null; },
+  image: async (tx: Tx, iid: string) => {
+    const [r] = await tx.select({ o: portfolioSegments.photographerId }).from(portfolioImages).innerJoin(portfolioSegments, eq(portfolioSegments.id, portfolioImages.segmentId)).where(eq(portfolioImages.id, iid));
+    return r ? footprintOf(tx, { id: r.o }) : null;
+  },
+  review: async (tx: Tx, rid: string) => { const [r] = await tx.select({ o: serviceReviews.photographerId }).from(serviceReviews).where(eq(serviceReviews.id, rid)); return r ? footprintOf(tx, { id: r.o }) : null; },
+};
+
 // ---------- Photographers ----------
 export async function setPhotographerStatus(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
     const status = oneOf(PHOTOGRAPHER_STATUSES, fd.get("status")) ?? reject("Invalid status.");
     const photographerId = id(fd);
+    inv.photographer(await footprintOf(tx, { id: photographerId }));
+    if (status === "approved") return (await approvePhotographer(tx, photographerId)) ?? reject("Record not found.");
     must(await tx.update(photographers).set({ status }).where(eq(photographers.id, photographerId)).returning({ id: photographers.id }));
-    if (status !== "approved") return `Photographer ${status}.`;
-    // Approving the account also publishes the packages it submitted for review (those with a banner image; the DB
-    // refuses to publish one without). Later edits send a package back to review on their own.
-    const published = await tx.update(packages).set({ status: "published" })
-      .where(and(eq(packages.photographerId, photographerId), eq(packages.status, "pending_review"),
-        sql`exists (select 1 from ${packageImages} where ${packageImages.packageId} = ${packages.id})`))
-      .returning({ id: packages.id });
-    // Same for portfolio images awaiting review, so a new sign-up is one approval. Later uploads are reviewed one by one.
-    const approvedImages = await tx.update(portfolioImages).set({ status: "approved" })
-      .where(and(eq(portfolioImages.status, "pending_review"),
-        sql`exists (select 1 from ${portfolioSegments} where ${portfolioSegments.id} = ${portfolioImages.segmentId} and ${portfolioSegments.photographerId} = ${photographerId})`))
-      .returning({ id: portfolioImages.id });
-    const also = [
-      published.length && `${published.length} package${published.length > 1 ? "s" : ""} published`,
-      approvedImages.length && `${approvedImages.length} image${approvedImages.length > 1 ? "s" : ""} approved`,
-    ].filter(Boolean).join(", ");
-    return `Photographer approved.${also ? ` ${also}.` : ""}`;
+    return `Photographer ${status}.`;
   });
+}
+
+/** Admin adds a photographer: creates the confirmed login + pending profile (SQL function, admin only), then opens the setup steps for it. */
+export async function createPhotographer(_: Result, fd: FormData) {
+  const addr = email(fd.get("email"));
+  const businessName = str(fd.get("name"), 150);
+  const password = fd.get("password");
+  if (!businessName) return { error: "Name is required." };
+  if (!addr) return { error: "Enter a valid email address." };
+  if (!passwordOk(password)) return { error: "Password must be 8-72 characters." };
+  let created = "";
+  const res = await run(async (tx) => {
+    const [row] = await tx.execute<{ id: string }>(sql`select public.admin_create_photographer(${addr}, ${password}, ${businessName}) as id`);
+    created = row.id;
+    return "Photographer account created.";
+  });
+  if (!res?.ok) return res;
+  (await cookies()).set(ACTING_COOKIE, created, ACTING_COOKIE_OPTIONS);
+  redirect("/admin/photographers/add");
+}
+
+/** Leaves the setup steps without finishing. The photographer stays pending and can be edited from the photographer's page. */
+export async function exitAddPhotographer(): Promise<Result> {
+  await requireAdmin(true);
+  (await cookies()).delete(ACTING_COOKIE);
+  redirect("/admin/photographers");
 }
 
 const optionalPhone = (v: FormDataEntryValue | null, label: string) =>
   str(v, 20) ? phone10(v) || reject(`${label} must be a 10-digit mobile number.`) : null;
 
 export async function updatePhotographer(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.photographer(await footprintOf(tx, { id: id(fd) })); // where the photographer shows now ...
     const rawEmail = str(fd.get("email"));
     const mail = rawEmail ? email(rawEmail) || reject("Enter a valid email.") : null;
     // State / city: only admins change them after setup. Both empty, or a city that belongs to the chosen state.
@@ -164,6 +196,7 @@ export async function updatePhotographer(_: Result, fd: FormData) {
     if (drop.length) await tx.delete(photographerPhones).where(and(eq(photographerPhones.photographerId, photographerId), inArray(photographerPhones.modelId, drop)));
     const add = wanted.filter((m) => !have.includes(m));
     if (add.length) await tx.insert(photographerPhones).values(add.map((modelId) => ({ photographerId, modelId })));
+    inv.photographer(await footprintOf(tx, { id: photographerId })); // ... and where after the edit (slug, city, smartphones may have changed)
     return "Photographer saved.";
   });
 }
@@ -182,7 +215,8 @@ const watchUrl = (v: FormDataEntryValue | null) => {
 };
 
 export async function updatePackage(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.photographer(await ownerFootprint.package(tx, id(fd)));
     const basePrice = money(fd, "basePrice", "a base price");
     const offerPrice = money(fd, "offerPrice", "an offer price");
     if (offerPrice >= basePrice) reject("Offer price must be less than the base price.");
@@ -200,7 +234,8 @@ export async function updatePackage(_: Result, fd: FormData) {
 }
 
 export async function updatePortfolioVideos(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.photographer(await ownerFootprint.segment(tx, id(fd)));
     const videoUrls = [...new Set(["video1", "video2", "video3"].flatMap((k) => watchUrl(fd.get(k)) ?? []))];
     must(await tx.update(portfolioSegments).set({ videoUrls }).where(eq(portfolioSegments.id, id(fd))).returning({ id: portfolioSegments.id }));
     return "Videos saved.";
@@ -210,7 +245,8 @@ export async function updatePortfolioVideos(_: Result, fd: FormData) {
 // ---------- Reviews ----------
 export async function setReviewStatus(_: Result, fd: FormData) {
   const admin = await requireAdmin(true);
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.photographer(await ownerFootprint.review(tx, id(fd)));
     const status = oneOf(["approved", "rejected"], fd.get("status")) ?? reject("Invalid status.");
     try {
       must(await tx.update(serviceReviews).set({ status, reviewedBy: admin.id, reviewedAt: new Date() })
@@ -373,7 +409,8 @@ const PACKAGE_MOVES: Record<string, string[]> = {
 };
 
 export async function setPackageStatus(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.photographer(await ownerFootprint.package(tx, id(fd)));
     const status = oneOf(PACKAGE_STATUSES, fd.get("status")) ?? reject("Invalid status.");
     const [cur] = await tx.select({ status: packages.status }).from(packages).where(eq(packages.id, id(fd))).limit(1);
     if (!cur) reject("Package not found.");
@@ -385,7 +422,8 @@ export async function setPackageStatus(_: Result, fd: FormData) {
 }
 
 export async function setImageStatus(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.photographer(await ownerFootprint.image(tx, id(fd)));
     const status = oneOf(IMAGE_STATUSES, fd.get("status")) ?? reject("Invalid status.");
     must(await tx.update(portfolioImages).set({ status }).where(eq(portfolioImages.id, id(fd))).returning({ id: portfolioImages.id }));
     return `Image ${status.replace("_", " ")}.`;
@@ -394,7 +432,8 @@ export async function setImageStatus(_: Result, fd: FormData) {
 
 // ---------- Homepage ----------
 export async function saveBanner(_: Result, fd: FormData) {
-  return runAndPurge(async (tx, stale) => {
+  return runAndPurge(async (tx, stale, inv) => {
+    inv.home();
     const v = {
       imageUrl: httpUrl(fd.get("imageUrl"), true)!,
       heading: str(fd.get("heading"), 200) || null,
@@ -413,7 +452,8 @@ export async function saveBanner(_: Result, fd: FormData) {
 }
 
 export async function deleteBanner(_: Result, fd: FormData) {
-  return runAndPurge(async (tx, stale) => {
+  return runAndPurge(async (tx, stale, inv) => {
+    inv.home();
     const rows = await tx.delete(homepageBanners).where(eq(homepageBanners.id, id(fd))).returning({ url: homepageBanners.imageUrl });
     must(rows);
     stale.push(...(await unused(tx, [rows[0].url])));
@@ -422,7 +462,8 @@ export async function deleteBanner(_: Result, fd: FormData) {
 }
 
 export async function setSectionActive(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.home();
     const key = str(fd.get("key"), 40);
     if (!isHomeSectionKey(key)) reject("Unknown section.");
     const isActive = fd.get("active") === "1";
@@ -497,14 +538,16 @@ export async function saveTeamMember(_: Result, fd: FormData) {
 
 // ---------- Contact messages ----------
 export async function markContactRead(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.none();
     must(await tx.update(contactMessages).set({ isRead: true }).where(eq(contactMessages.id, id(fd))).returning({ id: contactMessages.id }));
     return "Marked as read.";
   });
 }
 
 export async function deleteContactMessage(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.none();
     must(await tx.delete(contactMessages).where(eq(contactMessages.id, id(fd))).returning({ id: contactMessages.id }));
     return "Message deleted.";
   });
@@ -541,7 +584,8 @@ export async function setServiceOnHome(_: Result, fd: FormData) {
 }
 
 export async function addFeatured(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.home();
     const photographerId = uuidField(fd, "photographerId");
     const [p] = await tx.select({ s: photographers.status }).from(photographers).where(eq(photographers.id, photographerId)).limit(1);
     if (p?.s !== "approved") reject("Only approved photographers can be featured.");
@@ -554,14 +598,16 @@ export async function addFeatured(_: Result, fd: FormData) {
 }
 
 export async function setFeaturedActive(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.home();
     must(await tx.update(homepageFeaturedItems).set({ isActive: fd.get("active") === "1" }).where(eq(homepageFeaturedItems.id, id(fd))).returning({ id: homepageFeaturedItems.id }));
     return "Updated.";
   });
 }
 
 export async function deleteFeatured(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.home();
     must(await tx.delete(homepageFeaturedItems).where(eq(homepageFeaturedItems.id, id(fd))).returning({ id: homepageFeaturedItems.id }));
     return "Removed.";
   });
@@ -569,7 +615,8 @@ export async function deleteFeatured(_: Result, fd: FormData) {
 
 /** Swap with the neighbour, then renumber 1..n so order stays dense even if sort_order values collided. */
 export async function moveFeatured(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
+    inv.home();
     const rowId = id(fd);
     const dir = fd.get("dir") === "up" ? -1 : 1;
     const list = await tx.select({ id: homepageFeaturedItems.id }).from(homepageFeaturedItems)
@@ -611,7 +658,7 @@ const cmsImages = (img: string | null, content: unknown) => [img, ...docImages(c
 
 export async function saveBlogPost(_: Result, fd: FormData) {
   let created: string | undefined;
-  const res = await runAndPurge(async (tx, stale) => {
+  const res = await runAndPurge(async (tx, stale, inv) => {
     const title = str(fd.get("title"), 200) || reject("Title is required.");
     const v = {
       title,
@@ -626,12 +673,14 @@ export async function saveBlogPost(_: Result, fd: FormData) {
     };
     if (v.status === "published" && docIsEmpty(v.content)) reject("Write some content before publishing.");
     if (isUuid(fd.get("id"))) {
-      const [old] = await tx.select({ img: blogPosts.featuredImageUrl, content: blogPosts.content }).from(blogPosts).where(eq(blogPosts.id, id(fd)));
+      const [old] = await tx.select({ img: blogPosts.featuredImageUrl, content: blogPosts.content, slug: blogPosts.slug }).from(blogPosts).where(eq(blogPosts.id, id(fd)));
       must(old ? [old] : []);
+      inv.blog([old.slug, v.slug]); // the old URL too, in case the slug changed
       await tx.update(blogPosts).set(v).where(eq(blogPosts.id, id(fd)));
       stale.push(...(await unused(tx, cmsImages(old.img, old.content))));
     } else {
       created = (await tx.insert(blogPosts).values(v).returning({ id: blogPosts.id }))[0].id;
+      inv.blog([v.slug]);
     }
     return v.status === "published" ? "Saved and published." : "Draft saved.";
   });
@@ -640,10 +689,11 @@ export async function saveBlogPost(_: Result, fd: FormData) {
 }
 
 export async function setBlogStatus(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
     const status = contentStatus(fd.get("status"));
-    const [p] = await tx.select({ content: blogPosts.content }).from(blogPosts).where(eq(blogPosts.id, id(fd)));
+    const [p] = await tx.select({ content: blogPosts.content, slug: blogPosts.slug }).from(blogPosts).where(eq(blogPosts.id, id(fd)));
     must(p ? [p] : []);
+    inv.blog([p.slug]);
     if (status === "published" && docIsEmpty(sanitizeDoc(p.content))) reject("Write some content before publishing.");
     await tx.update(blogPosts).set({ status }).where(eq(blogPosts.id, id(fd)));
     return status === "published" ? "Published." : "Unpublished.";
@@ -651,9 +701,10 @@ export async function setBlogStatus(_: Result, fd: FormData) {
 }
 
 export async function deleteBlogPost(_: Result, fd: FormData) {
-  return runAndPurge(async (tx, stale) => {
-    const rows = await tx.delete(blogPosts).where(eq(blogPosts.id, id(fd))).returning({ img: blogPosts.featuredImageUrl, content: blogPosts.content });
+  return runAndPurge(async (tx, stale, inv) => {
+    const rows = await tx.delete(blogPosts).where(eq(blogPosts.id, id(fd))).returning({ img: blogPosts.featuredImageUrl, content: blogPosts.content, slug: blogPosts.slug });
     must(rows);
+    inv.blog([rows[0].slug]);
     stale.push(...(await unused(tx, cmsImages(rows[0].img, rows[0].content))));
     return "Post deleted.";
   });
@@ -661,7 +712,7 @@ export async function deleteBlogPost(_: Result, fd: FormData) {
 
 export async function saveLandingPage(_: Result, fd: FormData) {
   let created: string | undefined;
-  const res = await runAndPurge(async (tx, stale) => {
+  const res = await runAndPurge(async (tx, stale, inv) => {
     const pageName = name(fd, 200);
     const slug = contentSlug(fd, pageName);
     if (RESERVED_SLUGS.has(slug)) reject(`"/${slug}" is already a page of this site. Choose another URL slug.`);
@@ -686,12 +737,14 @@ export async function saveLandingPage(_: Result, fd: FormData) {
     if (v.cityId && !v.stateId) reject("Choose the state of the city.");
     // City-in-state and model-of-brand are also enforced by a trigger (its message is shown via dbMessage).
     if (isUuid(fd.get("id"))) {
-      const [old] = await tx.select({ img: landingPages.bannerImageUrl, content: landingPages.content }).from(landingPages).where(eq(landingPages.id, id(fd)));
+      const [old] = await tx.select({ img: landingPages.bannerImageUrl, content: landingPages.content, slug: landingPages.slug }).from(landingPages).where(eq(landingPages.id, id(fd)));
       must(old ? [old] : []);
+      inv.landing([old.slug, v.slug]);
       await tx.update(landingPages).set(v).where(eq(landingPages.id, id(fd)));
       stale.push(...(await unused(tx, cmsImages(old.img, old.content))));
     } else {
       created = (await tx.insert(landingPages).values(v).returning({ id: landingPages.id }))[0].id;
+      inv.landing([v.slug]);
     }
     return v.status === "published" ? "Saved and published." : "Draft saved.";
   });
@@ -700,17 +753,21 @@ export async function saveLandingPage(_: Result, fd: FormData) {
 }
 
 export async function setLandingStatus(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return run(async (tx, inv) => {
     const status = contentStatus(fd.get("status"));
+    const [pg] = await tx.select({ slug: landingPages.slug }).from(landingPages).where(eq(landingPages.id, id(fd)));
+    must(pg ? [pg] : []);
+    inv.landing([pg.slug]);
     must(await tx.update(landingPages).set({ status }).where(eq(landingPages.id, id(fd))).returning({ id: landingPages.id }));
     return status === "published" ? "Published." : "Unpublished.";
   });
 }
 
 export async function deleteLandingPage(_: Result, fd: FormData) {
-  return runAndPurge(async (tx, stale) => {
-    const rows = await tx.delete(landingPages).where(eq(landingPages.id, id(fd))).returning({ img: landingPages.bannerImageUrl, content: landingPages.content });
+  return runAndPurge(async (tx, stale, inv) => {
+    const rows = await tx.delete(landingPages).where(eq(landingPages.id, id(fd))).returning({ img: landingPages.bannerImageUrl, content: landingPages.content, slug: landingPages.slug });
     must(rows);
+    inv.landing([rows[0].slug]);
     stale.push(...(await unused(tx, cmsImages(rows[0].img, rows[0].content))));
     return "Landing page deleted.";
   });

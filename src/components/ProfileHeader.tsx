@@ -4,6 +4,7 @@ import { PhotoGallery } from "./PhotoGallery";
 import { ReadMore } from "./ReadMore";
 import { SocialLinks } from "./SocialLinks";
 import { VerifiedBadge } from "./VerifiedRating";
+import { ContactButton } from "./ContactGate";
 import { telHref, whatsappHref } from "@/lib/format";
 import type { getProfile } from "@/lib/public";
 
@@ -41,8 +42,8 @@ export function ProfileHeader({ p, subtitle, intro }: { p: Profile; subtitle?: R
             </div>
             <div className="flex shrink-0 flex-col gap-3 sm:items-end">
               <div className="flex gap-2">
-                {tel && <a href={tel} className="btn-primary">Call Now</a>}
-                {wa && <a href={wa} target="_blank" rel="noopener noreferrer" className="btn-outline">WhatsApp</a>}
+                {tel && <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-primary" />}
+                {wa && <ContactButton tel={tel} wa={wa} label="WhatsApp" className="btn-outline" />}
               </div>
               <SocialLinks instagram={p.instagram} youtube={p.youtube} website={p.website} />
             </div>

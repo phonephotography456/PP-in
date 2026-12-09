@@ -5,6 +5,12 @@ import { sameOrigin } from "@/lib/csrf";
 import { authFetch } from "@/lib/deadline";
 import { RESERVED_SLUGS, blogRouteExists, findListing, findService, landingRouteExists, profileServices } from "@/lib/resolve";
 
+/** Auth routes and the admin / photographer / reviewer areas depend on the session: no shared cache may keep them. */
+const noStore = (res: NextResponse) => {
+  res.headers.set("Cache-Control", "private, no-store");
+  return res;
+};
+
 type Role = "customer" | "photographer" | "admin";
 const HOME: Record<Role, string> = { admin: "/admin/dashboard", photographer: "/photographer/dashboard", customer: "/" };
 
@@ -66,14 +72,17 @@ export async function proxy(request: NextRequest) {
   // Auth route handlers: refuse cross-site writes (login CSRF, forced logout, mail triggering). The upload routes run the
   // same check themselves and stay outside the matcher so their bodies are not buffered here.
   if (pathname.startsWith("/api/")) {
-    if (["GET", "HEAD", "OPTIONS"].includes(request.method) || sameOrigin(request.headers)) return NextResponse.next();
-    return NextResponse.json({ error: "Cross-site request blocked." }, { status: 403 });
+    if (["GET", "HEAD", "OPTIONS"].includes(request.method) || sameOrigin(request.headers)) return noStore(NextResponse.next());
+    return noStore(NextResponse.json({ error: "Cross-site request blocked." }, { status: 403 }));
   }
   // A photographer has a single page. Old per-service URLs (/phone-photographers/p/<slug>/<service>) redirect to it.
   const old = pathname.match(/^\/phone-photographers\/p\/([^/]+)\/([^/]+)\/?$/);
   if (old) return NextResponse.redirect(new URL(`/phone-photographers/p/${old[1]}?service=${old[2]}`, request.url), 308);
   if (!(await publicRouteExists(pathname))) {
-    return NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });
+    // A 404 must never be kept by a CDN (the page may exist a minute later): override any edge TTL a header rule matched.
+    const notFound = NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });
+    notFound.headers.set("Cloudflare-CDN-Cache-Control", "no-store");
+    return notFound;
   }
   // /phone-photographers/p/<slug>?service=<service> is the public URL. Serve it from the prerendered per-service route
   // instead of rendering the page on every request (reading ?service= in the page makes it dynamic). An unknown
@@ -86,9 +95,18 @@ export async function proxy(request: NextRequest) {
     if (services?.includes(service)) return NextResponse.rewrite(new URL(`/phone-photographers/p/${profile[1]}/${encodeURIComponent(service)}`, request.url));
   }
   const area = AREAS.find((a) => pathname === a.prefix || pathname.startsWith(a.prefix + "/"));
-  if (!area || PUBLIC.test(pathname)) return NextResponse.next();
+  if (!area) {
+    const response = NextResponse.next();
+    // The header rules in next.config.ts match by URL only: a write to a public URL must never carry an edge TTL.
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      response.headers.set("Cloudflare-CDN-Cache-Control", "no-store");
+      response.headers.set("Cache-Control", "private, no-store");
+    }
+    return response;
+  }
+  if (PUBLIC.test(pathname)) return noStore(NextResponse.next()); // login / register pages: never shared-cached
 
-  let response = NextResponse.next({ request });
+  let response = noStore(NextResponse.next({ request }));
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -98,7 +116,7 @@ export async function proxy(request: NextRequest) {
         getAll: () => request.cookies.getAll(),
         setAll(list) {
           list.forEach(({ name, value }) => request.cookies.set(name, value));
-          response = NextResponse.next({ request });
+          response = noStore(NextResponse.next({ request }));
           list.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
         },
       },
@@ -113,11 +131,11 @@ export async function proxy(request: NextRequest) {
   const { data } = await supabase.auth.getClaims();
   const claims = data?.claims;
   const role = claims?.app_metadata?.role as Role | undefined;
-  if (!claims?.sub) return NextResponse.redirect(new URL(area.login, request.url));
-  if (role !== area.role) return NextResponse.redirect(new URL(role ? HOME[role] : area.login, request.url));
+  if (!claims?.sub) return noStore(NextResponse.redirect(new URL(area.login, request.url)));
+  if (role !== area.role) return noStore(NextResponse.redirect(new URL(role ? HOME[role] : area.login, request.url)));
   return response;
 }
 
 export const config = {
-  matcher: ["/api/auth/:path*", "/admin/:path*", "/photographer/:path*", "/reviewer/:path*", "/services/:path*", "/phone-photographers/:path*", "/blog/:path*", "/:slug"],
+  matcher: ["/", "/api/auth/:path*", "/admin/:path*", "/photographer/:path*", "/reviewer/:path*", "/services/:path*", "/phone-photographers/:path*", "/blog/:path*", "/:slug"],
 };
