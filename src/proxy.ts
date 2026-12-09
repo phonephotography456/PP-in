@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withAnon } from "@/db/with-anon";
 import { sameOrigin } from "@/lib/csrf";
 import { authFetch } from "@/lib/deadline";
-import { RESERVED_SLUGS, blogRouteExists, findListing, findService, landingRouteExists, profileRouteExists, profileServiceSlugs } from "@/lib/resolve";
+import { RESERVED_SLUGS, blogRouteExists, findListing, findService, landingRouteExists, profileServices } from "@/lib/resolve";
 
 type Role = "customer" | "photographer" | "admin";
 const HOME: Record<Role, string> = { admin: "/admin/dashboard", photographer: "/photographer/dashboard", customer: "/" };
@@ -42,6 +42,8 @@ async function memoised<T>(key: string, load: () => Promise<T>): Promise<T> {
  * Returns true when the path is a valid public page (or not one of these routes).
  */
 const publicRouteExists = (pathname: string) => memoised(`route:${pathname}`, () => lookupRoute(pathname));
+/** Services of a profile, null when it does not exist. One memoised query serves both the 404 check and the ?service= rewrite. */
+const profileLookup = (slug: string) => memoised(`profile:${slug}`, () => withAnon((tx) => profileServices(tx, slug)));
 async function lookupRoute(pathname: string) {
   try {
     const seg = pathname.split("/").filter(Boolean).map(decodeURIComponent);
@@ -51,7 +53,7 @@ async function lookupRoute(pathname: string) {
     if (root === "blog" && a) return !b && (await withAnon((tx) => blogRouteExists(tx, a)));
     if (root === "services" && a && !b) return !!(await withAnon((tx) => findService(tx, a)));
     if (root !== "phone-photographers" || !a) return true;
-    if (a === "p") return !b || !!c ? false : await withAnon((tx) => profileRouteExists(tx, b));
+    if (a === "p") return !b || !!c ? false : (await profileLookup(b)) !== null;
     if (d) return false;
     return !!(await withAnon((tx) => findListing(tx, a, b, c)));
   } catch {
@@ -80,8 +82,8 @@ export async function proxy(request: NextRequest) {
   const service = request.nextUrl.searchParams.get("service");
   if (profile && service) {
     const slug = decodeURIComponent(profile[1]);
-    const services = await memoised(`services:${slug}`, () => withAnon((tx) => profileServiceSlugs(tx, slug))).catch((): string[] => []);
-    if (services.includes(service)) return NextResponse.rewrite(new URL(`/phone-photographers/p/${profile[1]}/${encodeURIComponent(service)}`, request.url));
+    const services = await profileLookup(slug).catch(() => null);
+    if (services?.includes(service)) return NextResponse.rewrite(new URL(`/phone-photographers/p/${profile[1]}/${encodeURIComponent(service)}`, request.url));
   }
   const area = AREAS.find((a) => pathname === a.prefix || pathname.startsWith(a.prefix + "/"));
   if (!area || PUBLIC.test(pathname)) return NextResponse.next();

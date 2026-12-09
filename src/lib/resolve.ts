@@ -47,18 +47,14 @@ export async function findListing(tx: Tx, state: string, second?: string, third?
   return { loc, citySlug, service };
 }
 
-/** Photographer profile exists publicly (approved). */
-export async function profileRouteExists(tx: Tx, slug: string) {
-  const rows = await tx.execute(sql`select 1 from photographers p where p.slug = ${slug} and p.status = 'approved' limit 1`);
-  return rows.length > 0;
-}
-
-/** Slugs of the active services an approved photographer has published packages for. */
-export async function profileServiceSlugs(tx: Tx, slug: string) {
-  const rows = await tx.execute<{ slug: string }>(sql`
-    select distinct s.slug from packages pk join photographers p on p.id = pk.photographer_id join services s on s.id = pk.service_id
-    where p.slug = ${slug} and p.status = 'approved' and pk.status = 'published' and s.status = 'active'`);
-  return rows.map((r) => r.slug);
+/** One round trip for a profile URL: null when no approved photographer has this slug, else the slugs of the active services they have published packages for. */
+export async function profileServices(tx: Tx, slug: string) {
+  const rows = await tx.execute<{ slug: string | null }>(sql`
+    select distinct s.slug from photographers p
+    left join packages pk on pk.photographer_id = p.id and pk.status = 'published'
+    left join services s on s.id = pk.service_id and s.status = 'active'
+    where p.slug = ${slug} and p.status = 'approved'`);
+  return rows.length ? rows.flatMap((r) => r.slug ?? []) : null;
 }
 
 /**

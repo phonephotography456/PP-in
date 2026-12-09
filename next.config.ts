@@ -33,7 +33,11 @@ const nextConfig: NextConfig = {
   // blocks its JS for that host and the page never becomes interactive.
   allowedDevOrigins: ["127.0.0.1"],
   // Only our own storage may go through the image optimizer (full-width hero/banner images, see components/Photo.tsx).
+  // Widths stop at 1600 (default goes to 3840: a 1920px screen got an 84 KB banner). Upload URLs are uuid-named, so a
+  // transformed image never changes: cache it for a year instead of the default 4 hours.
   images: {
+    deviceSizes: [640, 750, 828, 1080, 1200, 1600],
+    minimumCacheTTL: 31536000,
     remotePatterns: process.env.R2_PUBLIC_URL ? [new URL(`${process.env.R2_PUBLIC_URL.replace(/\/+$/, "")}/**`)] : [],
   },
   // Public image base URL (not a secret: every image URL contains it), inlined so client components such as the photo
@@ -64,9 +68,10 @@ const nextConfig: NextConfig = {
   // CSS is a normal cached stylesheet (13 KB gzipped, immutable). It was inlined (inlineCss) before, but Next then repeated
   // the 73 KB stylesheet four times in every page's HTML: measured on a production build, a listing page was 93 KB
   // gzipped with it and 40 KB without, and a profile page 80 KB vs 27 KB, and the saving repeats on every navigation.
-  // staleTimes: the browser reuses a visited page for 30 s, so going back and forth between panel pages is instant.
+  // staleTimes: the browser reuses a visited page for 10 min (public pages 30 min), so going back and forth is instant
+  // with no skeleton and no request. Server data is already cached up to an hour.
   // Saving anything calls revalidatePath, which drops this client cache at once, so edits never show stale.
-  experimental: { staleTimes: { dynamic: 30, static: 300 } },
+  experimental: { staleTimes: { dynamic: 600, static: 1800 } },
   // Drop Sentry's debug logging and (browser-unused) tracing code from the bundles where the bundler can.
   compiler: { define: { __SENTRY_DEBUG__: "false" } },
   cacheComponents: true,
