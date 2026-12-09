@@ -205,10 +205,25 @@ export async function getServiceShowcase(f: Filters & { service: string }) {
   "use cache";
   pub();
   return withAnon(async (tx) => {
-    const rows = await packageFrom(tx).base
+    // The mix needs at most SHOWCASE_SLOTS.length different photographers per level. Rank in SQL: a plain "cheapest N"
+    // cut-off lost the dearer levels (premium) once a service had more than N cheaper packages.
+    const best = tx
+      .selectDistinctOn([packages.level, packages.photographerId], { id: packages.id, level: packages.level, price: packages.offerPrice, createdAt: packages.createdAt })
+      .from(packages)
+      .innerJoin(photographers, eq(photographers.id, packages.photographerId))
+      .innerJoin(services, eq(services.id, packages.serviceId))
+      .innerJoin(cities, eq(cities.id, photographers.cityId))
+      .innerJoin(states, eq(states.id, photographers.stateId))
       .where(packageWhere({ ...f, level: undefined }))
-      .orderBy(asc(packages.offerPrice), desc(packages.createdAt), asc(packages.id))
-      .limit(80);
+      .orderBy(packages.level, packages.photographerId, asc(packages.offerPrice), desc(packages.createdAt), asc(packages.id))
+      .as("best");
+    const ranked = tx
+      .select({ id: best.id, rank: sql<number>`row_number() over (partition by ${best.level} order by ${best.price}, ${best.createdAt} desc, ${best.id})`.as("rank") })
+      .from(best)
+      .as("ranked");
+    const rows = await packageFrom(tx).base
+      .where(inArray(packages.id, tx.select({ id: ranked.id }).from(ranked).where(sql`${ranked.rank} <= ${SHOWCASE_SLOTS.length}`)))
+      .orderBy(asc(packages.offerPrice), desc(packages.createdAt), asc(packages.id));
     const pool = rows.map(toCard);
     const used = new Set<string>();
     const picked: PackageCardData[] = [];
@@ -510,17 +525,13 @@ export async function getProfile(slug: string) {
         .innerJoin(smartphoneBrands, eq(smartphoneBrands.id, smartphoneModels.brandId))
         .where(and(eq(photographerPhones.photographerId, p.id), eq(smartphoneModels.status, "active"), eq(smartphoneBrands.status, "active")))
         .orderBy(asc(smartphoneBrands.name), asc(smartphoneModels.name)),
-      // Only services that have at least one published package are public.
+      // Only services that have at least one published package are public (the inner join).
       tx
-        .select({
-          slug: services.slug, name: services.name,
-          from: sql<string>`(select min(pk.offer_price) from ${packages} pk where pk.photographer_id = ${p.id} and pk.service_id = ${services.id} and pk.status = 'published')`,
-        })
+        .select({ slug: services.slug, name: services.name, from: sql<string>`min(${packages.offerPrice})` })
         .from(services)
-        .where(and(
-          eq(services.status, "active"),
-          sql`exists (select 1 from ${packages} pk where pk.photographer_id = ${p.id} and pk.service_id = ${services.id} and pk.status = 'published')`,
-        ))
+        .innerJoin(packages, and(eq(packages.serviceId, services.id), eq(packages.photographerId, p.id), eq(packages.status, "published")))
+        .where(eq(services.status, "active"))
+        .groupBy(services.id)
         .orderBy(asc(services.sortOrder), asc(services.name)),
     ]);
     return { ...p, models, services: svcRows.map((s) => ({ ...s, from: num(s.from) })) };

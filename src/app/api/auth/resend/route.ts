@@ -2,9 +2,10 @@ import { createClient } from "@/lib/supabase/server";
 import { emailFailed, findAccount, sentInfo, wrongPortal } from "@/lib/auth-email";
 import { limited } from "@/lib/rate-limit";
 import { body, email, fail } from "@/lib/validate";
+import { guarded } from "@/lib/unavailable";
 
 // Sends the verification code (type "signup") or password reset code (type "recovery") again.
-export async function POST(req: Request) {
+export const POST = guarded(async (req) => {
   const b = await body(req);
   const addr = email(b.email);
   const type = b.type === "recovery" ? "recovery" : "signup";
@@ -24,4 +25,4 @@ export async function POST(req: Request) {
     : await supabase.auth.resetPasswordForEmail(addr);
   if (error) return emailFailed("resend", error);
   return Response.json({ ok: true, message: `New code sent to ${addr}.`, ...sentInfo() });
-}
+});

@@ -5,6 +5,7 @@ import { Field, PageTitle } from "@/components/PanelUI";
 import { Photo } from "@/components/Photo";
 import { MAX_SMARTPHONES, getProfileData } from "@/lib/photographer";
 import { CheckboxLimit } from "@/components/CheckboxLimit";
+import { PhotographerLocation } from "@/components/StateCity";
 import { INSTAGRAM_INPUT, PHONE_INPUT } from "@/lib/validate";
 import { removeProfileImage, saveProfile } from "../actions";
 
@@ -46,12 +47,8 @@ export default async function ProfilePage() {
           <Field label="Contact email"><input name="email" type="email" className="input" defaultValue={p.email ?? ""} /></Field>
           <Field label="Phone"><input name="phone" {...PHONE_INPUT} className="input" defaultValue={p.phone ?? ""} /></Field>
           <Field label="WhatsApp"><input name="whatsapp" {...PHONE_INPUT} className="input" defaultValue={p.whatsapp ?? ""} /></Field>
-          {/* Location is set during setup; afterwards only an admin can change it (also enforced in the database). */}
-          <div className="sm:col-span-2">
-            <p className="label">State / City</p>
-            <p className="text-sm">{[cities.find((c) => c.id === p.cityId)?.name, states.find((s) => s.id === p.stateId)?.name].filter(Boolean).join(", ") || "—"}</p>
-            <p className="mt-1 text-xs text-muted">To change your location, contact us.</p>
-          </div>
+          {/* Pickers only while no location is saved; once saved, read-only (only an admin can change it). */}
+          <PhotographerLocation states={states} cities={cities} stateId={p.stateId} cityId={p.cityId} />
           <Field label="About" className="sm:col-span-2"><textarea name="about" maxLength={4000} className="input min-h-28" defaultValue={p.about ?? ""} /></Field>
         </section>
 

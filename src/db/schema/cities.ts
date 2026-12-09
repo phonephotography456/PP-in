@@ -36,7 +36,6 @@ export const cities = pgTable(
   },
   (table) => [
     uniqueIndex("cities_state_slug_unique").on(table.stateId, table.slug),
-    index("cities_state_id_idx").on(table.stateId),
     index("cities_is_active_idx").on(table.isActive),
   ]
 );

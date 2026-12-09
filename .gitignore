@@ -61,3 +61,5 @@ next-env.d.ts
 
 # Supabase Studio local SQL snippets (may contain credentials)
 supabase/snippets/
+# Added by code-review-graph
+.code-review-graph/

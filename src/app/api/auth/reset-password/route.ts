@@ -1,8 +1,9 @@
 import { createClient } from "@/lib/supabase/server";
 import { limited } from "@/lib/rate-limit";
 import { body, email, fail, otp, passwordOk } from "@/lib/validate";
+import { guarded, outage, unavailable } from "@/lib/unavailable";
 
-export async function POST(req: Request) {
+export const POST = guarded(async (req) => {
   const b = await body(req);
   const addr = email(b.email);
   const code = otp(b.code);
@@ -14,10 +15,11 @@ export async function POST(req: Request) {
 
   const supabase = await createClient();
   const { error } = await supabase.auth.verifyOtp({ email: addr, token: code, type: "recovery" });
+  if (outage(error)) return unavailable();
   if (error) return fail("Invalid or expired code.");
 
   const { error: upErr } = await supabase.auth.updateUser({ password: b.password });
   await supabase.auth.signOut({ scope: "local" }); // force a fresh login with the new password
   if (upErr) return fail("Could not update password. Choose a different one.");
   return Response.json({ ok: true, message: "Password updated. Please log in." });
-}
+});

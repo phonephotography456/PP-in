@@ -5,11 +5,13 @@ import { withUser } from "@/db/with-user";
 import { dbMessage } from "@/lib/admin";
 import { isUuid } from "@/lib/admin-data";
 import { getUser, roleOf } from "@/lib/auth";
+import { sameOrigin } from "@/lib/csrf";
 import { ImageRejected, MAX_UPLOAD_BYTES, processImage } from "@/lib/image";
 import { MAX_PACKAGE_IMAGES, MAX_PORTFOLIO_IMAGES } from "@/lib/photographer";
 import { PUBLIC_TAG } from "@/lib/public";
-import { rateLimit } from "@/lib/rate-limit";
+import { userLimit } from "@/lib/rate-limit";
 import { deleteKey, objectKey, publicUrl, purgeUrls, putImage, r2Configured } from "@/lib/r2";
+import { log } from "@/lib/log";
 
 class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -26,22 +28,20 @@ const PROFILE_SLOTS = {
 /**
  * POST multipart: kind = "package" | "portfolio" (targetId = package id | segment id)
  * or "profile_photo" | "logo" | "banner" (always the caller's own profile; replaces the current image), file = image.
- * Order: verify identity → validate bytes → DB checks + insert under RLS → store in R2 → commit.
- * If storing or committing fails, the row is rolled back and any stored object is removed.
+ * Order: verify identity → validate bytes → store in R2 → DB checks + insert under RLS → commit.
+ * The network upload happens before the write transaction, so no row lock or pooled connection is held while it runs.
+ * If a check or the insert fails, the stored object is removed.
  */
 export async function POST(req: Request) {
-  const stored: { key?: string } = {};
+  const stored: { key?: string; committing?: boolean } = {};
   try {
-    // CSRF: browsers always send Origin on cross-site POSTs; it must match this host.
-    const origin = req.headers.get("origin");
-    const originHost = origin ? URL.parse(origin)?.host : undefined;
-    if (!originHost || originHost !== req.headers.get("host")) fail(403, "Cross-site request blocked.");
+    if (!sameOrigin(req.headers)) fail(403, "Cross-site request blocked.");
 
     const user = await getUser();
     if (!user) fail(401, "Sign in to upload images.");
     if (roleOf(user) !== "photographer") fail(403, "Only photographers can upload images.");
     if (!r2Configured()) fail(503, "Image storage is not configured.");
-    if (!rateLimit(`upload:${user!.id}`, 60, 60_000).ok) fail(429, "Too many uploads. Wait a minute and try again.");
+    if (!(await userLimit(`upload:${user!.id}`, 60, 60_000)).ok) fail(429, "Too many uploads. Wait a minute and try again.");
 
     const length = Number(req.headers.get("content-length"));
     if (!Number.isFinite(length) || length <= 0) fail(411, "Content-Length is required.");
@@ -58,8 +58,16 @@ export async function POST(req: Request) {
     if ((file as File).size > MAX_UPLOAD_BYTES) fail(413, "Image is larger than 5 MB.");
 
     const webp = await processImage(Buffer.from(await (file as File).arrayBuffer()));
-    const target = targetId as string;
+    const target = profileSlot ? "" : (targetId as string).toLowerCase(); // stored keys are lowercase (see r2.ts KEY)
     const replaced: { url?: string; owner?: string } = {}; // old profile image, removed after commit
+
+    // The object key is built from the caller's own profile id (read under RLS), never from client input.
+    const [owner] = await withUser(user!.id, (tx) => tx.select({ id: photographers.id }).from(photographers).where(eq(photographers.userId, user!.id)).limit(1));
+    if (!owner) fail(404, "Photographer profile not found.");
+    const key = profileSlot ? objectKey("profile", owner.id, profileSlot.slot) : objectKey(kind === "package" ? "packages" : "portfolio", owner.id, target);
+    const url = publicUrl(key);
+    stored.key = key; // set before the upload: a half-finished one is removed too
+    await putImage(key, webp);
 
     const result = await withUser(user!.id, async (tx) => {
       // FOR UPDATE: two concurrent replacements of the same slot run one after the other, so no old file is missed.
@@ -69,12 +77,8 @@ export async function POST(req: Request) {
 
       let message = "Image uploaded.";
       let id: string;
-      let url: string;
-      let key: string;
       if (profileSlot) {
         if (me.status === "rejected" || me.status === "inactive") return fail(403, "This account can no longer change profile images.");
-        key = objectKey("profile", me.id, profileSlot.slot);
-        url = publicUrl(key);
         id = me.id;
         await tx.update(photographers).set({ [profileSlot.column]: url }).where(eq(photographers.id, me.id));
         const old = me[profileSlot.column];
@@ -87,8 +91,6 @@ export async function POST(req: Request) {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${target}, 0))`);
         const [{ n, top }] = await tx.select({ n: count(), top: max(packageImages.sortOrder) }).from(packageImages).where(eq(packageImages.packageId, target));
         if (n >= MAX_PACKAGE_IMAGES) return fail(409, "A package has one banner image. Remove the current one to upload a new one.");
-        key = objectKey("packages", me.id, target);
-        url = publicUrl(key);
         [{ id }] = await tx.insert(packageImages).values({ packageId: target, imageUrl: url, sortOrder: (top ?? -1) + 1 }).returning({ id: packageImages.id });
       } else {
         const [seg] = await tx.select({ id: portfolioSegments.id }).from(portfolioSegments).where(and(eq(portfolioSegments.id, target), eq(portfolioSegments.photographerId, me.id)));
@@ -99,15 +101,13 @@ export async function POST(req: Request) {
           .where(and(eq(portfolioSegments.photographerId, me.id), ne(portfolioImages.status, "inactive")));
         if (total >= MAX_PORTFOLIO_IMAGES) return fail(409, `Your portfolio is limited to ${MAX_PORTFOLIO_IMAGES} images.`);
         const [{ top }] = await tx.select({ top: max(portfolioImages.sortOrder) }).from(portfolioImages).where(eq(portfolioImages.segmentId, target));
-        key = objectKey("portfolio", me.id, target);
-        url = publicUrl(key);
         [{ id }] = await tx.insert(portfolioImages).values({ segmentId: target, imageUrl: url, sortOrder: (top ?? -1) + 1 }).returning({ id: portfolioImages.id });
         message = "Image uploaded. It appears publicly after admin review.";
       }
-      stored.key = key;
-      await putImage(key, webp); // inside the transaction: a failed upload rolls the row back
+      stored.committing = true; // from here a failure may be a lost COMMIT reply: the row can exist
       return { id, url, message };
     });
+    delete stored.key; // committed and referenced: nothing later may remove it
 
     if (replaced.url) await purgeUrls([replaced.url], replaced.owner!); // after commit; never fails the request
     revalidatePath("/photographer", "layout");
@@ -115,13 +115,15 @@ export async function POST(req: Request) {
     revalidateTag(PUBLIC_TAG, { expire: 0 });
     return json(201, { ok: true, ...result });
   } catch (e) {
-    if (stored.key) await deleteKey(stored.key).catch(() => {}); // commit/insert failed after the upload: remove the orphan
+    // A check or insert failed after the upload: remove the orphan. A failed COMMIT keeps the file, because the database
+    // may have applied it; scripts/r2-orphans.mjs sweeps it later if no row references it.
+    if (stored.key && !stored.committing) await deleteKey(stored.key).catch(() => {});
     if (e instanceof HttpError) return json(e.status, { error: e.message });
     if (e instanceof ImageRejected) return json(415, { error: e.message });
     const code = (e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code;
     if (code === "42501") return json(403, { error: "This account cannot change images right now." });
     if (code === "P0001") return json(409, { error: dbMessage(e) });
-    console.error("upload failed", (e as Error).message);
+    log.error("upload failed", e);
     return json(500, { error: "Upload failed. Try again." });
   }
 }

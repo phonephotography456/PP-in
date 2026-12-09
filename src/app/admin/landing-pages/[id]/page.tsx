@@ -3,7 +3,7 @@ import { AdminForm, AdminImageField } from "@/components/AdminForm";
 import { EditorNav, SeoAndStatusFields } from "@/components/CmsAdmin";
 import { LandingFilterFields } from "@/components/LandingFilterFields";
 import { Field, PageTitle } from "@/components/PanelUI";
-import { RichTextEditor } from "@/components/RichTextEditor";
+import { LazyRichTextEditor } from "@/components/LazyRichTextEditor";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getLandingForEdit, getLandingOptions, isUuid } from "@/lib/admin-data";
 import { countLandingResults } from "@/lib/public";
@@ -42,7 +42,7 @@ export default async function EditLandingPage({ params }: PageProps<"/admin/land
         <section className="grid gap-2 border-t border-line pt-4">
           <h2 className="font-bold">Written content</h2>
           <p className="text-xs text-muted">Shown below the listings.</p>
-          <RichTextEditor name="content" defaultValue={lp?.content ?? EMPTY_DOC} imageBase={imageBase} />
+          <LazyRichTextEditor name="content" defaultValue={lp?.content ?? EMPTY_DOC} imageBase={imageBase} />
         </section>
         <SeoAndStatusFields v={lp ?? undefined} indexHint="Even when ticked, the page is only indexed while it has at least one eligible package. Drafts are never public." />
       </AdminForm>

@@ -5,7 +5,7 @@ import postgres from "postgres";
 const APP = process.env.APP_URL ?? "http://localhost:3000";
 const API = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-const MAIL = "http://127.0.0.1:54324/api/v1";
+const MAIL = process.env.MAIL_URL ?? "http://127.0.0.1:54324/api/v1";
 const sql = postgres(process.env.DATABASE_URL, { max: 1 });
 
 let pass = 0, failN = 0;
@@ -22,7 +22,7 @@ class Client {
     const res = await fetch(APP + path, {
       method,
       redirect: "manual",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": this.ip, Cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join("; ") },
+      headers: { "Content-Type": "application/json", Origin: APP, "x-forwarded-for": this.ip, Cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join("; ") },
       body: json ? JSON.stringify(json) : undefined,
     });
     for (const c of res.headers.getSetCookie()) {
@@ -77,7 +77,8 @@ check("photographer login ok; profile not duplicated", r.status === 200 && n ===
 r = await ph.post("/api/auth/login", { email: P, password: "wrong-password" , portal: "photographer" });
 check("wrong password rejected (401)", r.status === 401);
 r = await new Client().post("/api/auth/register", { email: P, password: PW, name: "x", role: "photographer" });
-check("duplicate registration gives same generic answer", r.status === 200, JSON.stringify(r));
+// Deliberate product behaviour: register and forgot-password say whether an account exists (rate limited).
+check("duplicate registration refused (409)", r.status === 409, JSON.stringify(r));
 
 // ---------- 2. Customer registration + login ----------
 const cu = new Client();
@@ -95,9 +96,10 @@ check("customer cannot log in via photographer portal", r.status === 401, JSON.s
 
 // ---------- 3. Password reset ----------
 const rs = new Client();
-r = await rs.post("/api/auth/forgot-password", { email: P });
-const r2 = await rs.post("/api/auth/forgot-password", { email: `nobody${run}@example.com` });
-check("forgot-password identical for known/unknown email", r.status === 200 && r2.status === 200 && r.body.message === r2.body.message);
+r = await rs.post("/api/auth/forgot-password", { email: P, portal: "photographer" });
+const r2 = await rs.post("/api/auth/forgot-password", { email: `nobody${run}@example.com`, portal: "photographer" });
+check("forgot-password: code for own portal, 404 for unknown email", r.status === 200 && r2.status === 404, `${r.status} ${r2.status}`);
+check("forgot-password: wrong portal gets no code (404)", (await rs.post("/api/auth/forgot-password", { email: P, portal: "customer" })).status === 404);
 const rcode = await otpFor(P);
 r = await rs.post("/api/auth/reset-password", { email: P, code: "123456", password: "NewPassw0rd!long" });
 check("reset with bad code rejected", r.status === 400);

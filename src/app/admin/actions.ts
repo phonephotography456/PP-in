@@ -50,20 +50,19 @@ async function runAndPurge(work: (tx: Tx, stale: string[]) => Promise<string>): 
 
 /** Of the given image URLs, those no banner, state/city logo or page banner, service banner, featured item, CMS page or site setting uses any more (checked after the write). */
 async function unused(tx: Tx, urls: (string | null | undefined)[]) {
-  const out: string[] = [];
-  for (const u of new Set(urls.filter((x): x is string => !!x))) {
-    const [r] = await tx.execute<{ used: boolean }>(sql`select
-      exists (select 1 from ${homepageBanners} where ${homepageBanners.imageUrl} = ${u})
-      or exists (select 1 from ${states} where ${states.imageUrl} = ${u} or ${states.bannerImageUrl} = ${u})
-      or exists (select 1 from ${cities} where ${cities.imageUrl} = ${u} or ${cities.bannerImageUrl} = ${u})
-      or exists (select 1 from ${services} where ${services.bannerImageUrl} = ${u})
-      or exists (select 1 from ${homepageFeaturedItems} where ${homepageFeaturedItems.imageUrl} = ${u})
-      or exists (select 1 from ${siteSettings} where ${siteSettings.value} = ${u})
-      or exists (select 1 from ${blogPosts} where ${blogPosts.featuredImageUrl} = ${u} or position(${u} in ${blogPosts.content}::text) > 0)
-      or exists (select 1 from ${landingPages} where ${landingPages.bannerImageUrl} = ${u} or position(${u} in ${landingPages.content}::text) > 0) as used`);
-    if (!r.used) out.push(u);
-  }
-  return out;
+  const list = [...new Set(urls.filter((x): x is string => !!x))];
+  if (!list.length) return [];
+  // One statement for all URLs, not one per image of the page being changed.
+  const rows = await tx.execute<{ url: string }>(sql`select u.url from unnest(array[${sql.join(list.map((u) => sql`${u}::text`), sql`, `)}]) as u(url) where not (
+      exists (select 1 from ${homepageBanners} where ${homepageBanners.imageUrl} = u.url)
+      or exists (select 1 from ${states} where ${states.imageUrl} = u.url or ${states.bannerImageUrl} = u.url)
+      or exists (select 1 from ${cities} where ${cities.imageUrl} = u.url or ${cities.bannerImageUrl} = u.url)
+      or exists (select 1 from ${services} where ${services.bannerImageUrl} = u.url)
+      or exists (select 1 from ${homepageFeaturedItems} where ${homepageFeaturedItems.imageUrl} = u.url)
+      or exists (select 1 from ${siteSettings} where ${siteSettings.value} = u.url)
+      or exists (select 1 from ${blogPosts} where ${blogPosts.featuredImageUrl} = u.url or position(u.url in ${blogPosts.content}::text) > 0)
+      or exists (select 1 from ${landingPages} where ${landingPages.bannerImageUrl} = u.url or position(u.url in ${landingPages.content}::text) > 0))`);
+  return Array.from(rows, (r) => r.url);
 }
 
 const id = (fd: FormData) => (isUuid(fd.get("id")) ? (fd.get("id") as string) : reject("Invalid record."));

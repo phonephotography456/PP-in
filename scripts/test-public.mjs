@@ -85,10 +85,11 @@ async function seed() {
   const segB = await seg(B, "B seg", `${T}-bseg`);
   const segBd = await seg(A, `ZZT Birthday Seg ${T}`, `${T}-birthday`);
   for (let i = 0; i < 10; i++) await sql`insert into portfolio_images (segment_id, image_url, alt_text, status) values (${segBd}, ${img("bday-" + i)}, ${"alt bday " + i}, 'approved')`;
-  await sql`update packages set youtube_url = ${"https://www.youtube.com/watch?v=" + "aaaaaaaaa" + "A1"} where name = ${`ZZTBasic${T}`}`;
-  await sql`update packages set youtube_url = ${"https://www.youtube.com/watch?v=" + "bbbbbbbbb" + "B2"} where name = ${`ZZTStandard${T}`}`;
-  await sql`update packages set youtube_url = ${"https://www.youtube.com/watch?v=" + "ccccccccc" + "C3"} where name = ${`ZZTBirthdayBasic${T}`}`;
-  await sql`update packages set youtube_url = ${"https://www.youtube.com/watch?v=" + "ddddddddd" + "D4"} where name = ${`ZZTPending${T}`}`; // pending photographer: never public
+  // Videos belong to the service portfolio (0037), not to packages.
+  const yt = (id) => "https://www.youtube.com/watch?v=" + id;
+  await sql`update portfolio_segments set video_urls = ${[yt("aaaaaaaaaA1"), yt("bbbbbbbbbB2")]} where id = ${segSvc}`;
+  await sql`update portfolio_segments set video_urls = ${[yt("cccccccccC3")]} where id = ${segBd}`;
+  await sql`update portfolio_segments set video_urls = ${[yt("dddddddddD4")]} where id = ${segB}`; // pending photographer: never public
   const pimg = (s, n, status) => sql`insert into portfolio_images (segment_id, image_url, alt_text, status) values (${s}, ${img(n)}, ${"alt " + n}, ${status})`;
   await pimg(segSvc, "svc-approved", "approved"); await pimg(segSvc, "svc-pending", "pending_review"); await pimg(segSvc, "svc-rejected", "rejected"); await pimg(segSvc, "svc-inactive", "inactive");
   await pimg(segGen, "gen-approved", "approved"); await pimg(segGen, "gen-pending", "pending_review");
@@ -162,7 +163,7 @@ async function adminAction(fn) {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
   try {
     const ctx = await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": "10.77.0.1" } });
-    const login = await ctx.request.post(APP + "/api/auth/login", { data: { email, password: ids.adminPw, portal: "admin" } });
+    const login = await ctx.request.post(APP + "/api/auth/login", { headers: { origin: APP }, data: { email, password: ids.adminPw, portal: "admin" } });
     if (!login.ok()) throw new Error("temporary admin login failed: " + login.status());
     const page = await ctx.newPage();
     page.on("dialog", (d) => d.accept());
@@ -357,7 +358,7 @@ async function httpTests() {
   check("profile ?service=wedding: Reviews block, no draft/other-photographer packages", has(sp, ">Reviews<") && !has(sp, "ZZTHiddenSvc") && !has(sp, "ZZTPending") && !has(sp, "ZZTOffCity"));
   check("profile ?service=wedding: no per-package routes", !/href="\/packages?\//.test(sp));
   check("profile ?service=wedding: portfolio = that service's approved images only (not the whole portfolio)", has(sp, "svc-approved") && !has(sp, "gen-approved") && !/svc-pending|svc-rejected|svc-inactive|gen-pending|b-approved/.test(sp));
-  check("portfolio ?service=wedding: Portfolio shows its 2 package videos (youtube-nocookie embeds), then Photos, then Reviews", has(sp, "youtube-nocookie.com/embed/aaaaaaaaaA1") && has(sp, "youtube-nocookie.com/embed/bbbbbbbbbB2") && !has(sp, "ccccccccc") && !has(sp, "ddddddddd") && order(sp, ['aria-label="Basic package"', ">Videos<", ">Photos<", ">Reviews<"]) === null);
+  check("portfolio ?service=wedding: Portfolio shows its 2 portfolio videos (youtube-nocookie embeds), then Photos, then Reviews", has(sp, "youtube-nocookie.com/embed/aaaaaaaaaA1") && has(sp, "youtube-nocookie.com/embed/bbbbbbbbbB2") && !has(sp, "ccccccccc") && !has(sp, "ddddddddd") && order(sp, ['aria-label="Basic package"', ">Videos<", ">Photos<", ">Reviews<"]) === null);
   const bd = (await get(`${pa}?service=${T}-birthday`)).html;
   check("portfolio ?service=birthday: its own video and exactly 8 photos (10 exist)", has(bd, "embed/cccccccccC3") && !has(bd, "aaaaaaaaaA1") && (bd.replace(/<script[\s\S]*?<\/script>/g, "").match(/<img[^>]*bday-\d/g) ?? []).length === 8 && has(bd, "bday-0"));
   check("profile ?service=birthday: wedding images not loaded", !has(bd, "svc-approved") && !has(bd, "gen-approved"));
@@ -461,8 +462,8 @@ try {
   console.error("ERROR", e);
   failed++;
 } finally {
-  if (server) { spawn("taskkill", ["/pid", String(server.pid), "/T", "/F"], { shell: true, stdio: "ignore" }); }
   if (!process.argv.includes("--keep")) await cleanup().catch((e) => { console.error("CLEANUP FAILED", e); failed++; });
+  if (server) { spawn("taskkill", ["/pid", String(server.pid), "/T", "/F"], { shell: true, stdio: "ignore" }); }
   await sql.end();
 }
 console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");

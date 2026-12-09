@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { AdminForm, AdminImageField } from "@/components/AdminForm";
 import { EditorNav, SeoAndStatusFields } from "@/components/CmsAdmin";
 import { Field, PageTitle } from "@/components/PanelUI";
-import { RichTextEditor } from "@/components/RichTextEditor";
+import { LazyRichTextEditor } from "@/components/LazyRichTextEditor";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getBlogForEdit, isUuid } from "@/lib/admin-data";
 import { EMPTY_DOC } from "@/lib/rich-text";
@@ -29,7 +29,7 @@ export default async function EditBlogPost({ params }: PageProps<"/admin/blog/[i
         <Field label="Excerpt" className="md:col-span-2"><textarea name="excerpt" maxLength={500} defaultValue={post?.excerpt ?? ""} className="input min-h-16" placeholder="Short summary for the blog list" /></Field>
         <div className="md:col-span-2">
           <p className="label">Content</p>
-          <RichTextEditor name="content" defaultValue={post?.content ?? EMPTY_DOC} imageBase={imageBase} />
+          <LazyRichTextEditor name="content" defaultValue={post?.content ?? EMPTY_DOC} imageBase={imageBase} />
         </div>
         <div className="md:col-span-2"><SeoAndStatusFields v={post ?? undefined} indexHint="Untick for thin or temporary posts. Drafts are never public." /></div>
       </AdminForm>

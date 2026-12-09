@@ -34,11 +34,11 @@ const [target] = await sql`select ph.slug, s.slug svc, s.name from photographers
 if (!target) { console.error("No approved photographer service with 2+ published packages and no approved reviews."); process.exit(1); }
 const PAGE = `/photographers/p/${target.slug}?service=${target.svc}`;
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
 const newCtx = (n, opts = {}) => browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": `10.9.${tag % 250}.${n}` }, ...opts });
 /** Waits for the element (streamed sections arrive after `load`). */
 const shows = (loc) => loc.first().waitFor({ state: "visible", timeout: 10_000 }).then(() => true, () => false);
-const login = async (ctx, u, portal) => (await ctx.request.post(APP + "/api/auth/login", { data: { email: u.email, password, portal } })).ok();
+const login = async (ctx, u, portal) => (await ctx.request.post(APP + "/api/auth/login", { headers: { origin: APP }, data: { email: u.email, password, portal } })).ok();
 
 try {
   const custA = await mkUser("customer", "Alice Reviewer");

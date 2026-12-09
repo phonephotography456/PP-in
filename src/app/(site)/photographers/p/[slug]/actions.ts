@@ -5,7 +5,7 @@ import { serviceReviews } from "@/db/schema";
 import { dbMessage } from "@/lib/admin";
 import { isUuid } from "@/lib/admin-data";
 import { getUser, roleOf } from "@/lib/auth";
-import { rateLimit } from "@/lib/rate-limit";
+import { userLimit } from "@/lib/rate-limit";
 import { str } from "@/lib/validate";
 
 export type ReviewResult = { ok?: string; error?: string } | null;
@@ -36,7 +36,7 @@ export async function submitReview(_: ReviewResult, fd: FormData): Promise<Revie
   if (typeof rawText === "string" && rawText.trim().length > 2000) return { error: "Review is too long (max 2000 characters)." };
   const reviewText = str(rawText, 2000) || null;
 
-  if (!rateLimit(`review:${user.id}`, 5, 60 * 60_000).ok) return { error: "Too many reviews. Please try again later." };
+  if (!(await userLimit(`review:${user.id}`, 5, 60 * 60_000)).ok) return { error: "Too many reviews. Please try again later." };
 
   try {
     await withUser(user.id, (tx) =>

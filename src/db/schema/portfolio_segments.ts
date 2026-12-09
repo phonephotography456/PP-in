@@ -6,7 +6,6 @@ import {
   integer,
   timestamp,
   uniqueIndex,
-  index,
   foreignKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
@@ -33,6 +32,5 @@ export const portfolioSegments = pgTable(
       table.photographerId,
       table.slug
     ),
-    index("portfolio_segments_photographer_id_idx").on(table.photographerId),
   ]
 );

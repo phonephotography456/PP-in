@@ -157,7 +157,8 @@ async function httpTests() {
   check("state page links its non-empty city and state+service page, not the empty city", stHtml.includes(`href="${ci}"`) && stHtml.includes(`href="${st}/${wed}"`) && !stHtml.includes(`href="${st}/${T}-empty"`) && !stHtml.includes(`href="${st}/${T}-draftonly"`));
   check("state page intro is factual (live count + lowest price)", /approved smartphone photographers? in ZZS State/.test(stHtml) && stHtml.includes("₹4,500"));
   const svcHtml = (await get(`/services/${wed}`, "Mozilla/5.0")).html;
-  check("service page links canonical city+service pages, no ?city= filter links", svcHtml.includes(`href="${ci}/${wed}"`) && !/href="\/services\/[^"]*\?[^"]*city=/.test(svcHtml.replaceAll("&amp;", "&")));
+  // The service page shows the admin's location strip (state/city pages); city+service pages are linked from profiles and the sitemap.
+  check("service page has no ?city= filter links", !/href="\/services\/[^"]*\?[^"]*city=/.test(svcHtml.replaceAll("&amp;", "&")));
   const ciSvcHtml = (await get(`${ci}/${wed}`, "Mozilla/5.0")).html;
   check("city+service page links back to the service page and the state", ciSvcHtml.includes(`href="/services/${wed}"`) && ciSvcHtml.includes(`href="${st}"`));
   check("homepage 'View all' never points unfiltered visitors at /search", !/href="\/search\?service=[^"&]*"/.test((await get("/", "Mozilla/5.0")).html));

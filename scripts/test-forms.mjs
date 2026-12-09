@@ -66,8 +66,10 @@ const setStatus = async (s) => { await sql`update photographers set status = ${s
 
 try {
   // ---- login through the real login endpoint (cookies land in the browser context) ----
-  const login = await ctx.request.post(APP + "/api/auth/login", { data: { email, password, portal: "photographer" } });
+  const login = await ctx.request.post(APP + "/api/auth/login", { headers: { origin: APP }, data: { email, password, portal: "photographer" } });
   check("login", login.ok());
+  // New accounts are sent to the 5-step setup (0036); these checks cover the panel behind it.
+  await sql`update photographers set onboarding_completed = true where user_id = ${me.id}`;
   await go("/photographer/dashboard");
   check("dashboard renders pending status + own name", (await page.textContent("main")).includes("Forms Studio") && (await page.textContent("main")).includes("Pending"));
   check("dashboard hides public profile link while pending", (await page.locator("a:has-text('View public profile')").count()) === 0);
@@ -76,9 +78,9 @@ try {
   await go("/photographer/profile");
   let form = page.locator("form").filter({ has: page.locator("input[name=businessName]") });
   await form.locator("input[name=phone]").fill("abc");
-  check("saveProfile: invalid phone rejected", /valid phone/i.test(await send(form)));
-  await form.locator("input[name=phone]").fill("+91 98765 43210");
-  await form.locator("input[name=whatsapp]").fill("+91 98765 43210");
+  check("saveProfile: invalid phone rejected", /10-digit mobile number/i.test(await send(form)));
+  await form.locator("input[name=phone]").fill("9876543210");
+  await form.locator("input[name=whatsapp]").fill("9876543210");
   await form.locator("select[name=stateId]").selectOption({ index: 1 });
   await form.locator("select[name=cityId]").selectOption({ index: 1 });
   await form.locator("input[name=modelId]:not([disabled])").first().check();
@@ -89,7 +91,7 @@ try {
   check("saveProfile: valid save", (await send(form)) === "Profile saved.");
   let row = await dbPh();
   check("saveProfile: persisted (phone, city, about, instagram, model, completeness)",
-    row.phone === "+91 98765 43210" && !!row.city_id && row.about === "Form test about." && row.instagram_url === "https://instagram.com/formtest"
+    row.phone === "9876543210" && !!row.city_id && row.about === "Form test about." && row.instagram_url === "https://instagram.com/formtest"
     && (await sql`select 1 from photographer_phones where photographer_id = ${row.id}`).length === 1 && row.is_profile_complete === true);
   check("saveProfile: status untouched (still pending)", row.status === "pending");
   await form.locator("input[name=modelId]:not([disabled])").first().uncheck();
@@ -123,7 +125,7 @@ try {
   };
   form = await addDialog("Basic");
   await fillNew(form, "3000", "3500", ["1 hour", "", "20 photos"]);
-  check("savePackage: offer > base rejected", /cannot be higher/i.test(await send(form)) && (await pkgs()).length === 0);
+  check("savePackage: offer > base rejected", /must be less than/i.test(await send(form)) && (await pkgs()).length === 0);
   await fillNew(form, "1500", "1500", []);
   check("savePackage: price below ₹1999 rejected", /at least/i.test(await send(form)) && (await pkgs()).length === 0);
   await fillNew(form, "6,999", "4,999", []);
@@ -175,7 +177,7 @@ try {
   const [{ status: otherStatus }] = await sql`select status from packages where id = ${otherPkg.id}`;
   check("other photographer's package untouched", otherStatus === "draft");
 
-  // ---- live package: edits apply immediately (0022); its only banner cannot be removed ----
+  // ---- live package: an edit sends it back to review; the only banner of a published package cannot be removed ----
   basic = (await pkgs())[0];
   await sql`update packages set status = 'published' where id = ${basic.id}`; // admin action (superuser)
   dlg = await editDialog("Basic");
@@ -183,7 +185,7 @@ try {
   await form.locator("input[name=basePrice]").fill("7000");
   await form.locator("input[name=offerPrice]").fill("5500");
   const editMsg = await send(form);
-  check("savePackage: editing a live package applies immediately (stays published)", soft(editMsg, "Package saved.") && (await pkgs())[0].status === "published", editMsg);
+  check("savePackage: editing a live package sends it back to review", soft(editMsg, "Package saved and sent for approval.") && (await pkgs())[0].status === "pending_review", editMsg);
   check("price edit stored (base 7000 / offer 5500, legacy price mirrors offer)", await pkgs().then(([k]) => k.base_price === "7000.00" && k.offer_price === "5500.00" && k.price === "5500.00"));
   await go("/photographer/services");
   check("panel shows offer price with struck-through base price", (await tier("Basic").locator("s:has-text('7,000')").count()) === 1 && (await tier("Basic").textContent()).includes("5,500"));
@@ -191,7 +193,8 @@ try {
   form = dlg.locator("form").filter({ has: page.locator("input[name=basePrice]") }).first();
   check("edit form prefilled with existing base/offer", (await form.locator("input[name=basePrice]").inputValue()) === "7000" && (await form.locator("input[name=offerPrice]").inputValue()) === "5500");
   await form.locator("input[name=offerPrice]").fill("8000");
-  check("edit: offer above base rejected, stored values unchanged", /cannot be higher/i.test(await send(form)) && await pkgs().then(([k]) => k.offer_price === "5500.00"));
+  check("edit: offer above base rejected, stored values unchanged", /must be less than/i.test(await send(form)) && await pkgs().then(([k]) => k.offer_price === "5500.00"));
+  await sql`update packages set status = 'published' where id = ${basic.id}`;
   dlg = await editDialog("Basic");
   const rmMsg = await send(actBtn(dlg, "Remove"));
   check("live package: removing its only banner is refused, package stays published", rmMsg !== "Image removed." && await pkgs().then(([k]) => k.imgs === 1 && k.status === "published"), rmMsg);
@@ -211,55 +214,60 @@ try {
   await send(actBtn(tier("Basic"), "Delete"));
   check("deletePackage: Basic deleted with its images", (await pkgs()).length === 0 && (await sql`select 1 from package_images where package_id = ${basic.id}`).length === 0);
 
-  // ---- portfolio ----
+  // ---- portfolio (0037: one per service, created when a package is saved) ----
+  // The portfolio is listed only while the service has a package (all were deleted above).
+  const [pfPkg] = await sql`insert into packages (photographer_id, service_id, level, name, base_price, offer_price) values (${row.id}, ${svcId}, 'basic', 'Basic', 3000, 2500) returning id`;
+  const [seg] = await sql`select * from portfolio_segments where photographer_id = ${row.id}`;
+  check("portfolio: one segment per service with a package", !!seg);
   await go("/photographer/portfolio");
-  form = page.locator("form").filter({ has: page.locator("input[name=name]") }).first();
-  await form.locator("input[name=name]").fill("Golden hour");
-  check("createSegment", (await send(form)) === "Segment created.");
-  await go("/photographer/portfolio");
-  const seg = (await sql`select * from portfolio_segments where photographer_id = ${row.id}`)[0];
-  check("createSegment: slug generated", seg?.slug === "golden-hour");
-  await go("/photographer/portfolio");
-  form = page.locator("section").first().locator("form").filter({ has: page.locator("input[name=id]") }).filter({ has: page.locator("input[name=name]") }).first();
-  await page.locator("section").first().locator("summary:has-text('Rename')").click();
-  await form.locator("input[name=name]").fill("Golden hour 2");
-  check("renameSegment", (await send(form)) === "Segment updated." && (await sql`select name from portfolio_segments where id = ${seg.id}`)[0].name === "Golden hour 2");
+  const videoForm = () => page.locator("form").filter({ has: page.locator(`input[name=id][value="${seg.id}"]`) }).filter({ has: page.locator("button:text-is('Save videos')") });
+  const videos = async () => (await sql`select video_urls from portfolio_segments where id = ${seg.id}`)[0].video_urls;
+  form = videoForm();
+  await form.locator("input:not([type=hidden])").first().fill("https://example.com/nope");
+  await form.evaluate((el) => el.setAttribute("novalidate", ""));
+  check("portfolio video: non-YouTube link rejected", /youtube/i.test(await send(form)) && (await videos()).length === 0);
+  await form.locator("input:not([type=hidden])").first().fill("https://youtu.be/dQw4w9WgXcQ");
+  await send(form);
+  check("portfolio video: YouTube link saved", (await videos()).length === 1);
   await sql`insert into portfolio_images (segment_id, image_url) values (${seg.id}, 'https://x.test/pi.jpg')`;
   await go("/photographer/portfolio");
   check("portfolio image listed as Pending review", (await page.textContent("main")).includes("Pending review"));
   check("no approve control in portfolio UI", (await page.locator("button:text-matches('approve|publish', 'i')").count()) === 0);
-  await send(actBtn(page.locator("section").first(), "✕"));
+  const imgDel = () => page.locator("section").first().locator("form", { has: page.locator(`button[type=submit]:text-is("✕")`) }).first(); // video rows also have a ✕
+  await send(imgDel());
   check("deletePortfolioImage", (await sql`select 1 from portfolio_images where segment_id = ${seg.id}`).length === 0);
   const [oSeg] = await sql`insert into portfolio_segments (photographer_id, name, slug) values (${otherPh.id}, 'O', 'o') returning id`;
   const [oImg] = await sql`insert into portfolio_images (segment_id, image_url) values (${oSeg.id}, 'https://x.test/o.jpg') returning id`;
   await sql`insert into portfolio_images (segment_id, image_url) values (${seg.id}, 'https://x.test/pi2.jpg')`;
   await go("/photographer/portfolio");
-  const del = actBtn(page.locator("section").first(), "✕");
+  const del = imgDel();
   await del.locator("input[name=id]").evaluate((el, v) => (el.value = v), oImg.id);
   check("tampered portfolio image id (other photographer) rejected", (await send(del)) === "Image not found." && (await sql`select 1 from portfolio_images where id = ${oImg.id}`).length === 1);
-  await go("/photographer/portfolio");
-  await send(actBtn(page.locator("section").first(), "Delete"));
-  check("deleteSegment (cascades images)", (await sql`select 1 from portfolio_segments where id = ${seg.id}`).length === 0);
 
   // ---- status restrictions through the forms ----
+  // (the portfolio fixture package stays until the video checks are done)
   for (const status of ["rejected", "inactive"]) {
     await setStatus(status);
     await go("/photographer/portfolio");
-    form = page.locator("form").filter({ has: page.locator("input[name=name]") }).first();
-    await form.locator("input[name=name]").fill("Blocked");
-    check(`${status}: createSegment blocked`, /not authorized/i.test(await send(form)) && (await sql`select 1 from portfolio_segments where photographer_id = ${row.id}`).length === 0);
+    if (await videoForm().count()) {
+      const before = (await videos()).join();
+      await videoForm().locator("input:not([type=hidden])").first().fill("https://youtu.be/9bZkp7q19f0");
+      const msg = await send(videoForm());
+      check(`${status}: portfolio video change blocked`, (await videos()).join() === before, msg);
+    }
     form = await addDialog("Standard");
-    await fillNew(form, "3000", "3000", ["x"]);
-    check(`${status}: savePackage create blocked`, /not authorized/i.test(await send(form)) && (await pkgs()).length === 0);
+    await fillNew(form, "3500", "3000", ["x"]);
+    check(`${status}: savePackage create blocked`, /not authorized/i.test(await send(form)) && (await pkgs()).every((k) => k.id === pfPkg.id));
     await go("/photographer/dashboard");
     check(`${status}: dashboard shows status, no public link`, (await page.textContent("main")).toLowerCase().includes(status) && (await page.locator("a:has-text('View public profile')").count()) === 0);
     const [{ id: phId }] = await sql`select id from photographers where user_id = ${me.id}`; // anon cannot read user_id
     const pub = await sql.begin(async (tx) => { await tx`set local role anon`; return tx`select 1 from photographers where id = ${phId}`; });
     check(`${status}: not visible to the public`, pub.length === 0);
   }
+  await sql`delete from packages where id = ${pfPkg.id}`;
   await setStatus("pending");
   form = await addDialog("Standard");
-  await fillNew(form, "3000", "3000", ["x"]);
+  await fillNew(form, "3500", "3000", ["x"]);
   await form.locator("button[type=submit]").click();
   check("pending: may create drafts (with banner)", (await poll(async () => (await pkgs()).filter((k) => k.level === "standard" && k.imgs === 1))).length === 1);
   const pubPk = await sql.begin(async (tx) => { await tx`set local role anon`; return tx`select 1 from packages where photographer_id = ${row.id}`; });
@@ -282,7 +290,7 @@ try {
   await pw.locator("input[name=confirm]").fill("New-Password-456");
   check("changePassword: success", (await send(pw)) === "Password changed.");
   password = "New-Password-456";
-  const relog = await (await fetch(APP + "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json", "x-forwarded-for": "10.8.8.8" }, body: JSON.stringify({ email, password, portal: "photographer" }) })).status;
+  const relog = await (await fetch(APP + "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json", "x-forwarded-for": "10.8.8.8", origin: APP }, body: JSON.stringify({ email, password, portal: "photographer" }) })).status;
   check("changePassword: new password logs in", relog === 200);
   await go("/photographer/settings");
   const em = page.locator("form").filter({ has: page.locator("input[name=email]") });

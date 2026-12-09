@@ -47,7 +47,7 @@ export function ImageUpload({ kind, targetId, remaining, label = "Add images", s
     setNotes(out);
     setBusy(false);
     if (input.current) input.current.value = "";
-    router.refresh();
+    if (out.some((n) => n.ok)) router.refresh(); // nothing stored = nothing to re-fetch
   }
 
   return (

@@ -31,3 +31,19 @@ npm run build && npm start
 
 ## Layout
 `src/{app,components,services,hooks,lib,types,database}`
+
+## Deployment: reverse proxy requirements
+
+- `TRUSTED_PROXY_HOPS`: the exact number of trusted proxies that append to `X-Forwarded-For` (one proxy = 1, CDN plus load balancer = 2). Unset, 0 or not a number trusts no forwarded header, and all visitors then share one per-IP rate limit.
+- Never set it higher than the real number: a client can then choose its own address and bypass the per-IP limit.
+- The app must not be reachable around those proxies.
+- The proxies must pass the public `Host` header through unchanged. Otherwise `/api/auth/*` and uploads answer 403.
+- Verify the hosting provider's behaviour before launch. `X-Real-IP` is not used.
+
+## Secrets in diagnostics
+
+Never print `.env*` files, even through a redaction filter. To see which variables are set, list names only: `grep -oE '^[A-Z0-9_]+=' .env.local`.
+
+## Operations
+
+Environment variables, build, deployment, health checks, logs, backup and recovery: `docs/OPERATIONS.md`.

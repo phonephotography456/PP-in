@@ -26,7 +26,6 @@ export const packageImages = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    index("package_images_package_id_idx").on(table.packageId),
     index("package_images_sort_order_idx").on(table.packageId, table.sortOrder),
     check("package_images_sort_order_non_negative", sql`sort_order >= 0`),
   ]

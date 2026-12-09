@@ -3,6 +3,8 @@ import { sql } from "drizzle-orm";
 import type { AuthError } from "@supabase/supabase-js";
 import { db } from "@/db";
 import { fail } from "@/lib/validate";
+import { log } from "@/lib/log";
+import { deadline } from "@/lib/deadline";
 
 /**
  * Code lifetime and resend cooldown shown to the user. Must match the Supabase Auth settings
@@ -16,9 +18,9 @@ export const sentInfo = () => ({ sentAt: Date.now(), expiresIn: OTP_EXPIRY_SECON
 
 /** Existing account for an email, or null. Reads auth.users through the server-only database connection. */
 export async function findAccount(email: string) {
-  const rows = await db.execute<{ confirmed: boolean; role: string | null }>(sql`
+  const rows = await deadline(db.execute<{ confirmed: boolean; role: string | null }>(sql`
     select email_confirmed_at is not null as confirmed, raw_app_meta_data->>'role' as role
-    from auth.users where lower(email) = ${email} and deleted_at is null limit 1`);
+    from auth.users where lower(email) = ${email} and deleted_at is null limit 1`), 5000, "account lookup");
   return Array.from(rows)[0] ?? null;
 }
 
@@ -44,7 +46,7 @@ export function wrongPortal(account: Awaited<ReturnType<typeof findAccount>>, po
 
 /** Logs a Supabase email failure server-side and turns it into a clear message for the user. */
 export function emailFailed(where: string, error: AuthError) {
-  console.error(`[auth/${where}] email not sent`, { status: error.status, code: error.code, message: error.message });
+  log.error(`[auth/${where}] email not sent`, error);
   if (error.status === 429 || error.code === "over_email_send_rate_limit") {
     return fail("Too many emails sent to this address. Please wait a minute and try again.", 429);
   }

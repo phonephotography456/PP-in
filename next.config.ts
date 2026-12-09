@@ -1,4 +1,29 @@
 import type { NextConfig } from "next";
+import { withSentryConfig } from "@sentry/nextjs/config";
+import { exposedSecrets } from "./src/lib/env";
+
+// Fail the build before a server secret is baked into the browser bundle. Names only, never values.
+const exposed = exposedSecrets(process.env);
+if (exposed.length) throw new Error(`Server secrets exposed to the browser: ${exposed.join(", ")}`);
+
+// Content Security Policy. Nonces need every page rendered per request, which Cache Components / PPR rules out, and
+// Next streams inline scripts, so script-src needs 'unsafe-inline'. Enforced now: only directives that cannot break a
+// page or a Tag Manager tag. The full resource policy is Report-Only until it has been checked against production.
+const r2Origin = process.env.R2_PUBLIC_URL ? new URL(process.env.R2_PUBLIC_URL).origin : "";
+// Browser error reports go straight to Sentry's ingest host, taken from the DSN.
+const sentryOrigin = process.env.NEXT_PUBLIC_SENTRY_DSN ? new URL(process.env.NEXT_PUBLIC_SENTRY_DSN).origin : "";
+const cspEnforced = ["object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'"];
+const cspReportOnly = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline' https://www.googletagmanager.com${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
+  "style-src 'self' 'unsafe-inline'",
+  `img-src 'self' data: blob: ${r2Origin} https://lh3.googleusercontent.com https://www.googletagmanager.com https://*.google-analytics.com`,
+  "font-src 'self'",
+  "connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com" + (sentryOrigin && ` ${sentryOrigin}`),
+  "frame-src https://www.youtube-nocookie.com https://www.googletagmanager.com",
+  ...cspEnforced,
+  "report-uri /api/csp-report",
+];
 
 const nextConfig: NextConfig = {
   /* config options here */
@@ -13,11 +38,14 @@ const nextConfig: NextConfig = {
   },
   // Public image base URL (not a secret: every image URL contains it), inlined so client components such as the photo
   // gallery can tell our own images apart and send them through the optimizer too. Credentials stay server-only.
-  env: { R2_PUBLIC_URL: process.env.R2_PUBLIC_URL ?? "" },
+  // GTM_ID is inlined too: pages revalidate at run time, where a build-only value would be missing.
+  env: { R2_PUBLIC_URL: process.env.R2_PUBLIC_URL ?? "", GTM_ID: process.env.GTM_ID ?? "" },
   async headers() {
     return [{
       source: "/:path*",
       headers: [
+        { key: "Content-Security-Policy", value: cspEnforced.join("; ") },
+        { key: "Content-Security-Policy-Report-Only", value: cspReportOnly.join("; ") },
         { key: "X-Content-Type-Options", value: "nosniff" },
         { key: "X-Frame-Options", value: "DENY" },
         { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -31,6 +59,8 @@ const nextConfig: NextConfig = {
   // Tailwind CSS (~10 KB gzipped) is inlined into the HTML: no render-blocking stylesheet request before first paint,
   // which is the main mobile LCP cost for first-time (search) visitors. Trade-off: CSS is not cached across pages.
   experimental: { inlineCss: true },
+  // Drop Sentry's debug logging and (browser-unused) tracing code from the bundles where the bundler can.
+  compiler: { define: { __SENTRY_DEBUG__: "false" } },
   cacheComponents: true,
   // Public pages: served from memory for up to an hour, dropped after a day. Admin/photographer writes
   // invalidate the "public" tag immediately, so the long lifetime never shows stale approved data.
@@ -46,4 +76,11 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default withSentryConfig(nextConfig, {
+  org: "phone-photography",
+  project: "pp-in",
+
+  // Only print logs for uploading source maps in CI
+  silent: !process.env.CI,
+  telemetry: false,
+});

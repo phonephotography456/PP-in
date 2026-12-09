@@ -56,7 +56,7 @@ try {
   fx.p1 = await pkg("basic", 3000);
   fx.p2 = await pkg("standard", 12000);
 
-  browser = await chromium.launch();
+  browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
   const anonCtx = await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": `10.7.${parseInt(tag, 36) % 250}.1` } });
   const ctx = await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": `10.7.${parseInt(tag, 36) % 250}.2` } });
   const anon = await anonCtx.newPage();
@@ -74,7 +74,7 @@ try {
   check("visitor is redirected away from /admin/blog", [302, 303, 307, 308].includes(anonAdmin.status()) && /\/login/.test(anonAdmin.headers().location ?? ""), String(anonAdmin.status()));
   const upAnon = await anonCtx.request.post(APP + "/api/admin/uploads", { headers: { origin: APP }, multipart: { file: { name: "a.png", mimeType: "image/png", buffer: Buffer.from("x") } } });
   check("visitor cannot upload CMS images", [401, 403].includes(upAnon.status()), String(upAnon.status()));
-  const login = await ctx.request.post(APP + "/api/auth/login", { data: { email: admin.email, password, portal: "admin" } });
+  const login = await ctx.request.post(APP + "/api/auth/login", { headers: { origin: APP }, data: { email: admin.email, password, portal: "admin" } });
   check("admin logs in", login.ok(), String(login.status()));
   const upAdmin = await ctx.request.post(APP + "/api/admin/uploads", { headers: { origin: APP }, multipart: { file: { name: "a.png", mimeType: "image/png", buffer: Buffer.from("x") } } });
   check("admin upload reaches the existing R2 route (415 bad image / 503 R2 not configured)", [415, 503].includes(upAdmin.status()), String(upAdmin.status()));

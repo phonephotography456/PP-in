@@ -1,5 +1,6 @@
 import "server-only";
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { log } from "@/lib/log";
 
 /** Cloudflare R2 over the S3 API. Credentials stay on the server; the public base URL is the only env var that changes for a custom domain. */
 const env = () => ({
@@ -45,7 +46,13 @@ export function keyFromUrl(url: string) {
   return KEY.test(key) ? key : null;
 }
 
+/** Last line of defence before the bucket is written to or deleted from: only key shapes the app generates. */
+function assertKey(key: string) {
+  if (!KEY.test(key)) throw new Error("Refusing unexpected object key");
+}
+
 export async function putImage(key: string, body: Buffer) {
+  assertKey(key);
   await s3().send(new PutObjectCommand({
     Bucket: env().bucket, Key: key, Body: body, ContentType: "image/webp", ContentLength: body.length,
     CacheControl: "public, max-age=31536000, immutable", // keys are unique per upload, never overwritten
@@ -53,6 +60,7 @@ export async function putImage(key: string, body: Buffer) {
 }
 
 export async function deleteKey(key: string) {
+  assertKey(key);
   await s3().send(new DeleteObjectCommand({ Bucket: env().bucket, Key: key }));
 }
 
@@ -75,6 +83,6 @@ export async function purgeAdminUrls(urls: string[]) {
 async function purgeKeys(keys: string[]) {
   if (!r2Configured()) return;
   await Promise.all(keys.map(async (key) => {
-    try { await deleteKey(key); } catch (e) { console.error("R2 cleanup failed", key, (e as Error).message); }
+    try { await deleteKey(key); } catch (e) { log.error("R2 cleanup failed", e, { key }); }
   }));
 }

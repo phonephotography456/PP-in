@@ -29,7 +29,6 @@ export const smartphoneModels = pgTable(
   },
   (table) => [
     uniqueIndex("smartphone_models_brand_slug_unique").on(table.brandId, table.slug),
-    index("smartphone_models_brand_id_idx").on(table.brandId),
     index("smartphone_models_status_idx").on(table.status),
   ]
 );

@@ -5,6 +5,24 @@ import { Field } from "@/components/PanelUI";
 type Opt = { id: string; name: string; active: boolean };
 type City = Opt & { stateId: string };
 
+/**
+ * A photographer's own location: pickers while none is saved yet, read-only once it is (then only an admin can change
+ * it; the DB guard enforces the same rule).
+ */
+export function PhotographerLocation({ states, cities, stateId, cityId, required = false }: {
+  states: Opt[]; cities: City[]; stateId: string | null; cityId: string | null; required?: boolean;
+}) {
+  if (!cityId) return <StateCity states={states} cities={cities} stateId={stateId} cityId={cityId} required={required} />;
+  const place = [cities.find((c) => c.id === cityId)?.name, states.find((s) => s.id === stateId)?.name].filter(Boolean).join(", ");
+  return (
+    <div className="sm:col-span-2">
+      <p className="label">State / City</p>
+      <p className="text-sm">{place}</p>
+      <p className="mt-1 text-xs text-muted">To change your location, contact us.</p>
+    </div>
+  );
+}
+
 /** State + dependent city selects. Inactive options appear only when already selected (history kept). */
 export function StateCity({ states, cities, stateId, cityId, required = false }: {
   states: Opt[]; cities: City[]; stateId: string | null; cityId: string | null; required?: boolean;

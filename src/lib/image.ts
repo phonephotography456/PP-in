@@ -8,6 +8,12 @@ const MAX_EDGE = 2400;
 
 export class ImageRejected extends Error {}
 
+/** JPEG, PNG or WebP signature. Checked first so no other libvips decoder (SVG, TIFF, GIF…) ever sees an upload. */
+const allowedSignature = (b: Buffer) =>
+  b.subarray(0, 3).toString("hex") === "ffd8ff" ||
+  b.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" ||
+  (b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP");
+
 /**
  * Validates by decoding the actual bytes (not the file name or MIME type), then re-encodes to WebP:
  * strips metadata/EXIF location, applies orientation, caps the size, and discards any payload hidden in the original.
@@ -15,6 +21,7 @@ export class ImageRejected extends Error {}
 export async function processImage(input: Buffer) {
   if (input.length === 0) throw new ImageRejected("The file is empty.");
   if (input.length > MAX_UPLOAD_BYTES) throw new ImageRejected("Image is larger than 5 MB.");
+  if (!allowedSignature(input)) throw new ImageRejected("Only JPEG, PNG and WebP images are allowed.");
   try {
     const src = sharp(input, { limitInputPixels: MAX_PIXELS, failOn: "error" });
     const meta = await src.metadata();

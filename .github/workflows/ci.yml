@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call: # reused by deploy.yml
+  schedule:
+    - cron: "17 3 * * 1" # weekly: new advisories against unchanged code
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Throwaway local Supabase on the runner; none of these are real secrets.
+  DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+  NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder
+  NEXT_PUBLIC_SITE_URL: http://localhost:3000
+  # Auth stays on: it owns auth.uid() and auth.users.
+  SUPABASE_EXCLUDE: studio,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,edge-runtime,logflare,vector,supavisor
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1
+        with:
+          version: 2.109.1
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run lint
+      # Applies supabase/migrations to an empty database.
+      - run: supabase start -x "$SUPABASE_EXCLUDE"
+      - name: Seed the admin user the pricing tests expect
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "insert into auth.users (id, email, raw_app_meta_data) values (gen_random_uuid(), 'ci-admin@test.invalid', '{\"role\":\"admin\"}')"
+      - run: npm test
+      - run: npm run build
+      - run: npx tsc --noEmit
+      - name: Security and health checks against the built app
+        run: |
+          npm start > server.log 2>&1 &
+          for _ in $(seq 30); do curl -fs http://localhost:3000/api/health && break; sleep 2; done
+          curl -fsS http://localhost:3000/api/health
+          SECURITY_DB=1 APP_URL=http://localhost:3000 SERVER_LOG=server.log node scripts/test-security.mjs
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      # Whole Git history. --redact keeps any finding's value out of the log.
+      - run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git /repo --redact --no-banner
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1
+        with:
+          version: 2.109.1
+      - run: supabase start -x "$SUPABASE_EXCLUDE"
+      - name: Build image
+        run: >
+          DOCKER_BUILDKIT=1 docker build --network=host --secret id=database_url,env=DATABASE_URL
+          --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY --build-arg NEXT_PUBLIC_SITE_URL
+          -t pp-app:ci .
+      - name: Container starts, passes its health check, and refuses to start without configuration
+        run: |
+          docker run -d --name app --network=host -e DATABASE_URL pp-app:ci
+          for _ in $(seq 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' app)" = healthy ] && break; sleep 3; done
+          docker inspect -f '{{.State.Health.Status}}' app | grep -qx healthy
+          curl -fsS http://localhost:3000/api/health
+          docker stop app
+          if timeout 30 docker run --rm pp-app:ci; then echo "started without DATABASE_URL"; exit 1; fi
+      - name: Scan image
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 pp-app:ci

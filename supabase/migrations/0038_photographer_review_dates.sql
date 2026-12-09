@@ -5,7 +5,11 @@ ALTER TABLE public.photographers ADD COLUMN IF NOT EXISTS approved_at timestampt
 
 -- Backfill before the trigger exists. Photographers from before the setup wizard submitted on registration.
 -- Earlier approval times were never recorded, so approved_at stays empty for them.
+-- The updated_at trigger is paused for this one statement so existing rows keep their real updated_at.
+-- (The migration runs in one transaction, so no other write can slip through while it is paused.)
+ALTER TABLE public.photographers DISABLE TRIGGER update_photographers_updated_at;
 UPDATE public.photographers SET submitted_at = created_at WHERE onboarding_completed AND submitted_at IS NULL;
+ALTER TABLE public.photographers ENABLE TRIGGER update_photographers_updated_at;
 
 -- Set by the database only, never taken from a client write (a photographer can update their own row under RLS):
 -- submitted_at = when setup was finished (onboarding_completed false -> true),

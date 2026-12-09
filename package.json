@@ -7,10 +7,12 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "node scripts/test-rls.mjs && node scripts/test-pricing.mjs && node scripts/test-database.mjs",
     "seed:dev": "node scripts/seed-dev.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1176.0",
+    "@sentry/nextjs": "^11.24.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.2",
     "@tiptap/core": "^3.35.1",

@@ -46,7 +46,6 @@ export const photographers = pgTable(
   (table) => [
     uniqueIndex("photographers_user_id_unique").on(table.userId),
     uniqueIndex("photographers_slug_unique").on(table.slug),
-    index("photographers_status_idx").on(table.status),
     index("photographers_state_id_idx").on(table.stateId),
     index("photographers_city_id_idx").on(table.cityId),
   ]

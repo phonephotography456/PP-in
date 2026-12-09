@@ -1,0 +1,35 @@
+# Release gate: manual, from main only, full CI first, then the chosen GitHub environment's approval rules.
+# The hosting provider is not decided, so the last step fails on purpose instead of pretending to deploy.
+# What to configure: docs/OPERATIONS.md, "Deployment".
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [staging, production]
+        default: staging
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Deploy target not configured
+        run: |
+          echo "::error::No hosting provider is configured. Nothing was deployed (OPS-005)."
+          exit 1

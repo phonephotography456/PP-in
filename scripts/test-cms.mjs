@@ -1,5 +1,5 @@
 // Phase 10 CMS checks without a running app:
-//  1. Rich-text whitelist (sanitizeDoc), Markdown paste conversion and paste detection (src/lib/rich-text.ts).
+//  1. Rich-text whitelist (sanitizeDoc), Markdown paste conversion and paste detection (src/lib/rich-text.ts, rich-paste.ts).
 //  2. Reserved landing slugs cover every top-level app route.
 //  3. Database rules for blog_posts / landing_pages as anon, customer and admin: RLS, grants, slug rules,
 //     filter integrity triggers, master-data delete protection. One transaction, always rolled back.
@@ -15,7 +15,7 @@ const check = (name, ok, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  
 // ---------- 1. Rich text ----------
 const R2 = "https://img.example.test";
 process.env.R2_PUBLIC_URL = R2;
-const rt = await import("../src/lib/rich-text.ts");
+const rt = { ...(await import("../src/lib/rich-text.ts")), ...(await import("../src/lib/rich-paste.ts")) };
 const IMG = `${R2}/banners/11111111-1111-1111-1111-111111111111.webp`;
 
 const dirty = {
@@ -89,7 +89,7 @@ check("paste: HTML wrapper without structure falls back to Markdown", rt.pasteAs
 const resolveSrc = fs.readFileSync("src/lib/resolve.ts", "utf8");
 const reserved = new Set([...resolveSrc.match(/RESERVED_SLUGS = new Set\(\[([\s\S]*?)\]\)/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]));
 const top = [...fs.readdirSync("src/app"), ...fs.readdirSync("src/app/(site)")]
-  .filter((n) => !n.startsWith("(") && !n.startsWith("[") && !n.startsWith("_") && !/\.(css|ico)$/.test(n) && !/^(layout|page|not-found|error|loading|globals)\./.test(n))
+  .filter((n) => !n.startsWith("(") && !n.startsWith("[") && !n.startsWith("_") && !/\.(css|ico)$/.test(n) && !/^(layout|page|not-found|error|global-error|loading|globals)./.test(n))
   .map((n) => n.replace(/\.(tsx?|js)$/, "").replace(/\.(png|txt|xml)$/, ""));
 const missing = [...new Set(top)].filter((n) => !reserved.has(n));
 check("reserved slugs cover every top-level route", missing.length === 0, missing.join(", "));

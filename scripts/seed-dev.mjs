@@ -236,8 +236,8 @@ for (const [pi, p] of PH.entries()) {
     await sql`insert into photographer_services (photographer_id, service_id) values (${r.id}, ${svcId[s]}) on conflict do nothing`;
     const statuses = p.pkgStatus?.[s] ?? ["published", "published", "published"];
     for (const [li, level] of ["basic", "standard", "premium"].entries()) {
-      const base = Math.round((PRICES[s][li] * p.f) / 100) * 100;
-      const offer = (pi + si2 + li) % 3 === 0 ? base : Math.round((base * 0.88) / 100) * 100; // some packages have no discount
+      const base = Math.max(1999, Math.round((PRICES[s][li] * p.f) / 100) * 100); // 1999: packages_*_price_min (0022)
+      const offer = (pi + si2 + li) % 3 === 0 ? base : Math.max(1999, Math.round((base * 0.88) / 100) * 100); // some packages have no discount
       const t = TIER[level];
       const svcName = SERVICES.find(([n]) => slugify(n) === s)[0];
       const inclusions = [`${t.hours} hours of coverage`, `${t.shots}+ edited photos`, "Shot on flagship smartphones", level === "basic" ? "Online gallery" : "Online gallery and download link", ...(level === "premium" ? ["Second shooter", "Same-week highlights reel"] : [])].join("\n");

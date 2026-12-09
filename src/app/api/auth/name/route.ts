@@ -1,6 +1,7 @@
 import { roleOf } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { body, fail, str } from "@/lib/validate";
+import { log } from "@/lib/log";
 
 /** Saves "What should we call you?" for a signed-in user (first Google sign-up). Stored on the account's profile data. */
 export async function POST(req: Request) {
@@ -13,7 +14,7 @@ export async function POST(req: Request) {
 
   const { error } = await supabase.auth.updateUser({ data: { full_name: name, name_confirmed: true } });
   if (error) {
-    console.error("[auth/name] update failed", { status: error.status, code: error.code, message: error.message });
+    log.error("[auth/name] update failed", error);
     return fail("Could not save your name. Please try again.", 502);
   }
   return Response.json({ ok: true, name });

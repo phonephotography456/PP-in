@@ -8,7 +8,7 @@ import { FieldError, PanelForm } from "@/components/PanelForm";
 import { PanelPrice } from "@/components/PanelPrice";
 import { Field, RequiredMark } from "@/components/PanelUI";
 import { Photo } from "@/components/Photo";
-import { StateCity } from "@/components/StateCity";
+import { PhotographerLocation } from "@/components/StateCity";
 import { LEVELS, MAX_SMARTPHONES, getProfileData, getServicesData } from "@/lib/photographer";
 import { CheckboxLimit } from "@/components/CheckboxLimit";
 import { INSTAGRAM_INPUT, PHONE_INPUT } from "@/lib/validate";
@@ -92,7 +92,7 @@ function StepBasics({ p, states, cities }: Pick<Profile, "p" | "states" | "citie
         </Field>
         <Field label="Phone"><input name="phone" {...PHONE_INPUT} required className="input" defaultValue={p.phone ?? ""} /></Field>
         <Field label="WhatsApp"><input name="whatsapp" {...PHONE_INPUT} required className="input" defaultValue={p.whatsapp ?? ""} /></Field>
-        <StateCity states={states} cities={cities} stateId={p.stateId} cityId={p.cityId} required />
+        <PhotographerLocation states={states} cities={cities} stateId={p.stateId} cityId={p.cityId} required />
       </PanelForm>
     </Card>
   );

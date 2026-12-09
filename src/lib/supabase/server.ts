@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { connection } from "next/server";
+import { authFetch } from "@/lib/deadline";
 
 /** Cookie-bound Supabase client for Server Components, Route Handlers and layouts. */
 export async function createClient() {
@@ -12,6 +13,7 @@ export async function createClient() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      global: { fetch: authFetch },
       cookies: {
         getAll: () => cookieStore.getAll(),
         setAll(list) {

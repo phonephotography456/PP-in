@@ -30,14 +30,15 @@ export async function findService(tx: Tx, slug: string) {
  * With two segments the second is a city of the state when one matches, otherwise a service.
  */
 export async function findListing(tx: Tx, state: string, second?: string, third?: string) {
-  let loc = await findLocation(tx, state, second && third ? second : undefined);
+  let citySlug = third ? second : undefined;
+  let loc = await findLocation(tx, state, citySlug);
   if (!loc) return null;
-  let citySlug = second && third ? second : undefined;
   let serviceSlug = third;
   if (second && !third) {
-    const asCity = await findLocation(tx, state, second);
-    if (asCity) {
-      loc = asCity;
+    // The state's cities are already loaded: no second lookup to tell a city from a service.
+    const city = loc.cities.find((c) => c.slug === second);
+    if (city) {
+      loc = { ...loc, city };
       citySlug = second;
     } else serviceSlug = second;
   }
@@ -57,7 +58,7 @@ export async function profileRouteExists(tx: Tx, slug: string) {
  * the page could never be reached. scripts/test-cms.mjs checks this list against the folders in src/app.
  */
 export const RESERVED_SLUGS = new Set([
-  "about-us", "admin", "api", "apple-icon", "blog", "contact-us", "earn", "favicon", "locations", "login", "og-default",
+  "about-us", "admin", "api", "apple-icon", "auth", "blog", "contact-us", "earn", "favicon", "llms", "locations", "login", "og-default",
   "photographer", "photographers", "privacy-policy", "reviewer", "robots", "search", "services", "sitemap", "terms-and-conditions",
 ]);
 

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "mcp": {
+    "code-review-graph": {
+      "type": "local",
+      "command": [
+        "uvx",
+        "code-review-graph",
+        "serve",
+        "--repo",
+        "C:\\Users\\shubi\\OneDrive\\Desktop\\PhonePhotography"
+      ]
+    }
+  },
+  "snapshot": false
+}

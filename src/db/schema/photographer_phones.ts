@@ -26,7 +26,6 @@ export const photographerPhones = pgTable(
       table.photographerId,
       table.modelId
     ),
-    index("photographer_phones_photographer_id_idx").on(table.photographerId),
     index("photographer_phones_model_id_idx").on(table.modelId),
   ]
 );

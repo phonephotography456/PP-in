@@ -25,13 +25,29 @@ export async function generateMetadata(): Promise<Metadata> {
   return faviconUrl ? { ...baseMetadata, icons: { icon: faviconUrl, apple: faviconUrl } } : baseMetadata;
 }
 
+// Set only in the production build, so development, tests and staging never report to the live container.
+const GTM_ID = /^GTM-[A-Z0-9]+$/.test(process.env.GTM_ID ?? "") ? process.env.GTM_ID : undefined;
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en-IN"
       className={`${inter.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        {/* Google Tag Manager (placed immediately after <head>, on every page once) */}
+        {GTM_ID && (
+          <>
+            <script async src={`https://www.googletagmanager.com/gtm.js?id=${GTM_ID}`}></script>
+            <script
+              dangerouslySetInnerHTML={{
+                __html: `window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date());`,
+              }}
+            ></script>
+          </>
+        )}
+        {children}
+      </body>
     </html>
   );
 }

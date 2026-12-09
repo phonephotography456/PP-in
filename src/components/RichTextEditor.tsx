@@ -4,7 +4,7 @@ import { EditorContent, Node, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { TableKit } from "@tiptap/extension-table";
 import TextAlign from "@tiptap/extension-text-align";
-import { markdownToHtml, pasteAsMarkdown } from "@/lib/rich-text";
+import { markdownToHtml, pasteAsMarkdown } from "@/lib/rich-paste";
 import { IMAGE_TYPES } from "./ImageUpload";
 import { uploadAdminImage } from "./AdminForm";
 

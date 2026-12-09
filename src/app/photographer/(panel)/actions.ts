@@ -89,6 +89,14 @@ const instagramUrl = (fd: FormData) => {
 };
 
 // ---------- Profile ----------
+/**
+ * A photographer sets their state / city once: while no city is saved, `choose` validates the form's choice;
+ * after that the saved location is kept as is (nothing to write) and only an admin can change it. The DB guard
+ * (guard_photographer_privileged_columns) enforces the same rule.
+ */
+const lockedOr = async (cur: { cityId: string | null }, choose: () => Promise<{ stateId: string | null; cityId: string | null }>) =>
+  cur.cityId ? {} : choose();
+
 /** State/city from the form, validated (inactive ones only if already saved). `required` = both must be chosen. */
 async function checkLocation(tx: PanelTx, cur: { stateId: string | null; cityId: string | null }, fd: FormData, required = false) {
   const stateId = isUuid(fd.get("stateId")) ? (fd.get("stateId") as string) : null;
@@ -133,12 +141,13 @@ export async function saveProfile(_: Result, fd: FormData) {
   return run(async (tx, me) => {
     const [cur] = await tx.select().from(photographers).where(eq(photographers.id, me.id));
     if (!cur) reject("Profile not found.");
-    const { values: { models, ...next }, error } = await collect({
+    const { values: { models, location, ...next }, error } = await collect({
       businessName: () => str(fd.get("businessName"), 150) || reject("Name is required.", "businessName"),
       phone: () => phone(fd, "phone", "Phone"),
       whatsapp: () => phone(fd, "whatsapp", "WhatsApp"),
       email: () => emailOf(fd.get("email")) || null,
       about: () => str(fd.get("about"), 4000) || null,
+      location: () => lockedOr(cur, () => checkLocation(tx, cur, fd)),
       models: () => syncModels(tx, me, fd),
       instagramUrl: () => instagramUrl(fd),
       youtubeUrl: () => socialUrl(fd, "youtubeUrl", "YouTube"),
@@ -149,10 +158,9 @@ export async function saveProfile(_: Result, fd: FormData) {
       tx.select({ n: count() }).from(photographerServices).where(eq(photographerServices.photographerId, me.id)),
       tx.select({ n: count() }).from(packages).where(eq(packages.photographerId, me.id)),
     ]);
-    const done = completion({ ...cur, ...next }, { models: ph.n, services: svc.n, packages: pk.n });
+    const done = completion({ ...cur, ...next, ...location }, { models: ph.n, services: svc.n, packages: pk.n });
     // status / user_id are not touched here; guard_photographer_privileged_columns also blocks them in the DB.
-    // State / city are not saved here: after setup only an admin changes them (DB guard enforces it too).
-    await tx.update(photographers).set({ ...next, isProfileComplete: done.core }).where(eq(photographers.id, me.id));
+    await tx.update(photographers).set({ ...next, ...location, isProfileComplete: done.core }).where(eq(photographers.id, me.id));
     return error ? failed(error) : "Profile saved.";
   });
 }
@@ -171,7 +179,7 @@ export async function saveSetupBasics(_: Result, fd: FormData) {
       businessName: () => str(fd.get("businessName"), 150) || reject("Name is required.", "businessName"),
       phone: () => phone(fd, "phone", "Phone", true),
       whatsapp: () => phone(fd, "whatsapp", "WhatsApp", true),
-      location: () => checkLocation(tx, cur, fd, true),
+      location: () => lockedOr(cur, () => checkLocation(tx, cur, fd, true)),
     });
     const next = { ...rest, ...location };
     if (Object.keys(next).length) await tx.update(photographers).set(next).where(eq(photographers.id, me.id));

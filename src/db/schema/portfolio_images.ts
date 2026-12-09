@@ -28,8 +28,6 @@ export const portfolioImages = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    index("portfolio_images_segment_id_idx").on(table.segmentId),
-    index("portfolio_images_status_idx").on(table.status),
     index("portfolio_images_sort_order_idx").on(table.segmentId, table.sortOrder),
     check("portfolio_images_sort_order_non_negative", sql`sort_order >= 0`),
   ]

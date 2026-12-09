@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { log } from "@/lib/log";
 
 const LOGIN: Record<string, string> = { photographer: "/photographer/login", customer: "/reviewer/login" };
 
@@ -23,7 +24,7 @@ export async function GET(req: Request) {
     options: { redirectTo: callback.toString(), skipBrowserRedirect: true, queryParams: { prompt: "select_account" } },
   });
   if (error || !data.url) {
-    console.error("[auth/google] could not start Google sign-in", { status: error?.status, code: error?.code, message: error?.message });
+    log.error("[auth/google] could not start Google sign-in", error ?? undefined);
     const back = new URL(LOGIN[portal], url.origin);
     back.searchParams.set("error", "Google sign-in is not available right now. Please use email and password.");
     return NextResponse.redirect(back);

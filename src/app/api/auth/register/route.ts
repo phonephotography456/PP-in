@@ -2,12 +2,13 @@ import { createClient } from "@/lib/supabase/server";
 import { emailFailed, findAccount, sentInfo } from "@/lib/auth-email";
 import { limited } from "@/lib/rate-limit";
 import { body, email, fail, passwordOk, phone10, str } from "@/lib/validate";
+import { guarded } from "@/lib/unavailable";
 
 const LABEL: Record<string, string> = { photographer: "a photographer", customer: "a customer", admin: "an admin" };
 
 // Public registration. role: "photographer" | "customer" only; anything else is a customer.
 // The role is stamped into app_metadata by the assign_default_role DB trigger.
-export async function POST(req: Request) {
+export const POST = guarded(async (req) => {
   const b = await body(req);
   const addr = email(b.email);
   const photographer = b.role === "photographer";
@@ -48,4 +49,4 @@ export async function POST(req: Request) {
   });
   if (error) return emailFailed("register", error);
   return Response.json({ ok: true, message: `We sent a 6-digit code to ${addr}.`, ...sentInfo() });
-}
+});

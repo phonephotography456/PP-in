@@ -1,6 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { withAnon } from "@/db/with-anon";
+import { sameOrigin } from "@/lib/csrf";
+import { authFetch } from "@/lib/deadline";
 import { RESERVED_SLUGS, blogRouteExists, findListing, findService, landingRouteExists, profileRouteExists } from "@/lib/resolve";
 
 type Role = "customer" | "photographer" | "admin";
@@ -39,6 +41,12 @@ async function publicRouteExists(pathname: string) {
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  // Auth route handlers: refuse cross-site writes (login CSRF, forced logout, mail triggering). The upload routes run the
+  // same check themselves and stay outside the matcher so their bodies are not buffered here.
+  if (pathname.startsWith("/api/")) {
+    if (["GET", "HEAD", "OPTIONS"].includes(request.method) || sameOrigin(request.headers)) return NextResponse.next();
+    return NextResponse.json({ error: "Cross-site request blocked." }, { status: 403 });
+  }
   // A photographer has a single page. Old per-service URLs (/photographers/p/<slug>/<service>) redirect to it.
   const old = pathname.match(/^\/photographers\/p\/([^/]+)\/([^/]+)\/?$/);
   if (old) return NextResponse.redirect(new URL(`/photographers/p/${old[1]}?service=${old[2]}`, request.url), 308);
@@ -53,6 +61,7 @@ export async function proxy(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      global: { fetch: authFetch },
       cookies: {
         getAll: () => request.cookies.getAll(),
         setAll(list) {
@@ -78,5 +87,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/photographer/:path*", "/reviewer/:path*", "/services/:path*", "/photographers/:path*", "/blog/:path*", "/:slug"],
+  matcher: ["/api/auth/:path*", "/admin/:path*", "/photographer/:path*", "/reviewer/:path*", "/services/:path*", "/photographers/:path*", "/blog/:path*", "/:slug"],
 };

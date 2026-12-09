@@ -54,9 +54,7 @@ export const packages = pgTable(
       table.serviceId,
       table.level
     ),
-    index("packages_photographer_id_idx").on(table.photographerId),
     index("packages_service_id_idx").on(table.serviceId),
-    index("packages_status_idx").on(table.status),
     index("packages_level_idx").on(table.level),
     index("packages_offer_price_idx").on(table.offerPrice),
     check("packages_price_positive", sql`price > 0`),

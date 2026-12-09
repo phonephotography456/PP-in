@@ -3,6 +3,7 @@ import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { ROLE_HOME, roleOf, type Role } from "@/lib/auth";
 import { claimPhotographerRole, ensurePhotographerProfile, hasCustomerActivity } from "@/lib/photographer-profile";
+import { log } from "@/lib/log";
 
 const LOGIN: Record<string, string> = { photographer: "/photographer/login", customer: "/reviewer/login" };
 const NAME: Record<Role, string> = { photographer: "photographer", customer: "user", admin: "admin" };
@@ -29,7 +30,7 @@ export async function GET(req: Request) {
   const supabase = await createClient();
   const { data, error } = await supabase.auth.exchangeCodeForSession(code);
   if (error || !data.user) {
-    console.error("[auth/callback] code exchange failed", { status: error?.status, code: error?.code, message: error?.message });
+    log.error("[auth/callback] code exchange failed", error ?? undefined);
     return fail("Google sign-in failed. Please try again.");
   }
 
