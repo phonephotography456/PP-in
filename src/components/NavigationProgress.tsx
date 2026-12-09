@@ -11,7 +11,8 @@ const SAFETY_MS = 15000; // never stay stuck if a navigation fails
  *  - the moment a link to another page is clicked, a skeleton of the destination covers the page (below the header), so
  *    the visitor is "already there" while the real page is fetched (Next.js has no router events and cannot show its own
  *    loading.tsx before the route is known, hence the capture-phase click listener);
- *  - a thin red bar runs at the top from the click until the destination's content has arrived (no skeleton visible);
+ *  - the cover goes as soon as the destination page has rendered (its own skeletons take over, each section filling in as
+ *    it loads); a thin red bar runs at the top from the click until no skeleton is visible any more;
  *  - filter forms and same-page query changes get the bar only, because their results area has its own skeleton.
  */
 export function NavigationProgress() {
@@ -74,6 +75,13 @@ export function NavigationProgress() {
       document.removeEventListener("submit", onSubmit, true);
     };
   }, []);
+
+  // The new URL means the destination page has been rendered up to its own skeletons (loading.tsx / Suspense), which are
+  // more accurate than our generic cover: drop the cover now, so the filters, heading etc. show as soon as they are
+  // ready. Only the bar keeps running, until the page has no skeleton left.
+  useEffect(() => {
+    if (busy.current && url !== last.current) setCover(false);
+  }, [url]);
 
   // Latest URL for the poller above (it is created once, so it cannot close over `url`).
   const urlNow = useRef(url);
