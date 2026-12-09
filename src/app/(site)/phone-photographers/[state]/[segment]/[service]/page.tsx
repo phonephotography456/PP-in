@@ -9,8 +9,8 @@ export const generateStaticParams = () => staticParams((d) => d.cityServices.map
   return { state, segment, service };
 }), { state: "_", segment: "_", service: "_" });
 
-export const generateMetadata = ({ params, searchParams }: PageProps<"/photographers/[state]/[segment]/[service]">) => listingMetadata(params, searchParams);
+export const generateMetadata = ({ params, searchParams }: PageProps<"/phone-photographers/[state]/[segment]/[service]">) => listingMetadata(params, searchParams);
 
-export default function CityServicePage({ params, searchParams }: PageProps<"/photographers/[state]/[segment]/[service]">) {
+export default function CityServicePage({ params, searchParams }: PageProps<"/phone-photographers/[state]/[segment]/[service]">) {
   return <PhotographerListingPage params={params} searchParams={searchParams} />;
 }

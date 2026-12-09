@@ -110,7 +110,7 @@ try {
   answer = true;
   await submit(detail(), "Approve");
   check("approve photographer also publishes the submitted package", await until(async () => (await me()).status === "approved" && (await pkg()).status === "published"));
-  check("approved profile is public", (await fetch(`${APP}/photographers/p/${slug}`)).status === 200);
+  check("approved profile is public", (await fetch(`${APP}/phone-photographers/p/${slug}`)).status === 200);
   await go(ad, view);
   await detail().locator("input[name=name]").fill(`${T} Renamed`);
   await submit(detail(), "Save details");
@@ -118,7 +118,7 @@ try {
   await go(ad, view);
   await submit(detail(), "Deactivate");
   check("deactivate (confirmed)", /Deactivate\?/.test(seen) && await until(async () => (await me()).status === "inactive"), seen);
-  check("deactivated profile is not public", await until(async () => (await fetch(`${APP}/photographers/p/${slug}`)).status === 404));
+  check("deactivated profile is not public", await until(async () => (await fetch(`${APP}/phone-photographers/p/${slug}`)).status === 404));
   await go(ad, view);
   await submit(detail(), "Reactivate");
   check("reactivate", await until(async () => (await me()).status === "approved"));

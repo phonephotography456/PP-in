@@ -43,4 +43,4 @@ export function youtubeId(input: string | null | undefined): string | null {
 export const youtubeWatchUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 
 /** A photographer has one page; ?service= picks which of their services it shows. */
-export const serviceHref = (photographerSlug: string, serviceSlug: string) => `/photographers/p/${photographerSlug}?service=${serviceSlug}`;
+export const serviceHref = (photographerSlug: string, serviceSlug: string) => `/phone-photographers/p/${photographerSlug}?service=${serviceSlug}`;

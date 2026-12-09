@@ -29,7 +29,7 @@ Source of truth: [PhonePhotography_Project_Blueprint.md](PhonePhotography_Projec
 
 ## 3. Frozen scope
 
-Three components: public website, photographer panel (5 sections), admin panel (exactly 7 pages; Reviews = tab inside Photographers). Out of scope per blueprint §15. Package cards always link to `/photographers/p/{slug}/{service}`; no package detail routes.
+Three components: public website, photographer panel (5 sections), admin panel (exactly 7 pages; Reviews = tab inside Photographers). Out of scope per blueprint §15. Package cards always link to `/phone-photographers/p/{slug}/{service}`; no package detail routes.
 
 ## 4. User stories & acceptance criteria (summary)
 
@@ -67,7 +67,7 @@ Three components: public website, photographer panel (5 sections), admin panel (
 **Present (front end, mock data `src/lib/mock.ts`):** homepage, search, photographers list, photographer profile and service pages, services listing, about, contact, privacy, terms, locations, earn; photographer panel (dashboard, profile, services, portfolio, settings); admin (dashboard, photographers, master-data, locations, packages, portfolio, homepage). Admin = 7 pages, as required.
 
 **Missing vs blueprint §3.3:**
-- State, state+service, city, city+service listing routes (`/photographers/{state}/…`).
+- State, state+service, city, city+service listing routes (`/phone-photographers/{state}/…`).
 - `/photographer/register`, `/photographer/login`, `/photographer/forgot-password`; reviewer sign-in/register.
 - Custom 404 (`src/app/not-found.tsx` absent).
 - Admin Reviews tab inside Photographers (`admin/photographers` mentions reviews; verify tab + approve/reject in Phase 7).

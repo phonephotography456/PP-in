@@ -1,5 +1,6 @@
 import { pgTable, uuid, varchar, text, jsonb, boolean, timestamp } from "drizzle-orm/pg-core";
 import { contentStatusEnum } from "./enums";
+import { teamMembers } from "./team_members";
 
 export const blogPosts = pgTable("blog_posts", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -10,6 +11,8 @@ export const blogPosts = pgTable("blog_posts", {
   content: jsonb("content").notNull(),
   seoTitle: varchar("seo_title", { length: 200 }),
   metaDescription: varchar("meta_description", { length: 300 }),
+  authorId: uuid("author_id").references(() => teamMembers.id, { onDelete: "set null" }),
+  reviewerId: uuid("reviewer_id").references(() => teamMembers.id, { onDelete: "set null" }),
   isIndexable: boolean("is_indexable").default(true).notNull(),
   status: contentStatusEnum("status").default("draft").notNull(),
   publishedAt: timestamp("published_at", { withTimezone: true }),

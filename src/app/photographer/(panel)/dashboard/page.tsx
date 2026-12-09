@@ -19,7 +19,7 @@ export default async function Dashboard() {
       <PageTitle
         title={`Welcome, ${p.businessName}`}
         sub="Here is how your profile is doing."
-        action={p.status === "approved" ? <Link href={`/photographers/p/${p.slug}`} className="btn-outline">View public profile</Link> : undefined}
+        action={p.status === "approved" ? <Link href={`/phone-photographers/p/${p.slug}`} className="btn-outline">View public profile</Link> : undefined}
       />
 
       <div className="grid gap-4 sm:grid-cols-3">

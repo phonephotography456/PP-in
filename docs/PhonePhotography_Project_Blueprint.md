@@ -70,14 +70,14 @@ PhonePhotography.in is a focused marketplace and directory for photographers who
 |---|---|---|
 | Homepage | / | Main discovery and search page. |
 | Search results | /search | Results filtered by service, location, smartphone and price. |
-| All photographers | /photographers | Browse approved photographer profiles. |
-| State listing | /photographers/{state-slug} | Photographers/packages in a state. |
-| State + service listing | /photographers/{state-slug}/{service-slug} | Service discovery within a state. |
-| City listing | /photographers/{state-slug}/{city-slug} | Photographers/packages in a city. |
-| City + service listing | /photographers/{state-slug}/{city-slug}/{service-slug} | Service discovery within a city. |
+| All photographers | /phone-photographers | Browse approved photographer profiles. |
+| State listing | /phone-photographers/{state-slug} | Photographers/packages in a state. |
+| State + service listing | /phone-photographers/{state-slug}/{service-slug} | Service discovery within a state. |
+| City listing | /phone-photographers/{state-slug}/{city-slug} | Photographers/packages in a city. |
+| City + service listing | /phone-photographers/{state-slug}/{city-slug}/{service-slug} | Service discovery within a city. |
 | Service listing | /services/{service-slug} | Browse photographers/packages for a service. |
-| Photographer profile | /photographers/p/{photographer-slug} | Photographer identity, contact, services and general portfolio. |
-| Photographer service page | /photographers/p/{photographer-slug}/{service-slug} | Selected service details, all package tiers and service portfolio. |
+| Photographer profile | /phone-photographers/p/{photographer-slug} | Photographer identity, contact, services and general portfolio. |
+| Photographer service page | /phone-photographers/p/{photographer-slug}/{service-slug} | Selected service details, all package tiers and service portfolio. |
 | Photographer registration | /photographer/register | New photographer registration. |
 | Photographer login | /photographer/login | Photographer sign-in. |
 | Forgot password | /photographer/forgot-password | Password recovery. |
@@ -104,7 +104,7 @@ These are database-driven page templates, not manually created pages. Create and
 
 **This rule applies everywhere on the public website:** clicking any Basic, Standard or Premium package card must open that photographer's dedicated page for the relevant service.
 
-**Example destination:** /photographers/p/sagar-neel-photography-bengaluru/pre-wedding
+**Example destination:** /phone-photographers/p/sagar-neel-photography-bengaluru/pre-wedding
 
 - The destination service page displays the Basic, Standard and Premium packages for that photographer and that selected service.
 - The destination is the same regardless of which package tier card the visitor clicked.

@@ -292,7 +292,7 @@ const FEATURED = [["mumbai-moments", 0, true], ["bengaluru-lens", 1, true], ["de
 for (const [key, sort, active] of FEATURED) {
   const p = PH.find((x) => x.key === key);
   const title = `${p.name} (Demo)`;
-  const img = `/seed/ph-${key}-banner.webp`, link = `/photographers/p/demo-${key}`;
+  const img = `/seed/ph-${key}-banner.webp`, link = `/phone-photographers/p/demo-${key}`;
   const [ex] = await sql`select id from homepage_featured_items where photographer_id = ${phId[key]}`;
   if (ex) await sql`update homepage_featured_items set title = ${title}, description = ${p.about}, image_url = ${img}, link_url = ${link}, sort_order = ${sort}, is_active = ${active} where id = ${ex.id}`;
   else await sql`insert into homepage_featured_items (photographer_id, title, description, image_url, link_url, sort_order, is_active) values (${phId[key]}, ${title}, ${p.about}, ${img}, ${link}, ${sort}, ${active})`;

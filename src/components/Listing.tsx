@@ -85,7 +85,7 @@ export async function PackageResults({ searchParams, basePath = "/search", force
   );
 }
 
-/** Paginated photographer grid for the /photographers/... listing pages. */
+/** Paginated photographer grid for the /phone-photographers/... listing pages. */
 export async function PhotographerResults({ filters, searchParams, basePath }: { filters: { state?: string; city?: string; service?: string }; searchParams: SP; basePath: string }) {
   const { page } = await readFilters(searchParams);
   const { items, total } = await listPhotographers(filters, page);

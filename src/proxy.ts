@@ -50,7 +50,7 @@ async function lookupRoute(pathname: string) {
     if (seg.length === 1 && !root.includes(".") && !RESERVED_SLUGS.has(root)) return await withAnon((tx) => landingRouteExists(tx, root));
     if (root === "blog" && a) return !b && (await withAnon((tx) => blogRouteExists(tx, a)));
     if (root === "services" && a && !b) return !!(await withAnon((tx) => findService(tx, a)));
-    if (root !== "photographers" || !a) return true;
+    if (root !== "phone-photographers" || !a) return true;
     if (a === "p") return !b || !!c ? false : await withAnon((tx) => profileRouteExists(tx, b));
     if (d) return false;
     return !!(await withAnon((tx) => findListing(tx, a, b, c)));
@@ -67,21 +67,21 @@ export async function proxy(request: NextRequest) {
     if (["GET", "HEAD", "OPTIONS"].includes(request.method) || sameOrigin(request.headers)) return NextResponse.next();
     return NextResponse.json({ error: "Cross-site request blocked." }, { status: 403 });
   }
-  // A photographer has a single page. Old per-service URLs (/photographers/p/<slug>/<service>) redirect to it.
-  const old = pathname.match(/^\/photographers\/p\/([^/]+)\/([^/]+)\/?$/);
-  if (old) return NextResponse.redirect(new URL(`/photographers/p/${old[1]}?service=${old[2]}`, request.url), 308);
+  // A photographer has a single page. Old per-service URLs (/phone-photographers/p/<slug>/<service>) redirect to it.
+  const old = pathname.match(/^\/phone-photographers\/p\/([^/]+)\/([^/]+)\/?$/);
+  if (old) return NextResponse.redirect(new URL(`/phone-photographers/p/${old[1]}?service=${old[2]}`, request.url), 308);
   if (!(await publicRouteExists(pathname))) {
     return NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });
   }
-  // /photographers/p/<slug>?service=<service> is the public URL. Serve it from the prerendered per-service route
+  // /phone-photographers/p/<slug>?service=<service> is the public URL. Serve it from the prerendered per-service route
   // instead of rendering the page on every request (reading ?service= in the page makes it dynamic). An unknown
   // service keeps the plain page, which shows the first service.
-  const profile = pathname.match(/^\/photographers\/p\/([^/]+)\/?$/);
+  const profile = pathname.match(/^\/phone-photographers\/p\/([^/]+)\/?$/);
   const service = request.nextUrl.searchParams.get("service");
   if (profile && service) {
     const slug = decodeURIComponent(profile[1]);
     const services = await memoised(`services:${slug}`, () => withAnon((tx) => profileServiceSlugs(tx, slug))).catch((): string[] => []);
-    if (services.includes(service)) return NextResponse.rewrite(new URL(`/photographers/p/${profile[1]}/${encodeURIComponent(service)}`, request.url));
+    if (services.includes(service)) return NextResponse.rewrite(new URL(`/phone-photographers/p/${profile[1]}/${encodeURIComponent(service)}`, request.url));
   }
   const area = AREAS.find((a) => pathname === a.prefix || pathname.startsWith(a.prefix + "/"));
   if (!area || PUBLIC.test(pathname)) return NextResponse.next();
@@ -117,5 +117,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/api/auth/:path*", "/admin/:path*", "/photographer/:path*", "/reviewer/:path*", "/services/:path*", "/photographers/:path*", "/blog/:path*", "/:slug"],
+  matcher: ["/api/auth/:path*", "/admin/:path*", "/photographer/:path*", "/reviewer/:path*", "/services/:path*", "/phone-photographers/:path*", "/blog/:path*", "/:slug"],
 };

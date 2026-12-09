@@ -4,7 +4,7 @@ import { EditorNav, SeoAndStatusFields } from "@/components/CmsAdmin";
 import { Field, PageTitle } from "@/components/PanelUI";
 import { LazyRichTextEditor } from "@/components/LazyRichTextEditor";
 import { StatusBadge } from "@/components/StatusBadge";
-import { getBlogForEdit, isUuid } from "@/lib/admin-data";
+import { getBlogForEdit, getTeamOptions, isUuid } from "@/lib/admin-data";
 import { EMPTY_DOC } from "@/lib/rich-text";
 import { saveBlogPost } from "../../actions";
 
@@ -14,6 +14,7 @@ export default async function EditBlogPost({ params }: PageProps<"/admin/blog/[i
   const { id } = await params;
   const post = id === "new" ? null : isUuid(id) ? await getBlogForEdit(id) : null;
   if (id !== "new" && !post) notFound();
+  const team = await getTeamOptions();
   const imageBase = process.env.R2_PUBLIC_URL?.replace(/\/+$/, "") ?? "";
   return (
     <>
@@ -24,6 +25,18 @@ export default async function EditBlogPost({ params }: PageProps<"/admin/blog/[i
         <Field label="Title" className="md:col-span-2"><input name="title" required maxLength={200} defaultValue={post?.title ?? ""} className="input" /></Field>
         <Field label="URL slug" className="md:col-span-2">
           <div className="flex items-center gap-1"><span className="text-sm text-muted">/blog/</span><input name="slug" maxLength={120} defaultValue={post?.slug ?? ""} className="input" placeholder="made-from-the-title" /></div>
+        </Field>
+        <Field label="Written by">
+          <select name="authorId" defaultValue={post?.authorId ?? ""} className="input">
+            <option value="">No author shown</option>
+            {team.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.role})</option>)}
+          </select>
+        </Field>
+        <Field label="Reviewed and approved by">
+          <select name="reviewerId" defaultValue={post?.reviewerId ?? ""} className="input">
+            <option value="">No reviewer shown</option>
+            {team.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.role})</option>)}
+          </select>
         </Field>
         <Field label="Featured image (optional)" className="md:col-span-2"><AdminImageField name="featuredImageUrl" defaultUrl={post?.featuredImageUrl ?? undefined} optional /></Field>
         <Field label="Excerpt" className="md:col-span-2"><textarea name="excerpt" maxLength={500} defaultValue={post?.excerpt ?? ""} className="input min-h-16" placeholder="Short summary for the blog list" /></Field>

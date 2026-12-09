@@ -139,7 +139,7 @@ async function cleanup() {
   // copy and triggers the regeneration. Make those first requests here, so the next suite sees the fresh pages.
   if (ids.adminPw) {
     for (let round = 0; round < 2; round++) {
-      for (const p of ["/", "/services", "/photographers", "/locations", "/search", "/blog", "/about-us", "/contact-us", "/earn", "/privacy-policy", "/terms-and-conditions"]) await fetch(APP + p).then((r) => r.text(), () => "");
+      for (const p of ["/", "/services", "/phone-photographers", "/locations", "/search", "/blog", "/about-us", "/contact-us", "/earn", "/privacy-policy", "/terms-and-conditions"]) await fetch(APP + p).then((r) => r.text(), () => "");
       await sleep(3000);
     }
   }
@@ -242,7 +242,7 @@ async function httpTests() {
   check("home ?service=: approved photographer's package shown", has(homeF, `ZZT A ${T}`) && has(homeF, `ZZTBasic${T}`));
   check("home ?service=: pending/rejected/inactive-city/unpublished packages hidden", !["ZZTPending", "ZZTRejected", "ZZTOffCity", "ZZTReview", "ZZTPremiumDraft"].some((n) => has(homeF, n)));
   // Package cards link with ?service=; Featured Photographers cards (also on this page) link to the plain profile.
-  const aCards = hrefOfCards(homeF).filter((h) => h.startsWith(`/photographers/p/${ids.ASlug}?service=`));
+  const aCards = hrefOfCards(homeF).filter((h) => h.startsWith(`/phone-photographers/p/${ids.ASlug}?service=`));
   check("home ?service=: one card per photographer (A's Standard is not repeated next to its Basic)", aCards.length === 1 && !has(homeF, `ZZTStandard${T}`), aCards.join());
   check("home: Featured Photographers shows the active featured photographer, not the inactive one", has(home, "Featured Photographers") && has(home, `ZZT A ${T}`) && !has(home, `ZZT E ${T}`));
   check("home: pending/rejected/inactive-city photographers hidden", ![`ZZT B ${T}`, `ZZT C ${T}`, `ZZT D ${T}`].some((n) => has(home, n)));
@@ -251,10 +251,10 @@ async function httpTests() {
   check(`home: Browse States ${statesOn ? "lists active states with photographers" : "hidden (switched off by admin)"}`, statesOn ? has(home, ">Browse States</h2>") && has(home, `>ZZT State ${T}<`) && !has(home, `>ZZT Off State ${T}<`) : !has(home, ">Browse States</h2>"));
   check(`home: Browse Services ${servicesOn ? "lists services with published packages" : "hidden (switched off by admin)"}`, servicesOn ? has(home, ">Browse Services</h2>") && has(home, `ZZT Wedding ${T}`) && !has(home, `ZZT Hidden ${T}`) : !has(home, ">Browse Services</h2>"));
   check("home: no mock content", !has(home, "picsum.photos") && !has(home, "Sagar Neel") && !has(home, "dstudios.in"));
-  const bad = hrefOfCards(home).filter((h) => !/^\/photographers\/p\/[^/?]+(\?service=[^/]+)?$/.test(h));
+  const bad = hrefOfCards(home).filter((h) => !/^\/phone-photographers\/p\/[^/?]+(\?service=[^/]+)?$/.test(h));
   check("home: every card link opens a photographer page", bad.length === 0, bad.join());
   const pkgLinks = hrefOfCards(homeF).filter((h) => h.includes("?service="));
-  check("home: package cards link to the photographer page with ?service=", pkgLinks.includes(`/photographers/p/${ids.ASlug}?service=${T}-wedding`), pkgLinks.join());
+  check("home: package cards link to the photographer page with ?service=", pkgLinks.includes(`/phone-photographers/p/${ids.ASlug}?service=${T}-wedding`), pkgLinks.join());
   check("home: no per-package detail routes", !/href="\/(packages|package)\//.test(home));
   check("price: discounted package shows offer + struck base + % off", /₹4,500/.test(homeF) && /<s[^>]*>₹6,000<\/s>/.test(homeF) && /25(<!-- -->)?% off/.test(homeF));
   const svcPage = (await get(`/services/${T}-wedding`)).html;
@@ -300,7 +300,7 @@ async function httpTests() {
   check("search: pagination (12 per page, 14 birthday-service packages incl. A)", has(p1, 'aria-label="Pagination"') && hrefOfCards(p1).length === 12 && hrefOfCards(p2).length === 2, `${hrefOfCards(p1).length}/${hrefOfCards(p2).length}`);
 
   // ---- listings
-  const L = async (path) => get(`/photographers${path}`);
+  const L = async (path) => get(`/phone-photographers${path}`);
   const st = `/${T}-state`;
   let r = await L("");
   const all = r.html + (await L("?page=2")).html; // 15 approved photographers => 2 pages
@@ -329,7 +329,7 @@ async function httpTests() {
   check("service page: unknown slug -> not found", isNF(r.html));
 
   // ---- photographer profile
-  const pa = `/photographers/p/${ids.ASlug}`;
+  const pa = `/phone-photographers/p/${ids.ASlug}`;
   r = await get(pa);
   const html = r.html;
   check("profile: name, about, location", r.status === 200 && has(html, `ZZT A ${T}`) && has(html, `About A ${T}`) && has(html, `ZZT City ${T}`) && has(html, `ZZT State ${T}`));
@@ -342,7 +342,7 @@ async function httpTests() {
   check("profile: 'Other services' tabs link to the same page with ?service= (no separate pages)", has(html, "Other services") && (has(html, `href="${pa}?service=${T}-wedding"`) || has(html, `href="${pa}?service=${T}-birthday"`)) && !has(html, `href="${pa}/`));
   check("profile: shows ONE service at a time (not all packages at once)", !(has(html, `ZZTBasic${T}`) && has(html, `ZZTBirthdayBasic${T}`)));
   for (const [label, slug] of [["pending", ids.BSlug], ["rejected", ids.CSlug], ["unknown", "zzt-nope"]]) {
-    r = await get(`/photographers/p/${slug}`);
+    r = await get(`/phone-photographers/p/${slug}`);
     check(`profile 404: ${label} photographer`, isNF(r.html) && !has(r.html, "ZZT B ") && !has(r.html, "b-approved"));
   }
 
@@ -365,7 +365,7 @@ async function httpTests() {
   check("profile ?service=birthday: shows birthday packages only, wedding becomes a tab", has(bd, `ZZTBirthdayBasic${T}`) && !has(bd, `ZZTBasic${T}`) && has(bd, `href="${pa}?service=${T}-wedding"`));
   const unk = (await get(`${pa}?service=zzt-nope`)).html;
   check("profile ?service=unknown falls back to the first service (no 404)", has(unk, `ZZT A ${T}`) && !isNF(unk));
-  for (const [label, path] of [["service of this photographer", `${pa}/${T}-wedding`], ["pending photographer", `/photographers/p/${ids.BSlug}/${T}-wedding`]]) {
+  for (const [label, path] of [["service of this photographer", `${pa}/${T}-wedding`], ["pending photographer", `/phone-photographers/p/${ids.BSlug}/${T}-wedding`]]) {
     r = await fetch(APP + path, { redirect: "manual" });
     const loc = r.headers.get("location");
     check(`old service URL redirects (308) to the profile with ?service=: ${label}`, r.status === 308 && new URL(loc, APP).pathname === path.split("/").slice(0, 4).join("/") && new URL(loc, APP).searchParams.get("service") === `${T}-wedding`, `status ${r.status} -> ${loc}`);
@@ -376,7 +376,7 @@ async function httpTests() {
   // ---- misc
   r = await get("/locations");
   check("locations: active states/cities from the DB with photographer counts", has(r.html, `ZZT City ${T}`) && !has(r.html, `ZZT Off City ${T}`) && !has(r.html, `ZZT Off State ${T}`));
-  for (const path of ["/", "/search", "/photographers", pa, "/locations"]) {
+  for (const path of ["/", "/search", "/phone-photographers", pa, "/locations"]) {
     r = await get(path);
     check(`responsive meta + mobile menu on ${path.replace(T, "…")}`, has(r.html, 'name="viewport"') && has(r.html, "lg:hidden"));
   }
@@ -385,10 +385,10 @@ async function httpTests() {
 async function browserTests() {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
   try {
-    const pa = `/photographers/p/${ids.ASlug}`;
+    const pa = `/phone-photographers/p/${ids.ASlug}`;
     for (const [label, w, h] of [["mobile 375", 375, 800], ["tablet 768", 768, 1024], ["desktop 1280", 1280, 900]]) {
       const page = await (await browser.newContext({ viewport: { width: w, height: h } })).newPage();
-      for (const path of ["/", `/search?service=${T}-wedding`, pa, `/photographers/${T}-state`]) {
+      for (const path of ["/", `/search?service=${T}-wedding`, pa, `/phone-photographers/${T}-state`]) {
         await page.goto(APP + path, { waitUntil: "load" });
         await page.waitForSelector("h1", { timeout: 30000 }).catch(() => {}); // pages stream after the shell
         const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth, h1: document.querySelectorAll("h1").length }));
@@ -409,8 +409,8 @@ async function browserTests() {
         check("browser: home section order (header, banner, 5 filters, service packages, Featured, States, Become, Services, FAQs, footer)", miss === null, `missing/misordered "${miss}" in ${JSON.stringify(seq)}`);
       }
       if (w === 1280) {
-        for (const path of ["/zzt-nope", `/photographers/${T}-state/zzt-nope`, `/services/${T}-hidden`, "/photographers/p/zzt-nope", `/photographers/p/${ids.BSlug}`]) {
-          await page.goto(APP + (path.startsWith("/zzt") || path.startsWith("/photographers") || path.startsWith("/services") ? path : path), { waitUntil: "load" });
+        for (const path of ["/zzt-nope", `/phone-photographers/${T}-state/zzt-nope`, `/services/${T}-hidden`, "/phone-photographers/p/zzt-nope", `/phone-photographers/p/${ids.BSlug}`]) {
+          await page.goto(APP + (path.startsWith("/zzt") || path.startsWith("/phone-photographers") || path.startsWith("/services") ? path : path), { waitUntil: "load" });
           await page.waitForFunction(() => document.body.innerText.includes("could not be found"), null, { timeout: 15000 }).catch(() => {});
           check(`browser: invalid slug shows the 404 page: ${path.replace(T, "…")}`, (await page.locator("body").innerText()).includes("This page could not be found"));
         }

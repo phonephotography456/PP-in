@@ -26,7 +26,7 @@ export async function findService(tx: Tx, slug: string) {
 }
 
 /**
- * /photographers/[state]/[x]/[y?] => { loc, citySlug, service } or null (404).
+ * /phone-photographers/[state]/[x]/[y?] => { loc, citySlug, service } or null (404).
  * With two segments the second is a city of the state when one matches, otherwise a service.
  */
 export async function findListing(tx: Tx, state: string, second?: string, third?: string) {
@@ -67,7 +67,7 @@ export async function profileServiceSlugs(tx: Tx, slug: string) {
  */
 export const RESERVED_SLUGS = new Set([
   "about-us", "admin", "api", "apple-icon", "auth", "blog", "contact-us", "earn", "favicon", "llms", "locations", "login", "og-default",
-  "photographer", "photographers", "privacy-policy", "reviewer", "robots", "search", "services", "sitemap", "terms-and-conditions",
+  "photographer", "photographers", "phone-photographers", "privacy-policy", "reviewer", "robots", "search", "services", "sitemap", "terms-and-conditions",
 ]);
 
 /** Published landing page / blog post exists (RLS + explicit predicate). */

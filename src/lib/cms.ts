@@ -1,6 +1,7 @@
 import "server-only";
-import { and, eq, type SQL } from "drizzle-orm";
-import { blogPosts, cities, landingPages, services, smartphoneBrands, smartphoneModels, states } from "@/db/schema";
+import { and, eq, inArray, type SQL } from "drizzle-orm";
+import { blogPosts, cities, landingPages, services, smartphoneBrands, smartphoneModels, states, teamMembers } from "@/db/schema";
+import { socialList, type SocialLink } from "@/lib/footer";
 import { inr } from "@/lib/format";
 import type { Filters } from "@/lib/public";
 import type { Tx } from "@/lib/resolve";
@@ -11,9 +12,22 @@ import type { Tx } from "@/lib/resolve";
  */
 export const CONTENT_STATUSES = blogPosts.status.enumValues;
 
+export type TeamMember = { id: string; name: string; role: "editor" | "moderator"; imageUrl: string | null; bio: string | null; social: SocialLink[] };
+
+/** A post plus its author and reviewer. Only active team members are returned (RLS + explicit predicate), so a deactivated member's credit disappears. */
 export async function findBlogPost(tx: Tx, where: SQL) {
   const [p] = await tx.select().from(blogPosts).where(where).limit(1);
-  return p ?? null;
+  if (!p) return null;
+  const ids = [p.authorId, p.reviewerId].filter((x): x is string => !!x);
+  const rows = ids.length
+    ? await tx.select({ id: teamMembers.id, name: teamMembers.name, role: teamMembers.role, imageUrl: teamMembers.imageUrl, bio: teamMembers.bio, social: teamMembers.social })
+        .from(teamMembers).where(and(inArray(teamMembers.id, ids), eq(teamMembers.isActive, true)))
+    : [];
+  const member = (id: string | null): TeamMember | null => {
+    const r = rows.find((x) => x.id === id);
+    return r ? { ...r, social: socialList(r.social) } : null;
+  };
+  return { ...p, author: member(p.authorId), reviewer: member(p.reviewerId) };
 }
 export type BlogPost = NonNullable<Awaited<ReturnType<typeof findBlogPost>>>;
 

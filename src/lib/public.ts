@@ -7,6 +7,7 @@ import {
   photographerServices, portfolioImages, portfolioSegments, serviceReviews, services, siteSettings, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { withAnon } from "@/db/with-anon";
+import { DEFAULT_COPYRIGHT, parseSocial } from "@/lib/footer";
 import { LEVELS, PRICE_RANGES, youtubeId, type Level } from "@/lib/format";
 import { findBlogPost, findLandingPage, publishedBlog, publishedLanding } from "@/lib/cms";
 import { findListing, findLocation, findService, type Tx } from "@/lib/resolve";
@@ -313,8 +314,8 @@ export async function getLocationStrip() {
         .where(and(eq(cities.isActive, true), eq(states.isActive, true), isNotNull(cities.imageUrl))).orderBy(asc(cities.sortOrder), asc(cities.name)),
     ]);
     return [
-      ...st.map((s) => ({ key: `s:${s.slug}`, name: s.name, href: `/photographers/${s.slug}`, imageUrl: s.imageUrl! })),
-      ...ci.map((c) => ({ key: `c:${c.stateSlug}/${c.slug}`, name: c.name, href: `/photographers/${c.stateSlug}/${c.slug}`, imageUrl: c.imageUrl! })),
+      ...st.map((s) => ({ key: `s:${s.slug}`, name: s.name, href: `/phone-photographers/${s.slug}`, imageUrl: s.imageUrl! })),
+      ...ci.map((c) => ({ key: `c:${c.stateSlug}/${c.slug}`, name: c.name, href: `/phone-photographers/${c.stateSlug}/${c.slug}`, imageUrl: c.imageUrl! })),
     ];
   });
 }
@@ -329,14 +330,14 @@ export async function getHiddenSections() {
   });
 }
 
-/** Admin-uploaded logo and favicon URLs (null = built-in default). Shared by the site header/footer and root metadata. */
+/** Admin-set logo, favicon, footer copyright line and social links (logo/favicon null = built-in default). Shared by the site header/footer and root metadata. */
 export async function getBranding() {
   "use cache";
   pub();
   return withAnon(async (tx) => {
-    const rows = await tx.select().from(siteSettings).where(inArray(siteSettings.key, ["logo_url", "favicon_url"]));
+    const rows = await tx.select().from(siteSettings).where(inArray(siteSettings.key, ["logo_url", "favicon_url", "footer_copyright", "footer_social"]));
     const get = (k: string) => rows.find((r) => r.key === k)?.value ?? null;
-    return { logoUrl: get("logo_url"), faviconUrl: get("favicon_url") };
+    return { logoUrl: get("logo_url"), faviconUrl: get("favicon_url"), copyright: get("footer_copyright") ?? DEFAULT_COPYRIGHT, social: parseSocial(get("footer_social")) };
   });
 }
 
@@ -488,6 +489,17 @@ export async function getLinkableServices() {
   const [{ services: all }, cov] = await Promise.all([getFilterOptions(), getCoverage({})]);
   const live = new Set(cov.services.map((s) => s.slug));
   return all.filter((s) => live.has(s.slug));
+}
+
+/** Services that have published packages, with their banner image: the internal-link cards shown on blog pages. */
+export async function getExploreServices() {
+  "use cache";
+  pub();
+  const linkable = await getLinkableServices();
+  if (!linkable.length) return [];
+  const banners = await withAnon((tx) =>
+    tx.select({ slug: services.slug, image: services.bannerImageUrl }).from(services).where(inArray(services.slug, linkable.map((s) => s.slug))));
+  return linkable.map((s) => ({ slug: s.slug, name: s.name, description: s.description, image: banners.find((b) => b.slug === s.slug)?.image ?? null }));
 }
 
 // ---------- Photographer profile + service page ----------

@@ -143,7 +143,7 @@ async function States() {
       <h2 className="heading-section">Browse States</h2>
       <div className="mt-6 flex flex-wrap justify-center gap-4">
         {states.map((s) => (
-          <Link key={s.slug} href={`/photographers/${s.slug}`} className="card group w-[calc(50%-0.5rem)] p-5 transition hover:border-ink sm:w-[calc(33.333%-0.75rem)] lg:w-[calc(20%-0.8rem)]">
+          <Link key={s.slug} href={`/phone-photographers/${s.slug}`} className="card group w-[calc(50%-0.5rem)] p-5 transition hover:border-ink sm:w-[calc(33.333%-0.75rem)] lg:w-[calc(20%-0.8rem)]">
             <p className="font-semibold group-hover:text-brand">{s.name}</p>
             <p className="mt-1 text-sm text-muted">{s.cities} {s.cities === 1 ? "city" : "cities"} · {s.photographers} {s.photographers === 1 ? "photographer" : "photographers"}</p>
           </Link>

@@ -39,11 +39,11 @@ async function States() {
         <div key={s.slug}>
           <div className="mb-4 flex items-end justify-between border-b border-line pb-2">
             <h2 className="text-xl font-bold">{s.name}</h2>
-            <Link href={`/photographers/${s.slug}`} className="text-sm font-semibold underline">All of {s.name}</Link>
+            <Link href={`/phone-photographers/${s.slug}`} className="text-sm font-semibold underline">All of {s.name}</Link>
           </div>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             {s.cities.map((c) => (
-              <Link key={c.slug} href={`/photographers/${s.slug}/${c.slug}`} className="card group p-5 transition hover:border-ink">
+              <Link key={c.slug} href={`/phone-photographers/${s.slug}/${c.slug}`} className="card group p-5 transition hover:border-ink">
                 <p className="font-semibold group-hover:underline">{c.name}</p>
                 <p className="text-sm text-muted">{c.photographers} {c.photographers === 1 ? "photographer" : "photographers"}</p>
               </Link>

@@ -12,12 +12,12 @@ ${SITE_NAME} is a directory to find and compare smartphone photographers across 
 
 ## Key sections
 - / — Homepage: featured photographers and how it works
-- /photographers — All photographers (browse by location and service)
+- /phone-photographers — All photographers (browse by location and service)
 - /services — Service categories (e.g. wedding, portrait, product photography)
 - /locations — Cities and states covered
-- /photographers/p/<slug> — Individual photographer profile with packages and reviews
+- /phone-photographers/p/<slug> — Individual photographer profile with packages and reviews
 - /services/<slug> — Photographers offering a specific service
-- /photographers/<state>/<city> — Photographers in a city
+- /phone-photographers/<state>/<city> — Photographers in a city
 - /about-us — About the platform
 - /contact-us — Contact details
 - /privacy-policy — Privacy policy

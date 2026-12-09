@@ -16,5 +16,6 @@ export * from "./homepage_featured_items";
 export * from "./homepage_sections";
 export * from "./site_settings";
 export * from "./service_reviews";
+export * from "./team_members";
 export * from "./blog_posts";
 export * from "./landing_pages";

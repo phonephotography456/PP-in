@@ -40,6 +40,11 @@ const nextConfig: NextConfig = {
   // gallery can tell our own images apart and send them through the optimizer too. Credentials stay server-only.
   // GTM_ID is inlined too: pages revalidate at run time, where a build-only value would be missing.
   env: { R2_PUBLIC_URL: process.env.R2_PUBLIC_URL ?? "", GTM_ID: process.env.GTM_ID ?? "" },
+  // The public listing and profile pages moved from /photographers/... to /phone-photographers/...: old links, bookmarks
+  // and indexed URLs redirect permanently (query string kept). ':path*' also matches the bare /photographers.
+  async redirects() {
+    return [{ source: "/photographers/:path*", destination: "/phone-photographers/:path*", permanent: true }];
+  },
   async headers() {
     return [{
       source: "/:path*",

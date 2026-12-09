@@ -18,7 +18,7 @@ export async function profileMetadata(slug: string): Promise<Metadata> {
   const title = `${p.name} – Smartphone Photographer${p.city || p.state ? ` in ${p.city ?? p.state}` : ""}`;
   const offers = p.services.map((s) => s.name).join(", ");
   return pageMetadata({
-    path: `/photographers/p/${p.slug}`,
+    path: `/phone-photographers/p/${p.slug}`,
     title,
     // Name + location first; the brand suffix is added only while the whole title fits in a search result.
     absoluteTitle: title.length + ` | ${SITE_NAME}`.length > TITLE_MAX,
@@ -34,7 +34,7 @@ export async function profileMetadata(slug: string): Promise<Metadata> {
 /**
  * One page per photographer, shown for one service (the first unless `service` names another; the others are tabs).
  * `service` comes from a route param, never from request data, so the whole page is prerendered and cached. The public
- * URL stays `?service=`: proxy.ts rewrites it to the internal /photographers/p/<slug>/<service> route.
+ * URL stays `?service=`: proxy.ts rewrites it to the internal /phone-photographers/p/<slug>/<service> route.
  */
 export async function ProfileView({ slug, service }: { slug: string; service?: string }) {
   const p = await getProfile(slug);
@@ -43,13 +43,13 @@ export async function ProfileView({ slug, service }: { slug: string; service?: s
   const offer = current ? await getProfileService(p.slug, current.slug) : null;
   const contact = { name: p.name, phone: p.phone, whatsapp: p.whatsapp };
   // Location pages exist only for an active state + city (getProfile drops inactive ones).
-  const statePath = p.stateSlug ? `/photographers/${p.stateSlug}` : null;
+  const statePath = p.stateSlug ? `/phone-photographers/${p.stateSlug}` : null;
   const cityPath = statePath && p.citySlug ? `${statePath}/${p.citySlug}` : null;
   const crumbs = [
-    { name: "Photographers", path: "/photographers" },
+    { name: "Photographers", path: "/phone-photographers" },
     ...(statePath && p.state ? [{ name: p.state, path: statePath }] : []),
     ...(cityPath && p.city ? [{ name: p.city, path: cityPath }] : []),
-    { name: p.name, path: `/photographers/p/${p.slug}` },
+    { name: p.name, path: `/phone-photographers/p/${p.slug}` },
   ];
 
   return (

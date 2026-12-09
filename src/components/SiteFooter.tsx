@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { ownImage } from "./Photo";
+import type { SocialLink } from "@/lib/footer";
 import { CONTACT, SITE_NAME } from "@/lib/site";
 
 const columns = (services: { slug: string; name: string }[]) => [
@@ -19,7 +20,7 @@ const columns = (services: { slug: string; name: string }[]) => [
   {
     title: "Photographers",
     links: [
-      ["Browse Photographers", "/photographers"],
+      ["Browse Photographers", "/phone-photographers"],
       ["Become a Photographer", "/photographer/register"],
       ["Photographer Login", "/photographer/login"],
       ["User Login", "/reviewer/login"],
@@ -36,13 +37,7 @@ const columns = (services: { slug: string; name: string }[]) => [
   },
 ];
 
-const SOCIAL = [
-  ["Instagram", "https://instagram.com"],
-  ["YouTube", "https://youtube.com"],
-  ["Facebook", "https://facebook.com"],
-];
-
-export function SiteFooter({ services, logoUrl }: { services: { slug: string; name: string }[]; logoUrl: string | null }) {
+export function SiteFooter({ services, logoUrl, copyright, social }: { services: { slug: string; name: string }[]; logoUrl: string | null; copyright: string; social: SocialLink[] }) {
   return (
     <footer className="mt-20 bg-ink text-on-brand">
       <div className="container-page grid gap-10 py-12 lg:grid-cols-[1.4fr_repeat(4,1fr)]">
@@ -85,12 +80,14 @@ export function SiteFooter({ services, logoUrl }: { services: { slug: string; na
 
       <div className="border-t border-canvas/15">
         <div className="container-page flex flex-col gap-3 py-5 text-sm text-on-brand/60 sm:flex-row sm:items-center sm:justify-between">
-          <p>© 2026 PhonePhotography.in. All rights reserved.</p>
-          <ul className="flex gap-5">
-            {SOCIAL.map(([label, href]) => (
-              <li key={label}><a href={href} target="_blank" rel="noopener noreferrer" className="hover:text-on-brand">{label}</a></li>
-            ))}
-          </ul>
+          <p>{copyright}</p>
+          {social.length > 0 && (
+            <ul className="flex flex-wrap gap-x-5 gap-y-2">
+              {social.map((s) => (
+                <li key={s.label + s.url}><a href={s.url} target="_blank" rel="noopener noreferrer" className="hover:text-on-brand">{s.label}</a></li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     </footer>

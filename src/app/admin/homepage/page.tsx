@@ -4,8 +4,9 @@ import { Photo } from "@/components/Photo";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getHomepage } from "@/lib/admin-data";
 import { HOME_SECTIONS } from "@/lib/home-sections";
+import { SocialLinksField } from "@/components/SocialLinksField";
 import { LocationLogoPicker } from "@/components/LocationLogoPicker";
-import { addFeatured, deleteBanner, deleteFeatured, moveFeatured, saveBanner, saveBranding, setFeaturedActive, setSectionActive, setServiceOnHome } from "../actions";
+import { addFeatured, deleteBanner, deleteFeatured, moveFeatured, saveBanner, saveBranding, saveFooter, setFeaturedActive, setSectionActive, setServiceOnHome } from "../actions";
 
 export const metadata = { title: "Homepage Management" };
 
@@ -38,6 +39,15 @@ export default async function HomepageAdmin() {
           <AdminForm action={saveBranding} submit="Save branding" className="mt-4 grid gap-4 md:grid-cols-2">
             <Field label="Logo"><AdminImageField name="logo_url" defaultUrl={branding.logoUrl} optional /></Field>
             <Field label="Favicon"><AdminImageField name="favicon_url" defaultUrl={branding.faviconUrl} optional /></Field>
+          </AdminForm>
+        </section>
+
+        <section className="card p-5 sm:p-6">
+          <h2 className="font-bold">Footer</h2>
+          <p className="text-sm text-muted">The line at the very bottom of every page and the social links next to it. Add, rename or remove links; remove them all to hide the links. Leave the line empty to use the default.</p>
+          <AdminForm action={saveFooter} submit="Save footer" className="mt-4 grid gap-4" keepValues>
+            <Field label="Copyright line"><input name="footer_copyright" maxLength={200} defaultValue={branding.copyright} className="input" /></Field>
+            <Field label="Social links"><SocialLinksField name="footer_social" defaultLinks={branding.social} /></Field>
           </AdminForm>
         </section>
 

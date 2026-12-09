@@ -9,7 +9,7 @@ import type { PhotographerCardData } from "@/lib/public";
 // Cover + overlapping logo, service chips, location, Call / WhatsApp. Whole card links to the profile.
 // `priority`: first card of a listing (usually the largest image above the fold) loads eagerly at high priority.
 export function PhotographerCard({ p, service, viewServices = false, priority = false }: { p: PhotographerCardData; service?: string; viewServices?: boolean; priority?: boolean }) {
-  const href = service ? serviceHref(p.slug, service) : `/photographers/p/${p.slug}`;
+  const href = service ? serviceHref(p.slug, service) : `/phone-photographers/p/${p.slug}`;
   return (
     <div className="group relative flex flex-col overflow-hidden rounded-2xl border border-line bg-canvas transition hover:border-ink shadow-[0_2px_12px_rgba(0,0,0,0.06)] hover:shadow-[0_4px_16px_rgba(0,0,0,0.09)]">
       <Photo src={p.cover} alt={`${p.name} cover`} className="aspect-[16/9]" priority={priority} />

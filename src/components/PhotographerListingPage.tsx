@@ -33,7 +33,7 @@ export async function listingMetadata(params: Params, searchParams: SP): Promise
     countPhotographers(loc.state.slug, citySlug, service?.slug),
     getCoverage({ state: loc.state.slug, city: citySlug, service: service?.slug }),
   ]);
-  const path = ["/photographers", loc.state.slug, citySlug, service?.slug].filter(Boolean).join("/");
+  const path = ["/phone-photographers", loc.state.slug, citySlug, service?.slug].filter(Boolean).join("/");
   // Titles name the city only (the H1 and breadcrumb carry the state) so they fit in search results.
   const short = loc.city?.name ?? loc.state.name;
   const from = cov.from ? ` Packages from ${inr(cov.from)}.` : "";
@@ -65,7 +65,7 @@ function intro(place: string, cov: Coverage, service: { name: string } | null, i
 }
 
 /**
- * Shared body of /photographers/[state], /[state]/[city|service] and /[state]/[city]/[service].
+ * Shared body of /phone-photographers/[state], /[state]/[city|service] and /[state]/[city]/[service].
  * Any unknown or inactive slug => 404. `segment` is the raw second segment (city or service), `service` the third.
  */
 export function PhotographerListingPage({ params, searchParams }: { params: Params; searchParams: SP }) {
@@ -78,7 +78,7 @@ export function PhotographerListingPage({ params, searchParams }: { params: Para
 
 async function Body({ params, searchParams }: { params: Params; searchParams: SP }) {
   const { state, segment: second, service: third } = await params;
-  // /photographers/[state]/[x]: x is a city of this state, otherwise a service. Unknown or inactive slug => 404.
+  // /phone-photographers/[state]/[x]: x is a city of this state, otherwise a service. Unknown or inactive slug => 404.
   const found = await resolveListing(state, second, third);
   if (!found) notFound();
   const { loc, citySlug, service } = found;
@@ -88,7 +88,7 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
     service ? getCoverage({ state: loc.state.slug, city: citySlug }) : null,
   ]);
 
-  const base = `/photographers/${loc.state.slug}`;
+  const base = `/phone-photographers/${loc.state.slug}`;
   const placePath = citySlug ? `${base}/${citySlug}` : base;
   const here = service ? `${placePath}/${service.slug}` : placePath;
   const place = loc.city ? `${loc.city.name}, ${loc.state.name}` : loc.state.name;
@@ -106,7 +106,7 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
   const otherServices = (placeCov ?? cov).services.filter((s) => s.slug !== service?.slug && (citySlug || !cityKeys.has(s.slug)));
 
   const crumbs = [
-    { name: "Photographers", path: "/photographers" },
+    { name: "Photographers", path: "/phone-photographers" },
     { name: loc.state.name, path: base },
     ...(loc.city ? [{ name: loc.city.name, path: placePath }] : []),
     ...(service ? [{ name: service.name, path: here }] : []),
@@ -158,7 +158,7 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
 
         {/* Breadcrumb + factual intro sit below the listings; the hero carries the page's own heading and text. */}
         <nav aria-label="Breadcrumb" className="mt-12 text-sm text-muted">
-          <Link href="/photographers" className="hover:underline">Photographers</Link> / <Link href={base} className="hover:underline">{loc.state.name}</Link>
+          <Link href="/phone-photographers" className="hover:underline">Photographers</Link> / <Link href={base} className="hover:underline">{loc.state.name}</Link>
           {loc.city && <> / <Link href={placePath} className="hover:underline">{loc.city.name}</Link></>}
           {service && <> / {service.name}</>}
         </nav>

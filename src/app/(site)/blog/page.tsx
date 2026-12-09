@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { ExploreServices } from "@/components/BlogExtras";
 import { formatDate } from "@/components/CmsViews";
 import { Empty, Pagination, readFilters, type SP } from "@/components/Listing";
 import { Photo } from "@/components/Photo";
@@ -29,6 +30,7 @@ export default function BlogPage({ searchParams }: PageProps<"/blog">) {
       <Suspense fallback={<p className="mt-8 text-sm text-muted">Loading posts…</p>}>
         <Posts searchParams={searchParams} />
       </Suspense>
+      <ExploreServices seed="blog" />
     </div>
   );
 }

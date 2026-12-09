@@ -51,7 +51,7 @@ export function MobileMenu({ services: items }: { services: Svc[] }) {
 
           <nav className="flex-1 overflow-y-auto px-6 pt-2">
             <Link href="/" onClick={close} className={row}>Home</Link>
-            <Link href="/photographers" onClick={close} className={row}>Browse Photographers</Link>
+            <Link href="/phone-photographers" onClick={close} className={row}>Browse Photographers</Link>
 
             <button type="button" aria-expanded={services} onClick={() => setServices(!services)} className={`${row} flex w-full items-center justify-between text-left`}>
               Browse Services

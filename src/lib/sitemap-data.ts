@@ -58,7 +58,7 @@ function readSitemapData() {
     const byService = latest((r) => r.service), byState = latest((r) => r.state), byCity = latest((r) => `${r.state}/${r.city}`);
     const byStateService = latest((r) => `${r.state}/${r.service}`), byCityService = latest((r) => `${r.state}/${r.city}/${r.service}`);
     const states = new Set(places.map((r) => r.state));
-    // /photographers/[state]/[x] resolves x as a city first, so a state/service URL whose slug is also a city of
+    // /phone-photographers/[state]/[x] resolves x as a city first, so a state/service URL whose slug is also a city of
     // that state is not reachable: leave it out instead of listing a duplicate of the city page.
     const allCities = await tx.execute<{ state: string; city: string }>(sql`
       select st.slug as state, c.slug as city from cities c join states st on st.id = c.state_id where c.is_active and st.is_active`);

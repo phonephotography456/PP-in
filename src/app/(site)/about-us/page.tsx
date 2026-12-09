@@ -165,7 +165,7 @@ export default function AboutPage() {
             <p className="mt-1 text-muted">Hire a talented photographer for your next shoot, or join us and start earning from your phone camera.</p>
           </div>
           <div className="flex shrink-0 flex-wrap gap-3">
-            <Link href="/photographers" className="btn-outline">Find a Photographer</Link>
+            <Link href="/phone-photographers" className="btn-outline">Find a Photographer</Link>
             <Link href="/photographer/register" className="btn-primary">Become a Photographer</Link>
           </div>
         </div>

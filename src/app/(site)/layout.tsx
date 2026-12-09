@@ -6,13 +6,13 @@ import { getBranding, getLinkableServices } from "@/lib/public";
 
 export default async function SiteLayout({ children }: LayoutProps<"/">) {
   // cached; only services with published packages are linked
-  const [services, { logoUrl }] = await Promise.all([getLinkableServices(), getBranding()]);
+  const [services, { logoUrl, copyright, social }] = await Promise.all([getLinkableServices(), getBranding()]);
   return (
     <>
       <Suspense fallback={null}><NavigationProgress /></Suspense>
       <SiteHeader services={services} logoUrl={logoUrl} />
       <div className="flex-1 pt-16">{children}</div>
-      <SiteFooter services={services} logoUrl={logoUrl} />
+      <SiteFooter services={services} logoUrl={logoUrl} copyright={copyright} social={social} />
     </>
   );
 }

@@ -1,10 +1,11 @@
 import "server-only";
+import { DEFAULT_COPYRIGHT, parseSocial } from "@/lib/footer";
 import { and, asc, count, desc, eq, gte, ilike, lt, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones,
   photographers, photographerServices, portfolioImages, portfolioSegments, serviceReviews,
-  services, siteSettings, smartphoneBrands, smartphoneModels, states,
+  services, siteSettings, teamMembers, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { asAdmin } from "@/lib/admin";
 import { findBlogPost, findLandingPage } from "@/lib/cms";
@@ -318,7 +319,7 @@ export const getHomepage = () =>
     ]);
     const locations = { states: stateRows, cities: cityRows };
     const setting = (k: string) => settings.find((r) => r.key === k)?.value ?? "";
-    const branding = { logoUrl: setting("logo_url"), faviconUrl: setting("favicon_url") };
+    const branding = { logoUrl: setting("logo_url"), faviconUrl: setting("favicon_url"), copyright: setting("footer_copyright") || DEFAULT_COPYRIGHT, social: parseSocial(setting("footer_social") || null) };
     return { banners, featured, options, sections, serviceList, locations, branding };
   });
 
@@ -328,6 +329,15 @@ export const getBlogList = () =>
     .select({ id: blogPosts.id, title: blogPosts.title, slug: blogPosts.slug, status: blogPosts.status, isIndexable: blogPosts.isIndexable, updatedAt: blogPosts.updatedAt })
     .from(blogPosts)
     .orderBy(desc(blogPosts.updatedAt)));
+
+/** All team members (active or not) for the admin Team page. */
+export const getTeam = () =>
+  asAdmin((tx) => tx.select().from(teamMembers).orderBy(asc(teamMembers.sortOrder), asc(teamMembers.name)));
+
+/** Active members for the author / reviewer pickers of the blog form. */
+export const getTeamOptions = () =>
+  asAdmin((tx) => tx.select({ id: teamMembers.id, name: teamMembers.name, role: teamMembers.role }).from(teamMembers)
+    .where(eq(teamMembers.isActive, true)).orderBy(asc(teamMembers.sortOrder), asc(teamMembers.name)));
 
 export const getBlogForEdit = (id: string) => asAdmin((tx) => findBlogPost(tx, eq(blogPosts.id, id)));
 

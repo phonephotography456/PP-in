@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones, photographers,
-  photographerServices, portfolioImages, serviceReviews, services, siteSettings, smartphoneBrands, smartphoneModels, states,
+  photographerServices, portfolioImages, serviceReviews, services, siteSettings, smartphoneBrands, teamMembers, smartphoneModels, states,
 } from "@/db/schema";
 import { asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
 import { IMAGE_STATUSES, PACKAGE_STATUSES, PHOTOGRAPHER_STATUSES, isUuid, oneOf } from "@/lib/admin-data";
@@ -15,6 +15,7 @@ import { purgeAdminUrls } from "@/lib/r2";
 import { RESERVED_SLUGS } from "@/lib/resolve";
 import { docImages, docIsEmpty, sanitizeDoc, type RichNode } from "@/lib/rich-text";
 import { createClient } from "@/lib/supabase/server";
+import { SOCIAL_MAX } from "@/lib/footer";
 import { email, phone10, str } from "@/lib/validate";
 
 export type Result = { ok?: string; error?: string } | null;
@@ -58,6 +59,7 @@ async function unused(tx: Tx, urls: (string | null | undefined)[]) {
       or exists (select 1 from ${states} where ${states.imageUrl} = u.url or ${states.bannerImageUrl} = u.url)
       or exists (select 1 from ${cities} where ${cities.imageUrl} = u.url or ${cities.bannerImageUrl} = u.url)
       or exists (select 1 from ${services} where ${services.bannerImageUrl} = u.url)
+      or exists (select 1 from ${teamMembers} where ${teamMembers.imageUrl} = u.url)
       or exists (select 1 from ${homepageFeaturedItems} where ${homepageFeaturedItems.imageUrl} = u.url)
       or exists (select 1 from ${siteSettings} where ${siteSettings.value} = u.url)
       or exists (select 1 from ${blogPosts} where ${blogPosts.featuredImageUrl} = u.url or position(u.url in ${blogPosts.content}::text) > 0)
@@ -385,6 +387,66 @@ export async function saveBranding(_: Result, fd: FormData) {
   });
 }
 
+/** A list of social links sent as JSON (name + URL each), validated; at most SOCIAL_MAX. Shared by the footer and team forms. */
+function socialFromForm(fd: FormData, key: string) {
+  let raw: unknown;
+  try { raw = JSON.parse(String(fd.get(key) ?? "[]")); } catch { reject("Social links could not be read."); }
+  if (!Array.isArray(raw)) reject("Social links could not be read.");
+  if (raw.length > SOCIAL_MAX) reject(`At most ${SOCIAL_MAX} social links.`);
+  return raw.map((x: { label?: unknown; url?: unknown }, i: number) => {
+    const label = str(x?.label, 40) || reject(`Link ${i + 1}: name is required.`);
+    return { label, url: httpUrl(String(x?.url ?? "")) ?? reject(`Link ${i + 1}: enter a URL.`) };
+  });
+}
+
+// ---------- Team (editors and moderators credited on blog posts) ----------
+export async function saveTeamMember(_: Result, fd: FormData) {
+  return runAndPurge(async (tx, stale) => {
+    const role = fd.get("role");
+    const v = {
+      name: name(fd, 120),
+      role: role === "moderator" ? ("moderator" as const) : role === "editor" ? ("editor" as const) : reject("Choose Editor or Moderator."),
+      imageUrl: httpUrl(fd.get("imageUrl")),
+      bio: str(fd.get("bio"), 600) || null,
+      social: socialFromForm(fd, "social"),
+      sortOrder: sortOrder(fd),
+      isActive: fd.get("isActive") === "on",
+    };
+    if (isUuid(fd.get("id"))) {
+      const [old] = await tx.select({ img: teamMembers.imageUrl }).from(teamMembers).where(eq(teamMembers.id, id(fd)));
+      must(old ? [old] : []);
+      await tx.update(teamMembers).set(v).where(eq(teamMembers.id, id(fd)));
+      stale.push(...(await unused(tx, [old.img])));
+      return "Team member saved.";
+    }
+    await tx.insert(teamMembers).values(v);
+    return "Team member added.";
+  });
+}
+
+export async function deleteTeamMember(_: Result, fd: FormData) {
+  return runAndPurge(async (tx, stale) => {
+    const rows = await tx.delete(teamMembers).where(eq(teamMembers.id, id(fd))).returning({ img: teamMembers.imageUrl });
+    must(rows);
+    stale.push(...(await unused(tx, [rows[0].img])));
+    return "Team member deleted. Posts keep their text; the credit is removed.";
+  });
+}
+
+/** Footer copyright line and social links (a list of label + URL). Empty copyright = default; an empty list hides the links. */
+export async function saveFooter(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    const copyright = str(fd.get("footer_copyright"), 200);
+    const social = socialFromForm(fd, "footer_social");
+    const save = (key: string, value: string) =>
+      tx.insert(siteSettings).values({ key, value }).onConflictDoUpdate({ target: siteSettings.key, set: { value } });
+    if (copyright) await save("footer_copyright", copyright);
+    else await tx.delete(siteSettings).where(eq(siteSettings.key, "footer_copyright"));
+    await save("footer_social", JSON.stringify(social));
+    return "Footer saved.";
+  });
+}
+
 export async function setServiceOnHome(_: Result, fd: FormData) {
   return run(async (tx) => {
     must(await tx.update(services).set({ showOnHome: fd.get("show") === "1" }).where(eq(services.id, id(fd))).returning({ id: services.id }));
@@ -469,6 +531,8 @@ export async function saveBlogPost(_: Result, fd: FormData) {
       title,
       slug: contentSlug(fd, title),
       excerpt: str(fd.get("excerpt"), 500) || null,
+      authorId: optUuid(fd, "authorId"),
+      reviewerId: optUuid(fd, "reviewerId"),
       featuredImageUrl: httpUrl(fd.get("featuredImageUrl")),
       content: contentDoc(fd),
       ...seoFields(fd),

@@ -88,14 +88,14 @@ async function cleanup() {
 }
 
 async function httpTests() {
-  const st = `/photographers/${T}-state`, ci = `${st}/${T}-city`, p = (k) => `/photographers/p/${ids[k]}`, wed = `${T}-wedding`;
+  const st = `/phone-photographers/${T}-state`, ci = `${st}/${T}-city`, p = (k) => `/phone-photographers/p/${ids[k]}`, wed = `${T}-wedding`;
   const short = (s) => s.replaceAll(T, "…");
 
   // ---- HTTP status (real response codes, not page appearance)
   const status = {
-    200: ["/", "/photographers", "/services", "/og-default.png", "/search", "/locations", `/services/${wed}`, `/services/${T}-draftonly`, st, ci, `${st}/${wed}`, `${ci}/${wed}`, `${st}/${T}-empty`, `${st}/${T}-draftonly`, p("A"), `${p("A")}?service=${wed}`, p("E"), "/about-us", "/contact-us", "/privacy-policy", "/terms-and-conditions", "/earn", "/login", "/photographer/login", "/reviewer/login"],
-    404: ["/services/zzs-nope", `/services/${T}-hidden`, "/photographers/zzs-nope", `${st}/zzs-nope`, `${ci}/zzs-nope`, `${ci}/${T}-hidden`, `${st}/${T}-off`, `${st}/${T}-off/${wed}`, `${st}/zzs-nope/${wed}`, "/photographers/zzs-nope/zzs-nope/zzs-nope", `${ci}/${wed}/extra`,
-      "/photographers/p/zzs-nope", p("B"), `${p("A")}/${wed}/extra`, "/photographers/p"],
+    200: ["/", "/phone-photographers", "/services", "/og-default.png", "/search", "/locations", `/services/${wed}`, `/services/${T}-draftonly`, st, ci, `${st}/${wed}`, `${ci}/${wed}`, `${st}/${T}-empty`, `${st}/${T}-draftonly`, p("A"), `${p("A")}?service=${wed}`, p("E"), "/about-us", "/contact-us", "/privacy-policy", "/terms-and-conditions", "/earn", "/login", "/photographer/login", "/reviewer/login"],
+    404: ["/services/zzs-nope", `/services/${T}-hidden`, "/phone-photographers/zzs-nope", `${st}/zzs-nope`, `${ci}/zzs-nope`, `${ci}/${T}-hidden`, `${st}/${T}-off`, `${st}/${T}-off/${wed}`, `${st}/zzs-nope/${wed}`, "/phone-photographers/zzs-nope/zzs-nope/zzs-nope", `${ci}/${wed}/extra`,
+      "/phone-photographers/p/zzs-nope", p("B"), `${p("A")}/${wed}/extra`, "/phone-photographers/p"],
   };
   for (const [code, paths] of Object.entries(status)) {
     for (const path of paths) {
@@ -107,7 +107,7 @@ async function httpTests() {
 
   // ---- metadata per route type
   const routes = {
-    home: "/", photographers: "/photographers", services: "/services", locations: "/locations", service: `/services/${wed}`, state: st, city: ci, stateService: `${st}/${wed}`, cityService: `${ci}/${wed}`,
+    home: "/", photographers: "/phone-photographers", services: "/services", locations: "/locations", service: `/services/${wed}`, state: st, city: ci, stateService: `${st}/${wed}`, cityService: `${ci}/${wed}`,
     profile: p("A"), about: "/about-us", contact: "/contact-us", privacy: "/privacy-policy", terms: "/terms-and-conditions", earn: "/earn",
   };
   const m = {};
@@ -139,7 +139,7 @@ async function httpTests() {
   await nx("service page filtered by query (canonical = clean URL)", `/services/${wed}?price=0-5000&city=x`, `/services/${wed}`, false);
   await nx("homepage filtered by query", "/?service=x", "/".replace(/^\/$/, ""), false);
   await nx("/search", "/search?q=x", "/search", false);
-  const bulk = `/photographers/${T}-bulk`;
+  const bulk = `/phone-photographers/${T}-bulk`;
   await nx("bulk state page 1 (13 photographers)", bulk, bulk, true);
   await nx("bulk state page 2", `${bulk}?page=2`, `${bulk}?page=2`, true);
   await nx("bulk state page 3 (beyond last page)", `${bulk}?page=3`, `${bulk}?page=3`, false);
@@ -173,7 +173,7 @@ async function httpTests() {
   // data the build cached: e.g. an active service with no published package, or a curated city with no listings).
   const linked = new Set();
   for (const path of ["/", "/services", "/locations", "/about-us"]) {
-    for (const x of (await get(path, "Mozilla/5.0")).html.matchAll(/href="(\/(?:services|photographers)\/[^"?#]+)"/g)) if (!x[1].startsWith("/photographers/p/")) linked.add(x[1]);
+    for (const x of (await get(path, "Mozilla/5.0")).html.matchAll(/href="(\/(?:services|photographers)\/[^"?#]+)"/g)) if (!x[1].startsWith("/phone-photographers/p/")) linked.add(x[1]);
   }
   const toNoindex = [];
   for (const l of linked) if (meta((await get(l)).html).robots !== "index, follow") toNoindex.push(l);
@@ -191,7 +191,7 @@ async function httpTests() {
   check("sitemap: 200 XML", sm.status === 200 && /xml/.test(sm.headers.get("content-type") ?? ""));
   check("sitemap: no duplicate URLs", new Set(locs).size === locs.length);
   check("sitemap: canonical origin, no query/fragment/trailing slash", locs.every((l) => l.startsWith(ORIGIN) && !/[?#]/.test(l) && !l.endsWith("/")));
-  check("sitemap: static pages", locs.includes(ORIGIN) && ["/photographers", "/services", "/locations", "/earn", "/about-us", "/contact-us", "/privacy-policy", "/terms-and-conditions"].every(has));
+  check("sitemap: static pages", locs.includes(ORIGIN) && ["/phone-photographers", "/services", "/locations", "/earn", "/about-us", "/contact-us", "/privacy-policy", "/terms-and-conditions"].every(has));
   for (const [label, path] of [["service page", `/services/${wed}`], ["state", st], ["city", ci], ["state+service", `${st}/${wed}`], ["city+service", `${ci}/${wed}`], ["approved profile", p("A")], ["bulk state", bulk]]) check(`sitemap includes ${label}`, has(path));
   const excluded = [
     ["pending photographer profile", p("B")],
@@ -218,7 +218,7 @@ const ldBlocks = (html) => [...html.matchAll(/<script type="application\/ld\+jso
 const flat = (blocks) => blocks.flatMap((b) => b["@graph"] ?? [b]);
 
 async function jsonLdTests() {
-  const st = `/photographers/${T}-state`, ci = `${st}/${T}-city`, p = (k) => `/photographers/p/${ids[k]}`, wed = `${T}-wedding`;
+  const st = `/phone-photographers/${T}-state`, ci = `${st}/${T}-city`, p = (k) => `/phone-photographers/p/${ids[k]}`, wed = `${T}-wedding`;
   // `nodes`: every JSON-LD entity on the page (a block, or each item of a block's @graph).
   const page = async (path) => { const r = await get(path, "Mozilla/5.0"); const blocks = ldBlocks(r.html); return { ...r, blocks, nodes: flat(blocks) }; };
   const ofType = (r, t) => r.nodes.filter((x) => x["@type"] === t);
@@ -238,7 +238,7 @@ async function jsonLdTests() {
   check("JSON-LD profile: address is only the visible city/state", JSON.stringify(b.address) === JSON.stringify({ "@type": "PostalAddress", addressLocality: `ZZS City ${T}`, addressRegion: `ZZS State ${T}`, addressCountry: "IN" }), JSON.stringify(b.address));
   check("JSON-LD profile: no phone, street address, rating or review data", !/telephone|streetAddress|postalCode|aggregateRating|review|9876543210/i.test(JSON.stringify(b)));
   const crumb = ofType(r, "BreadcrumbList")[0];
-  check("JSON-LD profile: breadcrumb Photographers > state > city > name", crumb?.itemListElement.map((i) => i.item).join() === [ORIGIN + "/photographers", ORIGIN + st, ORIGIN + ci, url].join() && crumb.itemListElement[3].name === `ZZS A ${T}`, JSON.stringify(crumb));
+  check("JSON-LD profile: breadcrumb Photographers > state > city > name", crumb?.itemListElement.map((i) => i.item).join() === [ORIGIN + "/phone-photographers", ORIGIN + st, ORIGIN + ci, url].join() && crumb.itemListElement[3].name === `ZZS A ${T}`, JSON.stringify(crumb));
   check("profile links to its city+service and city listing pages", r.html.includes(`href="${ci}/${wed}"`) && r.html.includes(`href="${ci}"`));
   check("JSON-LD profile: values match the rendered page", r.html.includes(`ZZS A ${T}`) && r.html.includes(`About A ${T}`));
 
@@ -252,7 +252,7 @@ async function jsonLdTests() {
   check("JSON-LD escapes </script> in data (valid JSON, no early tag close)", ofType(r, "LocalBusiness").length === 1 && ofType(r, "LocalBusiness")[0].name === `ZZS </script><b>G ${T}` && !r.html.includes("</script><b>G"), JSON.stringify(r.blocks).slice(0, 500) + " | raw idx " + r.html.indexOf("</script><b>G") + " ctx " + r.html.slice(Math.max(0, r.html.indexOf("</script><b>G") - 80), r.html.indexOf("</script><b>G") + 40));
 
   // ---- placeholder images are never emitted
-  r = await page("/photographers/p/demo-delhi-frames");
+  r = await page("/phone-photographers/p/demo-delhi-frames");
   check("JSON-LD seed profile: placeholder /seed/ images not shared as photos", ofType(r, "LocalBusiness").length === 1 && !("image" in ofType(r, "LocalBusiness")[0]) && !JSON.stringify(r.blocks).includes("/seed/"), JSON.stringify(r.blocks));
 
   // ---- service page with approved + pending + rejected reviews
@@ -272,10 +272,10 @@ async function jsonLdTests() {
   // ---- breadcrumbs mirror the visible trail
   const S = `ZZS State ${T}`, C = `ZZS City ${T}`, W = `ZZS Wedding ${T}`;
   const crumbCases = [
-    ["state", st, [["Photographers", "/photographers"], [S, st]]],
-    ["city", ci, [["Photographers", "/photographers"], [S, st], [C, ci]]],
-    ["state+service", `${st}/${wed}`, [["Photographers", "/photographers"], [S, st], [W, `${st}/${wed}`]]],
-    ["city+service", `${ci}/${wed}`, [["Photographers", "/photographers"], [S, st], [C, ci], [W, `${ci}/${wed}`]]],
+    ["state", st, [["Photographers", "/phone-photographers"], [S, st]]],
+    ["city", ci, [["Photographers", "/phone-photographers"], [S, st], [C, ci]]],
+    ["state+service", `${st}/${wed}`, [["Photographers", "/phone-photographers"], [S, st], [W, `${st}/${wed}`]]],
+    ["city+service", `${ci}/${wed}`, [["Photographers", "/phone-photographers"], [S, st], [C, ci], [W, `${ci}/${wed}`]]],
   ];
   for (const [label, path, want] of crumbCases) {
     r = await page(path);
@@ -302,7 +302,7 @@ async function jsonLdTests() {
 
 // Sitemap reacts to real edits: package/profile changes move <lastmod>; unpublished or pending content drops out.
 async function sitemapFreshnessTests() {
-  const ci = `/photographers/${T}-state/${T}-city`, wed = `${T}-wedding`, p = (k) => `/photographers/p/${ids[k]}`;
+  const ci = `/phone-photographers/${T}-state/${T}-city`, wed = `${T}-wedding`, p = (k) => `/phone-photographers/p/${ids[k]}`;
   const read = async () => {
     const xml = (await get("/sitemap.xml")).html;
     const urls = new Map(xml.split("<url>").slice(1).map((u) => [u.match(/<loc>([^<]*)<\/loc>/)?.[1].slice(ORIGIN.length) || "/", Date.parse(u.match(/<lastmod>([^<]*)<\/lastmod>/)?.[1] ?? "")]));
@@ -342,7 +342,7 @@ async function browserTests() {
         check(`browser ${label}: ${path} no horizontal scroll, one h1, header + footer`, d.sw <= d.iw + 1 && d.h1 === 1 && d.hasHeader && d.hasFooter, JSON.stringify(d));
       }
       if (w === 375) {
-        const resp = await page.goto(APP + "/photographers/p/zzs-nope", { waitUntil: "load" });
+        const resp = await page.goto(APP + "/phone-photographers/p/zzs-nope", { waitUntil: "load" });
         check("browser: invalid slug shows 404 page with HTTP 404", resp.status() === 404 && (await page.locator("body").innerText()).includes("This page could not be found"), `status ${resp.status()}`);
         await page.goto(APP + "/contact-us", { waitUntil: "load" });
         const txt = await page.locator("body").innerText();

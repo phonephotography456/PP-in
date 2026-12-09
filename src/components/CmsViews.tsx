@@ -9,7 +9,8 @@ import { Photo } from "./Photo";
 import { RichText } from "./RichText";
 import type { Values } from "./SearchFilters";
 import type { BlogPost, LandingPage } from "@/lib/cms";
-import { breadcrumbJsonLd } from "@/lib/jsonld";
+import { blogPostJsonLd, breadcrumbJsonLd } from "@/lib/jsonld";
+import { AuthorBox, Byline, ExploreServices, RelatedPosts } from "./BlogExtras";
 import { docIsEmpty, sanitizeDoc } from "@/lib/rich-text";
 
 // Public CMS pages. Used by the public routes and, unchanged, by the admin-only draft previews.
@@ -20,14 +21,24 @@ export const formatDate = (d: Date | string | null) =>
 export function BlogPostView({ post }: { post: BlogPost }) {
   const path = `/blog/${post.slug}`;
   const date = formatDate(post.publishedAt);
+  const credited = !!(post.author || post.reviewer);
   return (
-    <article className="container-page max-w-3xl py-8">
-      <JsonLd data={breadcrumbJsonLd([{ name: "Blog", path: "/blog" }, { name: post.title, path }])} />
+    <article className="container-page py-8">
+      <JsonLd data={{ "@graph": [blogPostJsonLd(post, post.author, post.reviewer), breadcrumbJsonLd([{ name: "Blog", path: "/blog" }, { name: post.title, path }])] }} />
       <nav aria-label="Breadcrumb" className="mb-3 text-sm text-muted"><Link href="/blog" className="hover:underline">Blog</Link> / {post.title}</nav>
-      <h1 className="heading-page">{post.title}</h1>
-      {date && <p className="mt-2 text-sm text-muted"><time dateTime={new Date(post.publishedAt!).toISOString()}>{date}</time></p>}
-      {post.featuredImageUrl && <Photo wide priority src={post.featuredImageUrl} alt={post.title} className="mt-6 aspect-[16/9] w-full rounded-md" />}
-      <RichText doc={post.content} className="mt-8" />
+      <h1 className="heading-page max-w-5xl sm:text-4xl">{post.title}</h1>
+      <div className="mt-3 space-y-1">
+        <Byline author={post.author} reviewer={post.reviewer} />
+        {date && <p className="text-sm text-muted"><time dateTime={new Date(post.publishedAt!).toISOString()}>{date}</time></p>}
+      </div>
+      {post.featuredImageUrl && <Photo wide priority src={post.featuredImageUrl} alt={post.title} className="mt-6 aspect-[16/9] max-h-[32rem] w-full rounded-md" />}
+      {/* Full container width (not a narrow column); the author box sits beside the text on large screens and below it on small ones. */}
+      <div className={`mt-8 grid gap-10 ${credited ? "lg:grid-cols-[minmax(0,1fr)_21rem]" : ""}`}>
+        <RichText doc={post.content} className="min-w-0 max-w-4xl" />
+        {credited && <aside aria-label="About the authors" className="lg:sticky lg:top-24 lg:self-start"><AuthorBox author={post.author} reviewer={post.reviewer} /></aside>}
+      </div>
+      <ExploreServices seed={post.slug} />
+      <RelatedPosts exclude={post.slug} />
     </article>
   );
 }

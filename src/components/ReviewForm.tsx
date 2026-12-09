@@ -1,6 +1,6 @@
 "use client";
 import { startTransition, useActionState, useState } from "react";
-import { submitReview, type ReviewResult } from "@/app/(site)/photographers/p/[slug]/actions";
+import { submitReview, type ReviewResult } from "@/app/(site)/phone-photographers/p/[slug]/actions";
 import { LEVEL_LABEL } from "@/lib/format";
 import type { ReviewTarget } from "@/lib/public";
 

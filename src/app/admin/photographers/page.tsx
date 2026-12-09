@@ -66,7 +66,7 @@ async function Detail({ id }: { id: string }) {
         <div><dt className="text-muted">Portfolio images</dt><dd>{imgs("approved")} approved · {imgs("pending_review")} pending · {imgs("rejected")} rejected</dd></div>
       </dl>
       <dl className="mt-2 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
-        <div><dt className="text-muted">Public page</dt><dd>/photographers/p/{p.slug}</dd></div>
+        <div><dt className="text-muted">Public page</dt><dd>/phone-photographers/p/{p.slug}</dd></div>
         <div><dt className="text-muted">Website</dt><dd className="break-all">{link(p.websiteUrl)}</dd></div>
         <div><dt className="text-muted">Instagram</dt><dd className="break-all">{link(p.instagramUrl)}</dd></div>
         <div><dt className="text-muted">YouTube</dt><dd className="break-all">{link(p.youtubeUrl)}</dd></div>
