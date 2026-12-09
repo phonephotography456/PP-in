@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
-type Item = { href: string; label: string };
+type Item = { href: string; label: string; badge?: number };
 
 // Shared shell for photographer + admin panels: sidebar on desktop, scrolling tabs on mobile.
 export function PanelShell({ title, items, logout, children }: { title: string; items: Item[]; logout: () => Promise<void>; children: ReactNode }) {
@@ -21,6 +21,7 @@ export function PanelShell({ title, items, logout, children }: { title: string; 
             return (
               <Link key={i.href} href={i.href} className={`shrink-0 rounded-xl px-3.5 py-2.5 text-sm font-semibold ${on ? "bg-brand-soft text-brand" : "text-ink hover:bg-surface"}`}>
                 {i.label}
+                {!!i.badge && <span className="ml-2 rounded-full bg-brand px-2 py-0.5 text-xs font-bold text-white" aria-label={`${i.badge} new`}>{i.badge}</span>}
               </Link>
             );
           })}

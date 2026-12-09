@@ -19,3 +19,4 @@ export * from "./service_reviews";
 export * from "./team_members";
 export * from "./blog_posts";
 export * from "./landing_pages";
+export * from "./contact_messages";

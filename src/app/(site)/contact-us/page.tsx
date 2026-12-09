@@ -1,3 +1,4 @@
+import { ContactForm } from "@/components/ContactForm";
 import { CONTACT } from "@/lib/site";
 import { pageMetadata } from "@/lib/seo";
 import { StaticPage } from "@/components/StaticPage";
@@ -31,6 +32,10 @@ export default function ContactPage() {
             return href ? <a key={label} href={href} className="card block p-5 transition hover:border-ink">{body}</a> : <div key={label} className="card p-5">{body}</div>;
           })}
         </div>
+      </section>
+      <section>
+        <h2>Send us a message</h2>
+        <ContactForm />
       </section>
       <section>
         <h2>Enquiring about a photographer?</h2>

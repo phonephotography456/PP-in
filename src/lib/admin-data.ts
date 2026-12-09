@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, gte, ilike, lt, or, sql, type SQL } from "dr
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones,
-  photographers, photographerServices, portfolioImages, portfolioSegments, serviceReviews,
+  photographers, photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages,
   services, siteSettings, teamMembers, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { asAdmin } from "@/lib/admin";
@@ -339,7 +339,15 @@ export const getTeamOptions = () =>
   asAdmin((tx) => tx.select({ id: teamMembers.id, name: teamMembers.name, role: teamMembers.role }).from(teamMembers)
     .where(eq(teamMembers.isActive, true)).orderBy(asc(teamMembers.sortOrder), asc(teamMembers.name)));
 
-export const getBlogForEdit = (id: string) => asAdmin((tx) => findBlogPost(tx, eq(blogPosts.id, id)));
+// ---------- Contact messages ----------
+export const getContactMessages = () =>
+  asAdmin((tx) => tx.select().from(contactMessages).orderBy(desc(contactMessages.createdAt)).limit(500));
+
+/** Unread contact messages, for the admin nav badge and the page header. */
+export const getNewContactCount = () =>
+  asAdmin(async (tx) => (await tx.select({ n: count() }).from(contactMessages).where(eq(contactMessages.isRead, false)))[0].n);
+
+export const getBlogForEdit =(id: string) => asAdmin((tx) => findBlogPost(tx, eq(blogPosts.id, id)));
 
 export const getLandingList = () =>
   asAdmin((tx) => tx

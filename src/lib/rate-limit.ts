@@ -27,7 +27,7 @@ export function rateLimit(key: string, limit: number, windowMs: number) {
  * proxies from the right instead. Unset or 0: no forwarded header is trusted and all clients share one per-IP bucket,
  * so every deployment behind a proxy MUST set it (one proxy = 1, CDN plus load balancer = 2).
  */
-export function clientIp(req: Request) {
+export function clientIp(req: { headers: Pick<Headers, "get"> }) {
   const hops = Number(process.env.TRUSTED_PROXY_HOPS ?? 0);
   if (!(hops > 0)) return "direct";
   const chain = (req.headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);

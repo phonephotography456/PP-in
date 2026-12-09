@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones, photographers,
-  photographerServices, portfolioImages, serviceReviews, services, siteSettings, smartphoneBrands, teamMembers, smartphoneModels, states,
+  photographerServices, portfolioImages, serviceReviews, contactMessages, services, siteSettings, smartphoneBrands, teamMembers, smartphoneModels, states,
 } from "@/db/schema";
 import { asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
 import { IMAGE_STATUSES, PACKAGE_STATUSES, PHOTOGRAPHER_STATUSES, isUuid, oneOf } from "@/lib/admin-data";
@@ -421,6 +421,21 @@ export async function saveTeamMember(_: Result, fd: FormData) {
     }
     await tx.insert(teamMembers).values(v);
     return "Team member added.";
+  });
+}
+
+// ---------- Contact messages ----------
+export async function markContactRead(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    must(await tx.update(contactMessages).set({ isRead: true }).where(eq(contactMessages.id, id(fd))).returning({ id: contactMessages.id }));
+    return "Marked as read.";
+  });
+}
+
+export async function deleteContactMessage(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    must(await tx.delete(contactMessages).where(eq(contactMessages.id, id(fd))).returning({ id: contactMessages.id }));
+    return "Message deleted.";
   });
 }
 
