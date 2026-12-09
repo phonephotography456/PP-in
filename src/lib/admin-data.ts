@@ -347,6 +347,18 @@ export const getContactMessages = () =>
 export const getNewContactCount = () =>
   asAdmin(async (tx) => (await tx.select({ n: count() }).from(contactMessages).where(eq(contactMessages.isRead, false)))[0].n);
 
+/** Work waiting for an admin, per nav item (one query). Photographers = finished sign-ups to approve + reviews to moderate. */
+export const getAdminBadges = () =>
+  asAdmin(async (tx) => {
+    const [row] = await tx.execute<{ photographers: number; packages: number; portfolio: number; contact: number }>(sql`select
+      (select count(*) from ${photographers} where ${photographers.status} = 'pending' and ${photographers.onboardingCompleted})::int
+        + (select count(*) from ${serviceReviews} where ${serviceReviews.status} = 'pending')::int as photographers,
+      (select count(*) from ${packages} where ${packages.status} = 'pending_review')::int as packages,
+      (select count(*) from ${portfolioImages} where ${portfolioImages.status} = 'pending_review')::int as portfolio,
+      (select count(*) from ${contactMessages} where not ${contactMessages.isRead})::int as contact`);
+    return row;
+  });
+
 export const getBlogForEdit =(id: string) => asAdmin((tx) => findBlogPost(tx, eq(blogPosts.id, id)));
 
 export const getLandingList = () =>

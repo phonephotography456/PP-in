@@ -95,18 +95,19 @@ export const getDashboardData = () =>
     };
   });
 
-export const getProfileData = () =>
+/** `only` skips the lookup lists a page does not show (the setup steps use few of them); default loads everything. */
+export const getProfileData = (only: { locations?: boolean; models?: boolean } = { locations: true, models: true }) =>
   asPhotographer(async (tx, me) => {
     const [[p], stateRows, cityRows, models, mine] = await Promise.all([
       tx.select().from(photographers).where(eq(photographers.id, me.id)),
-      tx.select({ id: states.id, name: states.name, active: states.isActive }).from(states).orderBy(asc(states.sortOrder), asc(states.name)),
-      tx.select({ id: cities.id, stateId: cities.stateId, name: cities.name, active: cities.isActive }).from(cities).orderBy(asc(cities.sortOrder), asc(cities.name)),
-      tx
+      only.locations ? tx.select({ id: states.id, name: states.name, active: states.isActive }).from(states).orderBy(asc(states.sortOrder), asc(states.name)) : [],
+      only.locations ? tx.select({ id: cities.id, stateId: cities.stateId, name: cities.name, active: cities.isActive }).from(cities).orderBy(asc(cities.sortOrder), asc(cities.name)) : [],
+      only.models ? tx
         .select({ id: smartphoneModels.id, name: smartphoneModels.name, status: smartphoneModels.status, brandId: smartphoneBrands.id, brand: smartphoneBrands.name, brandStatus: smartphoneBrands.status })
         .from(smartphoneModels)
         .innerJoin(smartphoneBrands, eq(smartphoneBrands.id, smartphoneModels.brandId))
-        .orderBy(asc(smartphoneBrands.sortOrder), asc(smartphoneBrands.name), asc(smartphoneModels.sortOrder), asc(smartphoneModels.name)),
-      tx.select({ modelId: photographerPhones.modelId }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id)),
+        .orderBy(asc(smartphoneBrands.sortOrder), asc(smartphoneBrands.name), asc(smartphoneModels.sortOrder), asc(smartphoneModels.name)) : [],
+      tx.select({ modelId: photographerPhones.modelId }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id)), // always: decides which setup step is open
     ]);
     return { p, states: stateRows, cities: cityRows, models, selected: new Set(mine.map((m) => m.modelId)) };
   });

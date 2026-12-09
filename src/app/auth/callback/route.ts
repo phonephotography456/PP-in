@@ -36,12 +36,17 @@ export async function GET(req: Request) {
 
   let user = data.user;
   let role = roleOf(user);
+  let profileReady = false;
   // New Google accounts start as "customer" (DB default). One created from the photographer page becomes a photographer.
   // So does an older Google-only account that was never used as a customer (no reviews): e.g. a photographer sign-up
   // whose first Google redirect never reached this route, who then tries again later.
   if (portal === "photographer" && role === "customer" && googleOnly(user) && (isNewGoogleAccount(user) || !(await hasCustomerActivity(user.id)))) {
-    await claimPhotographerRole(user.id);
-    const refreshed = await supabase.auth.refreshSession(); // new token carries the photographer role
+    // Profile insert does not depend on the role flip, so it overlaps with claim + token refresh.
+    const [, refreshed] = await Promise.all([
+      ensurePhotographerProfile(user),
+      claimPhotographerRole(user.id).then(() => supabase.auth.refreshSession()), // new token carries the photographer role
+    ]);
+    profileReady = true;
     if (refreshed.data.user) user = refreshed.data.user;
     role = roleOf(user);
   }
@@ -55,7 +60,7 @@ export async function GET(req: Request) {
   }
 
   if (role === "photographer") {
-    await ensurePhotographerProfile(user);
+    if (!profileReady) await ensurePhotographerProfile(user);
     return NextResponse.redirect(new URL(isNewGoogleAccount(user) ? "/photographer/setup" : ROLE_HOME.photographer, url.origin));
   }
   return NextResponse.redirect(new URL(next || ROLE_HOME.customer, url.origin));

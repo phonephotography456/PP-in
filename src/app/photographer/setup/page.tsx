@@ -57,7 +57,14 @@ function Card({ title, sub, children }: { title: string; sub: string; children: 
 
 export default async function SetupPage({ searchParams }: PageProps<"/photographer/setup">) {
   const sp = await searchParams;
-  const [{ p, states, cities, models, selected }, services] = await Promise.all([getProfileData(), getServicesData()]);
+  // Each step shows different data, so load only that step's lookup lists. The step comes from ?step= (every
+  // "Save and continue" redirect sets it); with none (first visit) or a step that gets clamped below, load all.
+  const asked = Number(sp.step) || 0;
+  const load = (n: number) => Promise.all([
+    getProfileData({ locations: !n || n === 1, models: !n || n === 3 }),
+    !n || n === 5 ? getServicesData() : null,
+  ]);
+  let [{ p, states, cities, models, selected }, services] = await load(asked);
   if (p.onboardingCompleted) redirect("/photographer/dashboard");
 
   const s1 = !!(p.businessName && p.phone && p.whatsapp && p.stateId && p.cityId);
@@ -66,7 +73,8 @@ export default async function SetupPage({ searchParams }: PageProps<"/photograph
   const s4 = !!p.instagramUrl;
   const firstOpen = !s1 ? 1 : !s2 ? 2 : !s3 ? 3 : !s4 ? 4 : 5;
   // Steps can be revisited, never skipped past an unfinished required one.
-  const step = Math.min(Math.max(Number(sp.step) || firstOpen, 1), firstOpen);
+  const step = Math.min(Math.max(asked || firstOpen, 1), firstOpen);
+  if (asked && asked !== step) [{ p, states, cities, models, selected }, services] = await load(0); // step was clamped: fetch what it needs
   const level = typeof sp.level === "string" ? sp.level : "";
 
   return (
@@ -77,7 +85,7 @@ export default async function SetupPage({ searchParams }: PageProps<"/photograph
       {step === 2 && <StepPhotos p={p} />}
       {step === 3 && <StepAbout p={p} models={models} selected={selected} />}
       {step === 4 && <StepSocial p={p} />}
-      {step === 5 && <StepPackage data={services} level={level} />}
+      {step === 5 && services && <StepPackage data={services} level={level} />}
     </>
   );
 }
