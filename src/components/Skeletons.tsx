@@ -1,7 +1,7 @@
 /** Placeholders shown instantly while a page or grid streams in. Same shape as the real thing, so nothing jumps. */
 export function CardGridSkeleton({ count = 6, inline = false }: { count?: number; inline?: boolean }) {
   return (
-    <div role="status" aria-label="Loading" className={`mt-4 grid animate-pulse gap-5 sm:grid-cols-2 ${inline ? "xl:grid-cols-3" : "lg:grid-cols-3 xl:grid-cols-4"}`}>
+    <div role="status" aria-label="Loading" data-loading className={`mt-4 grid animate-pulse gap-5 sm:grid-cols-2 ${inline ? "xl:grid-cols-3" : "lg:grid-cols-3 xl:grid-cols-4"}`}>
       {Array.from({ length: count }, (_, i) => (
         <div key={i} className="overflow-hidden rounded-2xl border border-line bg-canvas">
           <div className="aspect-[16/9] bg-line" />
@@ -21,7 +21,7 @@ export function CardGridSkeleton({ count = 6, inline = false }: { count?: number
 /** Whole-page placeholder for navigations (app/(site)/loading.tsx): banner block, heading, card grid. */
 export function PageSkeleton() {
   return (
-    <div role="status" aria-label="Loading" className="animate-pulse">
+    <div role="status" aria-label="Loading" data-loading className="animate-pulse">
       <div className="h-48 bg-line sm:h-72" />
       <div className="container-page py-8">
         <div className="h-8 w-64 max-w-full rounded bg-line" />
