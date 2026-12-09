@@ -1,4 +1,5 @@
 "use client";
+import Form from "next/form";
 import { useState } from "react";
 import { PRICE_RANGES } from "@/lib/format";
 import type { FilterOptions } from "@/lib/public";
@@ -14,7 +15,7 @@ export function SearchFilters({ action, options, values = {}, vertical = false, 
   const gi = vertical ? "" : " glass-input"; // glossy controls in the horizontal (hero) variant
 
   return (
-    <form action={action} className={vertical ? "grid grid-cols-1 gap-4" : "glass grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[repeat(5,1fr)_auto] lg:items-end"}>
+    <Form action={action} className={vertical ? "grid grid-cols-1 gap-4" : "glass grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[repeat(5,1fr)_auto] lg:items-end"}>
       {fixedService ? <input type="hidden" name="service" value={fixedService} /> : (
         <div>
           <label className="label" htmlFor="service">Photography service</label>
@@ -70,6 +71,6 @@ export function SearchFilters({ action, options, values = {}, vertical = false, 
         </div>
       )}
       <button type="submit" className={vertical ? "btn-primary w-full" : "btn-primary sm:col-span-2 lg:col-span-1 lg:h-[42px]"}>{vertical ? "Apply filters" : "Search"}</button>
-    </form>
+    </Form>
   );
 }
