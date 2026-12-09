@@ -587,13 +587,18 @@ export async function getProfileService(slug: string, serviceSlug: string) {
     const [service] = await tx.select({ id: services.id, slug: services.slug, name: services.name, description: services.description, travel: services.travelStayEnabled, location: services.locationEnabled, makeup: services.makeupEnabled, costume: services.costumeEnabled }).from(services).where(and(eq(services.slug, serviceSlug), eq(services.status, "active"))).limit(1);
     if (!service) return null;
     const pk = await tx
-      .select()
+      .select({
+        id: packages.id, level: packages.level, name: packages.name, basePrice: packages.basePrice, offerPrice: packages.offerPrice,
+        shortDescription: packages.shortDescription, inclusions: packages.inclusions, detailedDescription: packages.detailedDescription,
+        travelStayIncluded: packages.travelStayIncluded, locationIncluded: packages.locationIncluded,
+        makeupIncluded: packages.makeupIncluded, costumeIncluded: packages.costumeIncluded,
+      })
       .from(packages)
       .where(and(eq(packages.photographerId, p.id), eq(packages.serviceId, service.id), eq(packages.status, "published")));
     if (!pk.length) return null; // service not offered (or nothing published) => 404
     // Everything below depends only on the photographer, service and packages above: load it in one go.
     const [imgs, portfolio, [segment], published, reviews] = await Promise.all([
-      tx.select().from(packageImages).where(inArray(packageImages.packageId, pk.map((k) => k.id))).orderBy(asc(packageImages.sortOrder), asc(packageImages.createdAt)),
+      tx.select({ packageId: packageImages.packageId, imageUrl: packageImages.imageUrl, altText: packageImages.altText }).from(packageImages).where(inArray(packageImages.packageId, pk.map((k) => k.id))).orderBy(asc(packageImages.sortOrder), asc(packageImages.createdAt)),
       // Service portfolio = the photographer's approved images in the segment whose slug equals the service slug.
       portfolioFor(tx, p.id, service.slug),
       tx.select({ videoUrls: portfolioSegments.videoUrls }).from(portfolioSegments)

@@ -3,11 +3,11 @@ import { withUser } from "@/db/with-user";
 import { requireRole } from "@/lib/auth";
 
 /** Verified admin or redirect. Every admin page query and server action goes through this. */
-export const requireAdmin = () => requireRole("admin", "/login");
+export const requireAdmin = (strict = false) => requireRole("admin", "/login", strict);
 
 /** Admin check + transaction as the admin's own JWT, so RLS (is_admin()) is enforced by Postgres too. */
-export async function asAdmin<T>(fn: Parameters<typeof withUser<T>>[1]) {
-  const admin = await requireAdmin();
+export async function asAdmin<T>(fn: Parameters<typeof withUser<T>>[1], strict = false) {
+  const admin = await requireAdmin(strict);
   return withUser(admin.id, fn);
 }
 

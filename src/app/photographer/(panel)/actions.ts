@@ -51,9 +51,8 @@ const failed = (e: Rejected): FieldFailure => ({ error: e.message, field: e.fiel
 /** Every action: verify photographer first, run under RLS, map errors to a safe message, refresh pages. */
 async function run(work: (tx: PanelTx, me: { id: string }) => Promise<string | { ok: string; id: string } | FieldFailure>): Promise<Result> {
   try {
-    const out = await asPhotographer((tx, me) => work(tx, me));
-    revalidatePath("/photographer", "layout");
-    revalidatePath("/", "layout");
+    const out = await asPhotographer((tx, me) => work(tx, me), true);
+    revalidatePath("/photographer", "layout"); // public pages refresh through PUBLIC_TAG below
     updateTag(PUBLIC_TAG);
     return typeof out === "string" ? { ok: out } : out;
   } catch (e) {
@@ -446,7 +445,7 @@ export async function deletePortfolioImage(_: Result, fd: FormData) {
 
 // ---------- Account ----------
 export async function updateAccountEmail(_: Result, fd: FormData) {
-  await requirePhotographer();
+  await requirePhotographer(true);
   const next = emailOf(fd.get("email"));
   if (!next) return { error: "Enter a valid email address." };
   const supabase = await createClient();
@@ -455,7 +454,7 @@ export async function updateAccountEmail(_: Result, fd: FormData) {
 }
 
 export async function changePassword(_: Result, fd: FormData) {
-  const user = await requirePhotographer();
+  const user = await requirePhotographer(true);
   const current = fd.get("current");
   const next = fd.get("next");
   if (typeof current !== "string" || !current) return { error: "Enter your current password." };

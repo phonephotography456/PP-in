@@ -1,5 +1,6 @@
-// Suspense boundary below the shared admin layout: admin pages read per-admin data (never cached), so navigating
-// between them shows this at once while the page streams in, instead of blocking on the DB.
+import { PanelSkeleton } from "@/components/PanelSkeleton";
+
+// Instant fallback below the shared layout while the page streams in.
 export default function AdminLoading() {
-  return <p role="status" className="text-sm text-muted">Loading…</p>;
+  return <PanelSkeleton />;
 }

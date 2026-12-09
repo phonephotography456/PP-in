@@ -1,8 +1,9 @@
 import { Act } from "@/components/AdminForm";
 import { DataTable, PageTitle } from "@/components/PanelUI";
+import { Pager } from "@/components/Pager";
 import { PanelPrice } from "@/components/PanelPrice";
 import { StatusBadge } from "@/components/StatusBadge";
-import { LEVELS, PACKAGE_STATUSES, PRICE_BUCKETS, getPackages, getPhotographerOptions, getServiceOptions } from "@/lib/admin-data";
+import { LEVELS, PACKAGE_STATUSES, PRICE_BUCKETS, getPackages, getPhotographerOptions, getServiceOptions, pageOf } from "@/lib/admin-data";
 import { setPackageStatus } from "../actions";
 
 export const metadata = { title: "Admin Packages" };
@@ -12,8 +13,8 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace("_", "
 
 export default async function AdminPackages({ searchParams }: PageProps<"/admin/packages">) {
   const sp = await searchParams;
-  const f = { photographerId: first(sp.photographer), serviceId: first(sp.service), level: first(sp.level), price: first(sp.price), status: first(sp.status) };
-  const [rows, photographers, services] = await Promise.all([getPackages(f), getPhotographerOptions(), getServiceOptions()]);
+  const f = { photographerId: first(sp.photographer), serviceId: first(sp.service), level: first(sp.level), price: first(sp.price), status: first(sp.status), page: pageOf(sp.page) };
+  const [{ rows, hasNext }, photographers, services] = await Promise.all([getPackages(f), getPhotographerOptions(), getServiceOptions()]);
   return (
     <>
       <PageTitle title="Packages" sub="Filter and moderate package publication. Publishing needs a banner image." />
@@ -64,6 +65,7 @@ export default async function AdminPackages({ searchParams }: PageProps<"/admin/
           );
         })}
       </DataTable>
+      <Pager path="/admin/packages" sp={sp} page={f.page} hasNext={hasNext} />
     </>
   );
 }

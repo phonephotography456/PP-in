@@ -111,7 +111,6 @@ export async function POST(req: Request) {
 
     if (replaced.url) await purgeUrls([replaced.url], replaced.owner!); // after commit; never fails the request
     revalidatePath("/photographer", "layout");
-    revalidatePath("/", "layout");
     revalidateTag(PUBLIC_TAG, { expire: 0 });
     return json(201, { ok: true, ...result });
   } catch (e) {

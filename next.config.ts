@@ -58,7 +58,9 @@ const nextConfig: NextConfig = {
   },
   // Tailwind CSS (~10 KB gzipped) is inlined into the HTML: no render-blocking stylesheet request before first paint,
   // which is the main mobile LCP cost for first-time (search) visitors. Trade-off: CSS is not cached across pages.
-  experimental: { inlineCss: true },
+  // staleTimes: the browser reuses a visited page for 30 s, so going back and forth between panel pages is instant.
+  // Saving anything calls revalidatePath, which drops this client cache at once, so edits never show stale.
+  experimental: { inlineCss: true, staleTimes: { dynamic: 30, static: 300 } },
   // Drop Sentry's debug logging and (browser-unused) tracing code from the bundles where the bundler can.
   compiler: { define: { __SENTRY_DEBUG__: "false" } },
   cacheComponents: true,

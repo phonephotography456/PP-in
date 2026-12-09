@@ -2,11 +2,13 @@ import Link from "next/link";
 import { Act, AdminForm } from "@/components/AdminForm";
 import { DataTable, Field, PageTitle } from "@/components/PanelUI";
 import { PanelPrice } from "@/components/PanelPrice";
+import { Photo } from "@/components/Photo";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Tabs } from "@/components/Tabs";
+import { Pager } from "@/components/Pager";
+import { LinkTabs } from "@/components/Tabs";
 import {
   PHOTOGRAPHER_SORTS, PHOTOGRAPHER_STATUSES, REVIEW_STATUSES, getPhotographerDetail, getPhotographerOptions, getPhotographers, getReviews,
-  getServiceOptions, isUuid,
+  getServiceOptions, isUuid, pageOf,
 } from "@/lib/admin-data";
 import { StateCity } from "@/components/StateCity";
 import { PHONE_INPUT } from "@/lib/validate";
@@ -20,6 +22,10 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** Date and time in India time, e.g. "29 Nov 2026, 7:45 pm". */
 const when = (d: Date | null, empty: string) =>
   d ? d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : empty;
+
+const EXTRAS = [["travelStay", "Travel & stay"], ["location", "Location"], ["makeup", "Makeup"], ["costume", "Costume"]] as const;
+/** Only http(s) URLs become links; anything else prints as text (the values are photographer input). */
+const link = (u: string | null) => !u ? "—" : /^https?:\/\//i.test(u) ? <a href={u} target="_blank" rel="noopener noreferrer" className="underline">{u}</a> : u;
 
 function StatusActions({ id, status }: { id: string; status: string }) {
   const f = (s: string) => ({ id, status: s });
@@ -59,19 +65,64 @@ async function Detail({ id }: { id: string }) {
         <div><dt className="text-muted">Profile complete</dt><dd>{p.isProfileComplete ? "Yes" : "No"}</dd></div>
         <div><dt className="text-muted">Portfolio images</dt><dd>{imgs("approved")} approved · {imgs("pending_review")} pending · {imgs("rejected")} rejected</dd></div>
       </dl>
-      {p.about && <p className="mt-3 whitespace-pre-line text-sm">{p.about}</p>}
+      <dl className="mt-2 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
+        <div><dt className="text-muted">Public page</dt><dd>/photographers/p/{p.slug}</dd></div>
+        <div><dt className="text-muted">Website</dt><dd className="break-all">{link(p.websiteUrl)}</dd></div>
+        <div><dt className="text-muted">Instagram</dt><dd className="break-all">{link(p.instagramUrl)}</dd></div>
+        <div><dt className="text-muted">YouTube</dt><dd className="break-all">{link(p.youtubeUrl)}</dd></div>
+      </dl>
+
+      <h3 className="mb-2 mt-6 text-sm font-bold">Branding</h3>
+      <div className="grid gap-4 sm:grid-cols-[repeat(2,120px)_1fr]">
+        {([["Logo", p.logoUrl], ["Profile photo", p.profilePhotoUrl]] as const).map(([label, src]) => (
+          <div key={label}><Photo src={src} alt={`${p.businessName} ${label}`} className="aspect-square w-full rounded-lg border border-line" sizes="120px" /><p className="mt-1 text-xs text-muted">{label}{!src && " · missing"}</p></div>
+        ))}
+        <div><Photo src={p.bannerUrl} alt={`${p.businessName} banner`} wide className="aspect-[3/1] w-full rounded-lg border border-line" /><p className="mt-1 text-xs text-muted">Banner{!p.bannerUrl && " · missing"}</p></div>
+      </div>
+      {p.about && <><h3 className="mb-2 mt-6 text-sm font-bold">About</h3><p className="whitespace-pre-line text-sm">{p.about}</p></>}
 
       <h3 className="mb-2 mt-6 text-sm font-bold">Packages</h3>
       {d.packages.length === 0 ? <p className="text-sm text-muted">No packages.</p> : (
         <ul className="divide-y divide-line text-sm">
-          {d.packages.map((k, i) => (
-            <li key={i} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <span>{k.service} · {cap(k.level)} · {k.name}</span>
-              <span className="flex items-center gap-3"><PanelPrice base={k.basePrice} offer={k.offerPrice} /><StatusBadge status={k.status} /></span>
+          {d.packages.map((k) => (
+            <li key={k.id} className="py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">{k.service} · {cap(k.level)} · {k.name}</span>
+                <span className="flex items-center gap-3"><PanelPrice base={k.basePrice} offer={k.offerPrice} /><StatusBadge status={k.status} /></span>
+              </div>
+              <div className="mt-2 grid gap-3 sm:grid-cols-[160px_1fr]">
+                <div>
+                  {k.images.length ? k.images.map((im) => <Photo key={im.url} src={im.url} alt={im.alt ?? k.name} className="aspect-[3/2] w-full rounded-lg border border-line" sizes="160px" />) : <p className="text-xs text-muted">No banner image · cannot be published</p>}
+                </div>
+                <div className="space-y-1 text-muted">
+                  {k.shortDescription && <p>{k.shortDescription}</p>}
+                  {k.inclusions && <ul className="list-inside list-disc">{k.inclusions.split(/\r?\n/).filter(Boolean).map((l, n) => <li key={n}>{l}</li>)}</ul>}
+                  {k.detailedDescription && <p className="whitespace-pre-line">{k.detailedDescription}</p>}
+                  <p className="text-xs">{EXTRAS.map(([key, label]) => `${label}: ${k[key] === null ? "not specified" : k[key] ? "included" : "not included"}`).join(" · ")}</p>
+                  {k.youtubeUrl && <p className="break-all text-xs">Video: {link(k.youtubeUrl)}</p>}
+                </div>
+              </div>
             </li>
           ))}
         </ul>
       )}
+
+      <h3 className="mb-2 mt-6 text-sm font-bold">Portfolio</h3>
+      {d.portfolio.length === 0 ? <p className="text-sm text-muted">No portfolio uploaded.</p> : d.portfolio.map((s) => (
+        <div key={s.name} className="mb-4">
+          <p className="text-sm font-semibold">{s.name} <span className="font-normal text-muted">· {s.images.length} images</span></p>
+          {s.videoUrls.length > 0 && <p className="break-all text-xs text-muted">Videos: {s.videoUrls.map((u, n) => <span key={u}>{n > 0 && ", "}{link(u)}</span>)}</p>}
+          <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-6">
+            {s.images.map((im) => (
+              <div key={im.id}>
+                <Photo src={im.url} alt={im.alt ?? s.name} className="aspect-square w-full rounded-lg border border-line" sizes="140px" />
+                <div className="mt-1"><StatusBadge status={im.status} /></div>
+              </div>
+            ))}
+          </div>
+          {s.images.length === 0 && <p className="text-xs text-muted">No images.</p>}
+        </div>
+      ))}
 
       <h3 className="mb-3 mt-6 text-sm font-bold">Edit details</h3>
       <AdminForm action={updatePhotographer} submit="Save details" className="grid gap-4 sm:grid-cols-2">
@@ -92,7 +143,8 @@ async function PhotographersTab({ sp }: { sp: Params }) {
   const status = first(sp.status) ?? "";
   const sort = first(sp.sort) ?? "submitted";
   const view = first(sp.view);
-  const rows = await getPhotographers({ q, status, sort });
+  const page = pageOf(sp.page);
+  const { rows, hasNext } = await getPhotographers({ q, status, sort, page });
   return (
     <>
       {isUuid(view) && <Detail id={view} />}
@@ -126,6 +178,7 @@ async function PhotographersTab({ sp }: { sp: Params }) {
           </tr>
         ))}
       </DataTable>
+      <Pager path="/admin/photographers" sp={sp} page={page} hasNext={hasNext} />
     </>
   );
 }
@@ -135,8 +188,9 @@ async function ReviewsTab({ sp }: { sp: Params }) {
   const status = first(sp.rstatus) ?? "pending";
   const photographerId = first(sp.rphotographer) ?? "";
   const serviceId = first(sp.rservice) ?? "";
-  const [reviews, photographers, services] = await Promise.all([
-    getReviews({ photographerId, serviceId, status: status === "all" ? undefined : status }),
+  const page = pageOf(sp.rpage);
+  const [{ rows: reviews, hasNext }, photographers, services] = await Promise.all([
+    getReviews({ photographerId, serviceId, status: status === "all" ? undefined : status, page }),
     getPhotographerOptions(),
     getServiceOptions(),
   ]);
@@ -176,22 +230,25 @@ async function ReviewsTab({ sp }: { sp: Params }) {
           </div>
         ))}
       </div>
+      <Pager path="/admin/photographers" sp={sp} page={page} hasNext={hasNext} param="rpage" />
     </>
   );
 }
 
 export default async function AdminPhotographers({ searchParams }: PageProps<"/admin/photographers">) {
   const sp = await searchParams;
+  const active = first(sp.tab) === "reviews" ? "reviews" : "list";
   return (
     <>
       <PageTitle title="Photographers" />
-      <Tabs
-        initial={first(sp.tab)}
+      <LinkTabs
+        active={active}
         tabs={[
-          { id: "list", label: "Photographers", content: <PhotographersTab sp={sp} /> },
-          { id: "reviews", label: "Reviews", content: <ReviewsTab sp={sp} /> },
+          { id: "list", label: "Photographers", href: "/admin/photographers" },
+          { id: "reviews", label: "Reviews", href: "/admin/photographers?tab=reviews" },
         ]}
       />
+      <div role="tabpanel" className="pt-6">{active === "reviews" ? <ReviewsTab sp={sp} /> : <PhotographersTab sp={sp} />}</div>
     </>
   );
 }

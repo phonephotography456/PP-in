@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, ne, sql } from "drizzle-orm";
 import {
   cities, packageImages, packages, photographerPhones, photographers, photographerServices,
   portfolioImages, portfolioSegments, services, smartphoneBrands, smartphoneModels, states,
@@ -23,13 +23,13 @@ export const PORTFOLIO_VIDEO_FIELDS = ["video1", "video2", "video3"] as const;
  * Verified photographer identity or redirect. Every panel page and server action starts here;
  * the returned user id comes from supabase.auth.getUser(), never from client input.
  */
-export const requirePhotographer = () => requireRole("photographer", "/photographer/login");
+export const requirePhotographer = (strict = false) => requireRole("photographer", "/photographer/login", strict);
 
 export type PanelTx = Parameters<Parameters<typeof withUser>[1]>[0];
 
 /** Transaction as the photographer's own JWT: Postgres RLS + guard triggers apply on top of app checks. */
-export async function asPhotographer<T>(fn: (tx: PanelTx, me: { id: string; userId: string; status: (typeof photographers.status.enumValues)[number] }) => Promise<T>) {
-  const user = await requirePhotographer();
+export async function asPhotographer<T>(fn: (tx: PanelTx, me: { id: string; userId: string; status: (typeof photographers.status.enumValues)[number] }) => Promise<T>, strict = false) {
+  const user = await requirePhotographer(strict);
   const run = () =>
     withUser(user.id, async (tx) => {
       const [me] = await tx
@@ -69,23 +69,29 @@ export function completion(p: {
 
 export const getDashboardData = () =>
   asPhotographer(async (tx, me) => {
-    // Independent reads, sent together instead of one after another.
-    const [[p], svc, pk, ph, imgs] = await Promise.all([
-      tx.select().from(photographers).where(eq(photographers.id, me.id)),
-      tx.select({ id: photographerServices.id }).from(photographerServices).where(eq(photographerServices.photographerId, me.id)),
-      tx.select({ status: packages.status }).from(packages).where(eq(packages.photographerId, me.id)),
-      tx.select({ id: photographerPhones.id }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id)),
+    // Counts and the few profile columns the page shows: no row lists, no long text (about is cut to 1 character,
+    // enough to tell whether it is filled in).
+    const [[p], [svc], [ph], pk, [img]] = await Promise.all([
+      tx.select({
+        businessName: photographers.businessName, slug: photographers.slug, status: photographers.status,
+        profilePhotoUrl: photographers.profilePhotoUrl, bannerUrl: photographers.bannerUrl,
+        about: sql<string | null>`left(btrim(${photographers.about}), 1)`,
+        phone: photographers.phone, whatsapp: photographers.whatsapp, stateId: photographers.stateId, cityId: photographers.cityId,
+      }).from(photographers).where(eq(photographers.id, me.id)),
+      tx.select({ n: count() }).from(photographerServices).where(eq(photographerServices.photographerId, me.id)),
+      tx.select({ n: count() }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id)),
+      tx.select({ status: packages.status, n: count() }).from(packages).where(eq(packages.photographerId, me.id)).groupBy(packages.status),
       tx
-        .select({ status: portfolioImages.status })
+        .select({ total: count(), pending: sql<number>`count(*) filter (where ${portfolioImages.status} = 'pending_review')::int` })
         .from(portfolioImages)
         .innerJoin(portfolioSegments, eq(portfolioSegments.id, portfolioImages.segmentId))
         .where(eq(portfolioSegments.photographerId, me.id)),
     ]);
-    const counts = { models: ph.length, services: svc.length, packages: pk.length };
+    const counts = { models: ph.n, services: svc.n, packages: pk.reduce((a, r) => a + r.n, 0) };
     return {
       p, counts, completion: completion(p, counts),
-      byStatus: (s: string) => pk.filter((k) => k.status === s).length,
-      portfolio: { total: imgs.length, pending: imgs.filter((i) => i.status === "pending_review").length },
+      byStatus: (s: string) => pk.find((k) => k.status === s)?.n ?? 0,
+      portfolio: { total: img.total, pending: img.pending },
     };
   });
 
@@ -157,9 +163,11 @@ export const getPortfolioData = () =>
     return { portfolios, used: imgs.filter((i) => i.status !== "inactive").length };
   });
 
-/** False while a new photographer still has to finish the 5-step setup (/photographer/setup). */
-export const isOnboarded = () =>
-  asPhotographer(async (tx, me) => {
-    const [row] = await tx.select({ done: photographers.onboardingCompleted }).from(photographers).where(eq(photographers.id, me.id));
+/** False while a new photographer still has to finish the 5-step setup (/photographer/setup). One query, no profile lookup first. */
+export const isOnboarded = async () => {
+  const user = await requirePhotographer();
+  return withUser(user.id, async (tx) => {
+    const [row] = await tx.select({ done: photographers.onboardingCompleted }).from(photographers).where(eq(photographers.userId, user.id));
     return row?.done ?? true;
   });
+};

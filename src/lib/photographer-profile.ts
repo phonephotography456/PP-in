@@ -1,7 +1,7 @@
 import "server-only";
 import { randomBytes, randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import type { User } from "@supabase/supabase-js";
+import type { Principal } from "@/lib/auth";
 import { db } from "@/db";
 import { withUser } from "@/db/with-user";
 import { photographers, serviceReviews } from "@/db/schema";
@@ -13,7 +13,7 @@ const slugify = (s: string) =>
  * Creates the pending-approval photographer profile for a verified photographer account.
  * Idempotent (unique user_id); runs under RLS as the user. Data comes from signup metadata.
  */
-export async function ensurePhotographerProfile(user: User) {
+export async function ensurePhotographerProfile(user: Principal) {
   // Email signup stores business_name; Google sign-up only has the Google profile name.
   const meta = user.user_metadata ?? {};
   const name = String(meta.business_name || meta.full_name || meta.name || "").trim() || "New Photographer";

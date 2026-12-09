@@ -28,8 +28,8 @@ function reject(msg: string): never {
 /** Every action: verify admin first, run, map errors to a message, refresh admin + public pages. */
 async function run(work: (tx: Tx) => Promise<string>): Promise<Result> {
   try {
-    const ok = await asAdmin(work);
-    revalidatePath("/", "layout");
+    const ok = await asAdmin(work, true);
+    revalidatePath("/admin", "layout"); // public pages refresh through PUBLIC_TAG below
     updateTag(PUBLIC_TAG);
     return { ok };
   } catch (e) {
@@ -138,7 +138,7 @@ export async function updatePhotographer(_: Result, fd: FormData) {
 
 // ---------- Reviews ----------
 export async function setReviewStatus(_: Result, fd: FormData) {
-  const admin = await requireAdmin();
+  const admin = await requireAdmin(true);
   return run(async (tx) => {
     const status = oneOf(["approved", "rejected"], fd.get("status")) ?? reject("Invalid status.");
     try {

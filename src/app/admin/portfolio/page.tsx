@@ -1,8 +1,9 @@
 import { Act } from "@/components/AdminForm";
+import { Pager } from "@/components/Pager";
 import { PageTitle } from "@/components/PanelUI";
 import { Photo } from "@/components/Photo";
 import { StatusBadge } from "@/components/StatusBadge";
-import { IMAGE_STATUSES, getPortfolioImages } from "@/lib/admin-data";
+import { IMAGE_STATUSES, getPortfolioImages, pageOf } from "@/lib/admin-data";
 import { setImageStatus } from "../actions";
 
 export const metadata = { title: "Admin Portfolio" };
@@ -14,7 +15,8 @@ export default async function AdminPortfolio({ searchParams }: PageProps<"/admin
   // Default to the moderation queue; "all" is an explicit choice.
   const raw = Array.isArray(sp.status) ? sp.status[0] : sp.status;
   const status = raw ?? "pending_review";
-  const images = await getPortfolioImages({ status: status === "all" ? undefined : status });
+  const page = pageOf(sp.page);
+  const { rows: images, hasNext } = await getPortfolioImages({ status: status === "all" ? undefined : status, page });
   return (
     <>
       <PageTitle title="Portfolio" sub="Review and moderate uploaded images." action={
@@ -45,6 +47,7 @@ export default async function AdminPortfolio({ searchParams }: PageProps<"/admin
           </div>
         ))}
       </div>
+      <Pager path="/admin/portfolio" sp={sp} page={page} hasNext={hasNext} />
     </>
   );
 }

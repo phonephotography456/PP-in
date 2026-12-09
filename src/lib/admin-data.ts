@@ -26,6 +26,17 @@ export const REVIEW_STATUSES = serviceReviews.status.enumValues;
 export const IMAGE_STATUSES = portfolioImages.status.enumValues;
 export const LEVELS = packages.level.enumValues;
 
+/** Rows per admin list page. 24 fills the 2, 3 and 4 column portfolio grid evenly. */
+export const PAGE_SIZE = 24;
+/** 1-based page number from a query-string value; anything unusable is page 1. */
+export const pageOf = (v: unknown) => {
+  const n = Number(Array.isArray(v) ? v[0] : v);
+  return Number.isInteger(n) && n >= 1 && n <= 10000 ? n : 1;
+};
+/** Query window for one page: one extra row tells whether a next page exists, so no count query is needed. */
+const win = (page: number) => ({ limit: PAGE_SIZE + 1, offset: (page - 1) * PAGE_SIZE });
+const paged = <T>(rows: T[]) => ({ rows: rows.slice(0, PAGE_SIZE), hasNext: rows.length > PAGE_SIZE });
+
 // ---------- Dashboard ----------
 export const getDashboard = () =>
   asAdmin(async (tx) => {
@@ -65,7 +76,7 @@ export const PHOTOGRAPHER_SORTS = {
 } as const;
 const SORT_COLUMN = { submitted: photographers.submittedAt, approved: photographers.approvedAt, registered: photographers.createdAt };
 
-export const getPhotographers = (f: { q?: string; status?: string; sort?: string }) =>
+export const getPhotographers = (f: { q?: string; status?: string; sort?: string; page?: number }) =>
   asAdmin(async (tx) => {
     const conds: SQL[] = [];
     const status = oneOf(PHOTOGRAPHER_STATUSES, f.status);
@@ -74,7 +85,7 @@ export const getPhotographers = (f: { q?: string; status?: string; sort?: string
     if (q) conds.push(or(ilike(photographers.businessName, `%${q}%`), ilike(photographers.email, `%${q}%`), ilike(photographers.phone, `%${q}%`))!);
     // One query: each listed photographer's phones are aggregated in SQL (indexed by photographer_id) instead of a
     // second round trip plus filtering every phone row in JavaScript for every photographer.
-    return tx
+    const rows = await tx
       .select({
         id: photographers.id, name: photographers.businessName, status: photographers.status, phone: photographers.phone,
         email: photographers.email, createdAt: photographers.createdAt, submittedAt: photographers.submittedAt, approvedAt: photographers.approvedAt,
@@ -87,22 +98,36 @@ export const getPhotographers = (f: { q?: string; status?: string; sort?: string
       .leftJoin(cities, eq(cities.id, photographers.cityId))
       .leftJoin(states, eq(states.id, photographers.stateId))
       .where(and(...conds))
-      .orderBy(sql`${SORT_COLUMN[oneOf(Object.keys(PHOTOGRAPHER_SORTS) as (keyof typeof PHOTOGRAPHER_SORTS)[], f.sort) ?? "submitted"]} desc nulls last`, desc(photographers.createdAt))
-      .limit(100);
+      .orderBy(sql`${SORT_COLUMN[oneOf(Object.keys(PHOTOGRAPHER_SORTS) as (keyof typeof PHOTOGRAPHER_SORTS)[], f.sort) ?? "submitted"]} desc nulls last`, desc(photographers.createdAt), desc(photographers.id))
+      .limit(win(f.page ?? 1).limit).offset(win(f.page ?? 1).offset);
+    return paged(rows);
   });
 
 export const getPhotographerDetail = (id: string) =>
   asAdmin(async (tx) => {
     const [p] = await tx.select().from(photographers).where(eq(photographers.id, id)).limit(1);
     if (!p) return null;
-    const [svc, phones, pkgs, images, stateRows, cityRows] = await Promise.all([
+    const [svc, phones, pkgs, pkgImgs, segs, images, stateRows, cityRows] = await Promise.all([
       tx.select({ name: services.name }).from(photographerServices).innerJoin(services, eq(services.id, photographerServices.serviceId)).where(eq(photographerServices.photographerId, id)),
       tx.select({ model: smartphoneModels.name, brand: smartphoneBrands.name }).from(photographerPhones)
         .innerJoin(smartphoneModels, eq(smartphoneModels.id, photographerPhones.modelId))
         .innerJoin(smartphoneBrands, eq(smartphoneBrands.id, smartphoneModels.brandId))
         .where(eq(photographerPhones.photographerId, id)),
-      tx.select({ name: packages.name, level: packages.level, status: packages.status, basePrice: packages.basePrice, offerPrice: packages.offerPrice, service: services.name }).from(packages)
+      tx.select({
+        id: packages.id, name: packages.name, level: packages.level, status: packages.status, basePrice: packages.basePrice, offerPrice: packages.offerPrice, service: services.name,
+        shortDescription: packages.shortDescription, inclusions: packages.inclusions, detailedDescription: packages.detailedDescription, youtubeUrl: packages.youtubeUrl,
+        travelStay: packages.travelStayIncluded, location: packages.locationIncluded, makeup: packages.makeupIncluded, costume: packages.costumeIncluded,
+      }).from(packages)
         .innerJoin(services, eq(services.id, packages.serviceId)).where(eq(packages.photographerId, id)).orderBy(asc(services.name), asc(packages.level)),
+      tx.select({ packageId: packageImages.packageId, url: packageImages.imageUrl, alt: packageImages.altText }).from(packageImages)
+        .innerJoin(packages, eq(packages.id, packageImages.packageId)).where(eq(packages.photographerId, id)).orderBy(asc(packageImages.sortOrder)),
+      // Every portfolio image the photographer uploaded, any status, so the admin sees exactly what will go live.
+      tx.select({ segmentId: portfolioSegments.id, segment: portfolioSegments.name, videoUrls: portfolioSegments.videoUrls, imageId: portfolioImages.id, url: portfolioImages.imageUrl, alt: portfolioImages.altText, status: portfolioImages.status })
+        .from(portfolioSegments)
+        .leftJoin(portfolioImages, eq(portfolioImages.segmentId, portfolioSegments.id))
+        .where(eq(portfolioSegments.photographerId, id))
+        .orderBy(asc(portfolioSegments.sortOrder), asc(portfolioSegments.name), asc(portfolioImages.sortOrder))
+        .limit(300),
       tx.select({ status: portfolioImages.status, n: count() }).from(portfolioImages)
         .innerJoin(portfolioSegments, eq(portfolioSegments.id, portfolioImages.segmentId))
         .where(eq(portfolioSegments.photographerId, id)).groupBy(portfolioImages.status),
@@ -110,17 +135,27 @@ export const getPhotographerDetail = (id: string) =>
       tx.select({ id: states.id, name: states.name, active: states.isActive }).from(states).orderBy(asc(states.sortOrder), asc(states.name)),
       tx.select({ id: cities.id, stateId: cities.stateId, name: cities.name, active: cities.isActive }).from(cities).orderBy(asc(cities.sortOrder), asc(cities.name)),
     ]);
-    return { p, services: svc.map((s) => s.name), phones: phones.map((x) => `${x.brand} ${x.model}`), packages: pkgs, images, states: stateRows, cities: cityRows };
+    const portfolio = new Map<string, { name: string; videoUrls: string[]; images: { id: string; url: string; alt: string | null; status: ImageStatus }[] }>();
+    for (const r of segs) {
+      const seg = portfolio.get(r.segmentId) ?? { name: r.segment, videoUrls: r.videoUrls, images: [] };
+      if (r.imageId && r.url && r.status) seg.images.push({ id: r.imageId, url: r.url, alt: r.alt, status: r.status });
+      portfolio.set(r.segmentId, seg);
+    }
+    return {
+      p, services: svc.map((s) => s.name), phones: phones.map((x) => `${x.brand} ${x.model}`),
+      packages: pkgs.map((k) => ({ ...k, images: pkgImgs.filter((i) => i.packageId === k.id) })),
+      portfolio: [...portfolio.values()], images, states: stateRows, cities: cityRows,
+    };
   });
 
-export const getReviews = (f: { photographerId?: string; serviceId?: string; status?: string }) =>
+export const getReviews = (f: { photographerId?: string; serviceId?: string; status?: string; page?: number }) =>
   asAdmin(async (tx) => {
     const conds: SQL[] = [];
     if (isUuid(f.photographerId)) conds.push(eq(serviceReviews.photographerId, f.photographerId));
     if (isUuid(f.serviceId)) conds.push(eq(serviceReviews.serviceId, f.serviceId));
     const status = oneOf(REVIEW_STATUSES, f.status);
     if (status) conds.push(eq(serviceReviews.status, status));
-    const rows = await tx
+    const { rows, hasNext } = paged(await tx
       .select({
         id: serviceReviews.id, rating: serviceReviews.rating, title: serviceReviews.title, text: serviceReviews.reviewText,
         status: serviceReviews.status, submittedAt: serviceReviews.submittedAt, reviewerUserId: serviceReviews.reviewerUserId,
@@ -132,15 +167,15 @@ export const getReviews = (f: { photographerId?: string; serviceId?: string; sta
       .innerJoin(services, eq(services.id, serviceReviews.serviceId))
       .leftJoin(packages, eq(packages.id, serviceReviews.packageId))
       .where(and(...conds))
-      .orderBy(desc(serviceReviews.submittedAt))
-      .limit(100);
+      .orderBy(desc(serviceReviews.submittedAt), desc(serviceReviews.id))
+      .limit(win(f.page ?? 1).limit).offset(win(f.page ?? 1).offset));
     // auth.users is not readable by `authenticated`; this admin-only SQL function returns the emails.
     const ids = [...new Set(rows.map((r) => r.reviewerUserId))];
     const emails = ids.length
       ? await tx.execute<{ id: string; email: string }>(sql`select id, email from public.admin_reviewer_emails(array[${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}])`)
       : [];
     const emailOf = new Map(Array.from(emails, (e) => [e.id, e.email]));
-    return rows.map((r) => ({ ...r, reviewerEmail: emailOf.get(r.reviewerUserId) ?? null }));
+    return { rows: rows.map((r) => ({ ...r, reviewerEmail: emailOf.get(r.reviewerUserId) ?? null })), hasNext };
   });
 
 export const getPhotographerOptions = () =>
@@ -208,7 +243,7 @@ export const getLocations = () =>
 // ---------- Packages ----------
 export const PRICE_BUCKETS = { under5k: "Under ₹5,000", mid: "₹5,000 – ₹15,000", over15k: "₹15,000+" } as const;
 
-export const getPackages = (f: { photographerId?: string; serviceId?: string; level?: string; price?: string; status?: string }) =>
+export const getPackages = (f: { photographerId?: string; serviceId?: string; level?: string; price?: string; status?: string; page?: number }) =>
   asAdmin(async (tx) => {
     const conds: SQL[] = [];
     if (isUuid(f.photographerId)) conds.push(eq(packages.photographerId, f.photographerId));
@@ -221,7 +256,7 @@ export const getPackages = (f: { photographerId?: string; serviceId?: string; le
     if (f.price === "mid") conds.push(and(gte(packages.offerPrice, "5000"), lt(packages.offerPrice, "15000"))!);
     if (f.price === "over15k") conds.push(gte(packages.offerPrice, "15000"));
     const imageCount = countBy(tx, packageImages.packageId, "image_count");
-    return tx
+    const rows = await tx
       .select({
         id: packages.id, name: packages.name, level: packages.level, basePrice: packages.basePrice, offerPrice: packages.offerPrice, status: packages.status,
         photographer: photographers.businessName, service: services.name,
@@ -233,15 +268,16 @@ export const getPackages = (f: { photographerId?: string; serviceId?: string; le
       .leftJoin(imageCount, eq(imageCount.key, packages.id))
       .where(and(...conds))
       // pending first so moderation work is on top
-      .orderBy(sql`(${packages.status} = 'pending_review') desc`, desc(packages.updatedAt))
-      .limit(200);
+      .orderBy(sql`(${packages.status} = 'pending_review') desc`, desc(packages.updatedAt), desc(packages.id))
+      .limit(win(f.page ?? 1).limit).offset(win(f.page ?? 1).offset);
+    return paged(rows);
   });
 
 // ---------- Portfolio ----------
-export const getPortfolioImages = (f: { status?: string }) =>
+export const getPortfolioImages = (f: { status?: string; page?: number }) =>
   asAdmin(async (tx) => {
     const status = oneOf(IMAGE_STATUSES, f.status);
-    return tx
+    const rows = await tx
       .select({
         id: portfolioImages.id, url: portfolioImages.imageUrl, alt: portfolioImages.altText, status: portfolioImages.status,
         segment: portfolioSegments.name, photographer: photographers.businessName,
@@ -250,8 +286,9 @@ export const getPortfolioImages = (f: { status?: string }) =>
       .innerJoin(portfolioSegments, eq(portfolioSegments.id, portfolioImages.segmentId))
       .innerJoin(photographers, eq(photographers.id, portfolioSegments.photographerId))
       .where(status ? eq(portfolioImages.status, status) : undefined)
-      .orderBy(desc(portfolioImages.updatedAt))
-      .limit(120);
+      .orderBy(desc(portfolioImages.updatedAt), desc(portfolioImages.id))
+      .limit(win(f.page ?? 1).limit).offset(win(f.page ?? 1).offset);
+    return paged(rows);
   });
 
 // ---------- Homepage ----------
