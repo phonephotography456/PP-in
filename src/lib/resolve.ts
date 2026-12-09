@@ -53,6 +53,14 @@ export async function profileRouteExists(tx: Tx, slug: string) {
   return rows.length > 0;
 }
 
+/** Slugs of the active services an approved photographer has published packages for. */
+export async function profileServiceSlugs(tx: Tx, slug: string) {
+  const rows = await tx.execute<{ slug: string }>(sql`
+    select distinct s.slug from packages pk join photographers p on p.id = pk.photographer_id join services s on s.id = pk.service_id
+    where p.slug = ${slug} and p.status = 'approved' and pk.status = 'published' and s.status = 'active'`);
+  return rows.map((r) => r.slug);
+}
+
 /**
  * Top-level paths the app itself owns. A landing page (/<slug>) may not use one: the app route would always win and
  * the page could never be reached. scripts/test-cms.mjs checks this list against the folders in src/app.

@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withAnon } from "@/db/with-anon";
 import { sameOrigin } from "@/lib/csrf";
 import { authFetch } from "@/lib/deadline";
-import { RESERVED_SLUGS, blogRouteExists, findListing, findService, landingRouteExists, profileRouteExists } from "@/lib/resolve";
+import { RESERVED_SLUGS, blogRouteExists, findListing, findService, landingRouteExists, profileRouteExists, profileServiceSlugs } from "@/lib/resolve";
 
 type Role = "customer" | "photographer" | "admin";
 const HOME: Record<Role, string> = { admin: "/admin/dashboard", photographer: "/photographer/dashboard", customer: "/" };
@@ -18,11 +18,31 @@ const AREAS: { prefix: string; role: Role; login: string }[] = [
 const PUBLIC = /^\/(photographer|reviewer)\/(login|register|verify|forgot-password|reset-password)$/;
 
 /**
+ * Short per-instance memo for the lookups below. They run in front of every public page, cached or not, so without it
+ * each visit waits for a database round trip before the page (a CDN hit) can even start. A change shows up within the
+ * TTL: the page itself always renders current data, this only decides 404 vs 200 and the service rewrite.
+ */
+const MEMO_MS = process.env.NODE_ENV === "production" ? 60_000 : 0;
+const MEMO_MAX = 1000;
+const memo = new Map<string, { value: unknown; expires: number }>();
+async function memoised<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const hit = memo.get(key);
+  if (hit && hit.expires > Date.now()) return hit.value as T;
+  const value = await load();
+  if (MEMO_MS) {
+    if (memo.size >= MEMO_MAX) memo.clear();
+    memo.set(key, { value, expires: Date.now() + MEMO_MS });
+  }
+  return value;
+}
+
+/**
  * Public dynamic routes whose slugs must exist. Pages stream after a static shell, so a notFound() thrown inside
  * them keeps HTTP 200; checking here, before any response starts, gives crawlers a real 404.
  * Returns true when the path is a valid public page (or not one of these routes).
  */
-async function publicRouteExists(pathname: string) {
+const publicRouteExists = (pathname: string) => memoised(`route:${pathname}`, () => lookupRoute(pathname));
+async function lookupRoute(pathname: string) {
   try {
     const seg = pathname.split("/").filter(Boolean).map(decodeURIComponent);
     const [root, a, b, c, d] = seg;
@@ -52,6 +72,16 @@ export async function proxy(request: NextRequest) {
   if (old) return NextResponse.redirect(new URL(`/photographers/p/${old[1]}?service=${old[2]}`, request.url), 308);
   if (!(await publicRouteExists(pathname))) {
     return NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });
+  }
+  // /photographers/p/<slug>?service=<service> is the public URL. Serve it from the prerendered per-service route
+  // instead of rendering the page on every request (reading ?service= in the page makes it dynamic). An unknown
+  // service keeps the plain page, which shows the first service.
+  const profile = pathname.match(/^\/photographers\/p\/([^/]+)\/?$/);
+  const service = request.nextUrl.searchParams.get("service");
+  if (profile && service) {
+    const slug = decodeURIComponent(profile[1]);
+    const services = await memoised(`services:${slug}`, () => withAnon((tx) => profileServiceSlugs(tx, slug))).catch((): string[] => []);
+    if (services.includes(service)) return NextResponse.rewrite(new URL(`/photographers/p/${profile[1]}/${encodeURIComponent(service)}`, request.url));
   }
   const area = AREAS.find((a) => pathname === a.prefix || pathname.startsWith(a.prefix + "/"));
   if (!area || PUBLIC.test(pathname)) return NextResponse.next();

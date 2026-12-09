@@ -40,8 +40,8 @@ function readSitemapData() {
       group by st.slug, c.slug, s.slug`);
     // Approved photographers' pages for each active service they have published packages for. A profile is only
     // indexable (and listed) when it has at least one of those, so profile URLs come from the same rows.
-    const profiles = await tx.execute<{ slug: string; updated: Date }>(sql`
-      select p.slug, max(greatest(p.updated_at, pk.updated_at)) as updated
+    const profiles = await tx.execute<{ slug: string; services: string[]; updated: Date }>(sql`
+      select p.slug, array_agg(distinct s.slug) as services, max(greatest(p.updated_at, pk.updated_at)) as updated
       from packages pk join photographers p on p.id = pk.photographer_id join services s on s.id = pk.service_id
       where pk.status = 'published' and p.status = 'approved' and s.status = 'active'
       group by p.slug`);
@@ -81,7 +81,7 @@ function readSitemapData() {
       services: entries(byService),
       stateServices: entries(byStateService, cityKeys),
       cityServices: entries(byCityService),
-      profiles: profiles.map((r) => ({ slug: r.slug, updated: new Date(r.updated) })),
+      profiles: profiles.map((r) => ({ slug: r.slug, services: r.services, updated: new Date(r.updated) })),
       latest: [...byService.values()].reduce<Date | undefined>((a, d) => (!a || d > a ? d : a), undefined),
     };
   });
