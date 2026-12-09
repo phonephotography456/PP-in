@@ -5,6 +5,8 @@ import { PAGE_SIZE, listPhotographers, searchPackages, type Filters } from "@/li
 import { isFiltered } from "@/lib/seo";
 
 export type SP = Promise<Record<string, string | string[] | undefined>>;
+/** No URL filters: lets a Suspense fallback render the default (unfiltered) results from the cache, ahead of the request-time render. */
+export const NO_PARAMS: SP = Promise.resolve({});
 export const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
 
 export async function readFilters(searchParams: SP, force: Filters = {}): Promise<Filters & { page: number }> {

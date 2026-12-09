@@ -5,9 +5,11 @@ import { Suspense } from "react";
 import { LocationStrip } from "@/components/CityStrip";
 import { JsonLd } from "@/components/JsonLd";
 import { JoinCta } from "@/components/JoinCta";
+import { DefaultResults } from "@/components/DefaultResults";
+import { CardGridSkeleton } from "@/components/Skeletons";
 import { PageHero } from "@/components/PageHero";
 import { FiltersBar, FiltersFallback } from "@/components/FiltersBar";
-import { PackageResults, readFilters } from "@/components/Listing";
+import { NO_PARAMS, PackageResults, readFilters } from "@/components/Listing";
 import { inr } from "@/lib/format";
 import { breadcrumbJsonLd } from "@/lib/jsonld";
 import { PAGE_SIZE, getCoverage, resolveService, searchPackages } from "@/lib/public";
@@ -79,7 +81,8 @@ async function Body({ params, searchParams }: Pick<PageProps<"/services/[service
           </aside>
 
           <div className="min-w-0">
-            <Suspense fallback={<p className="text-sm text-muted">Loading packages…</p>}>
+            {/* Fallback = the default list from the cache, so it is in the first HTML; the request-time render swaps in filtered results. */}
+            <Suspense fallback={<DefaultResults skeleton={<CardGridSkeleton inline />}><PackageResults inline basePath={path} force={{ service: s.slug }} searchParams={NO_PARAMS} /></DefaultResults>}>
               <PackageResults inline basePath={path} force={{ service: s.slug }} searchParams={searchParams} />
             </Suspense>
           </div>

@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { PhotographerResults, readFilters } from "@/components/Listing";
+import { DefaultResults } from "@/components/DefaultResults";
+import { CardGridSkeleton } from "@/components/Skeletons";
+import { NO_PARAMS, PhotographerResults, readFilters } from "@/components/Listing";
 import { PAGE_SIZE, countPhotographers } from "@/lib/public";
 import { pageInRange, pageMetadata, pagePath, withPage } from "@/lib/seo";
 
@@ -19,7 +21,7 @@ export default function PhotographersPage({ searchParams }: PageProps<"/photogra
     <section className="container-page py-8">
       <h1 className="heading-page">Browse photographers</h1>
       <div className="mt-8">
-        <Suspense fallback={<p className="text-sm text-muted">Loading photographers…</p>}>
+        <Suspense fallback={<DefaultResults skeleton={<CardGridSkeleton />}><PhotographerResults filters={{}} searchParams={NO_PARAMS} basePath="/photographers" /></DefaultResults>}>
           <PhotographerResults filters={{}} searchParams={searchParams} basePath="/photographers" />
         </Suspense>
       </div>

@@ -7,7 +7,9 @@ import { JoinCta } from "./JoinCta";
 import { LocationStrip } from "./CityStrip";
 import { PageHero } from "./PageHero";
 import { breadcrumbJsonLd } from "@/lib/jsonld";
-import { PhotographerResults, readFilters, type SP } from "./Listing";
+import { DefaultResults } from "./DefaultResults";
+import { CardGridSkeleton } from "./Skeletons";
+import { NO_PARAMS, PhotographerResults, readFilters, type SP } from "./Listing";
 import { inr } from "@/lib/format";
 import { PAGE_SIZE, countPhotographers, getCoverage, resolveListing, type Coverage } from "@/lib/public";
 import { andList, pageInRange, pageMetadata, pagePath, plural, withPage } from "@/lib/seo";
@@ -142,7 +144,7 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
           <h2 className="sr-only">{title}</h2>
           {/* Own boundary: ?page= is request data, so only the grid streams; the heading and intro stay in the prerendered shell. */}
           {/* Fallback reserves about one card row, so the footer does not jump when the grid streams in (CLS). */}
-          <Suspense fallback={<p className="min-h-[28rem] text-sm text-muted">Loading photographers…</p>}>
+          <Suspense fallback={<DefaultResults skeleton={<CardGridSkeleton />}><PhotographerResults filters={{ state: loc.state.slug, city: citySlug, service: service?.slug }} searchParams={NO_PARAMS} basePath={here} /></DefaultResults>}>
             <PhotographerResults filters={{ state: loc.state.slug, city: citySlug, service: service?.slug }} searchParams={searchParams} basePath={here} />
           </Suspense>
         </section>

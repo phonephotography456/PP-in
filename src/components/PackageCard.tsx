@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { LevelIcon } from "./LevelIcon";
 import { VerifiedSeal } from "./VerifiedRating";
+import { LinkPending } from "./LinkPending";
 import { Photo } from "./Photo";
 import { Price } from "./Price";
 import { LEVEL_LABEL, serviceHref, telHref, whatsappHref } from "@/lib/format";
@@ -21,7 +22,7 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
       <div className="flex flex-1 flex-col px-5 pb-5">
         <Photo src={p.logo} alt={`${p.name} logo`} className="-mt-9 h-[72px] w-[72px] rounded-full border-4 border-canvas" sizes="72px" />
         <h3 className="mt-3 flex items-center gap-1.5 text-lg font-bold leading-snug">
-          <Link href={serviceHref(p.slug, pkg.serviceSlug)} className="after:absolute after:inset-0">{p.name}</Link>{" "}
+          <Link href={serviceHref(p.slug, pkg.serviceSlug)} className="after:absolute after:inset-0">{p.name}<LinkPending /></Link>{" "}
           <VerifiedSeal size={18} />
         </h3>
         <ul className="mt-2 flex flex-wrap gap-2">

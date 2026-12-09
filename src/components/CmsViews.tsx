@@ -2,7 +2,9 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { FiltersBar, FiltersFallback } from "./FiltersBar";
 import { JsonLd } from "./JsonLd";
-import { PAGE_BUDGET, PackageResults, type SP } from "./Listing";
+import { DefaultResults } from "./DefaultResults";
+import { CardGridSkeleton } from "./Skeletons";
+import { NO_PARAMS, PAGE_BUDGET, PackageResults, type SP } from "./Listing";
 import { Photo } from "./Photo";
 import { RichText } from "./RichText";
 import type { Values } from "./SearchFilters";
@@ -56,7 +58,7 @@ export function LandingPageView({ lp, path, searchParams }: { lp: LandingPage; p
         </Suspense>
       </section>
 
-      <Suspense fallback={<div className="container-page pt-12 text-sm text-muted">Loading packages…</div>}>
+      <Suspense fallback={<DefaultResults skeleton={<CardGridSkeleton />}><PackageResults searchParams={NO_PARAMS} basePath={path} defaults={lp.filters} /></DefaultResults>}>
         <PackageResults searchParams={searchParams} basePath={path} defaults={lp.filters} />
       </Suspense>
 

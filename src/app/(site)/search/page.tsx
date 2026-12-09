@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { FiltersBar, FiltersFallback } from "@/components/FiltersBar";
 import { PackageResults } from "@/components/Listing";
+import { CardGridSkeleton } from "@/components/Skeletons";
 import { pageMetadata } from "@/lib/seo";
 
 // Internal search results: every filter combination is a duplicate view of other pages, so never indexed.
@@ -23,7 +24,7 @@ export default function SearchPage({ searchParams }: PageProps<"/search">) {
           </Suspense>
         </div>
       </section>
-      <Suspense fallback={<div className="container-page pt-12 text-sm text-muted">Loading packages…</div>}>
+      <Suspense fallback={<div className="container-page pt-10"><CardGridSkeleton /></div>}>
         <PackageResults searchParams={searchParams} />
       </Suspense>
     </>

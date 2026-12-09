@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Contact, Location } from "./PackageCard";
+import { LinkPending } from "./LinkPending";
 import { Photo } from "./Photo";
 import { VerifiedSeal } from "./VerifiedRating";
 import { serviceHref, telHref, whatsappHref } from "@/lib/format";
@@ -16,7 +17,7 @@ export function PhotographerCard({ p, service, viewServices = false, priority = 
       <div className="flex flex-1 flex-col px-5 pb-5">
         <Photo src={p.logo} alt={`${p.name} logo`} className="-mt-9 h-[72px] w-[72px] rounded-full border-4 border-canvas" sizes="72px" />
         <h3 className="mt-3 text-lg font-bold leading-snug">
-          <Link href={href} className="after:absolute after:inset-0">{p.name}</Link>
+          <Link href={href} className="after:absolute after:inset-0">{p.name}<LinkPending /></Link>
           <span className="ml-1.5 inline-block align-[-3px]"><VerifiedSeal size={18} /></span>
         </h3>
         {p.phoneModel && <p className="text-sm text-muted">Shot on {p.phoneModel}</p>}
