@@ -7,14 +7,12 @@ import { logout } from "./actions";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
-// Eight main pages plus the two Content Management areas. Account actions live outside the nav.
+// Main pages plus the two Content Management areas. A photographer's packages, portfolio and reviews live on their page. Account actions live outside the nav.
 const ITEMS = [
   { href: "/admin/dashboard", label: "Dashboard" },
   { href: "/admin/photographers", label: "Photographers" },
   { href: "/admin/master-data", label: "Master Data" },
   { href: "/admin/locations", label: "Locations" },
-  { href: "/admin/packages", label: "Packages" },
-  { href: "/admin/portfolio", label: "Portfolio" },
   { href: "/admin/homepage", label: "Homepage" },
   { href: "/admin/team", label: "Team" },
   { href: "/admin/contact", label: "Contact" },
@@ -25,9 +23,7 @@ const ITEMS = [
 // Runs after the role guard; each badge counts work waiting for an admin on that page.
 async function Shell({ children }: { children: ReactNode }) {
   const b = await getAdminBadges();
-  const badge: Record<string, number> = {
-    "/admin/photographers": b.photographers, "/admin/packages": b.packages, "/admin/portfolio": b.portfolio, "/admin/contact": b.contact,
-  };
+  const badge: Record<string, number> = { "/admin/photographers": b.photographers, "/admin/contact": b.contact };
   const items = ITEMS.map((i) => ({ ...i, badge: badge[i.href] }));
   return <PanelShell title="Admin panel" items={items} logout={logout}>{children}</PanelShell>;
 }

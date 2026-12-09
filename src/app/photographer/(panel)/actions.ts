@@ -7,6 +7,7 @@ import {
   cities, packageImages, packages, photographerPhones, photographers, photographerServices,
   portfolioImages, portfolioSegments, services, smartphoneModels, states,
 } from "@/db/schema";
+import { db } from "@/db";
 import { dbMessage } from "@/lib/admin";
 import { LEVEL_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isUuid } from "@/lib/admin-data";
@@ -14,7 +15,7 @@ import { requirePhotographer, asPhotographer, completion, LEVELS, MAX_SMARTPHONE
 import { PUBLIC_TAG } from "@/lib/public";
 import { purgeUrls } from "@/lib/r2";
 import { createClient } from "@/lib/supabase/server";
-import { email as emailOf, passwordOk, phone10, str } from "@/lib/validate";
+import { OTHER_CITY, email as emailOf, passwordOk, phone10, str } from "@/lib/validate";
 
 /** `field` = name of the input the error belongs to; the form shows it under that box. */
 export type Result = { ok?: string; error?: string; field?: string; id?: string } | null;
@@ -93,12 +94,23 @@ const instagramUrl = (fd: FormData) => {
  * after that the saved location is kept as is (nothing to write) and only an admin can change it. The DB guard
  * (guard_photographer_privileged_columns) enforces the same rule.
  */
-const lockedOr = async (cur: { cityId: string | null }, choose: () => Promise<{ stateId: string | null; cityId: string | null }>) =>
-  cur.cityId ? {} : choose();
+type Location = { stateId: string | null; cityId: string | null; otherCity: string | null };
+const lockedOr = async (cur: { cityId: string | null; otherCity: string | null }, choose: () => Promise<Location>) =>
+  cur.cityId || cur.otherCity ? {} : choose();
 
-/** State/city from the form, validated (inactive ones only if already saved). `required` = both must be chosen. */
-async function checkLocation(tx: PanelTx, cur: { stateId: string | null; cityId: string | null }, fd: FormData, required = false) {
+/**
+ * State/city from the form, validated (inactive ones only if already saved). `required` = both must be chosen.
+ * "Other" in the city select = a place typed in `otherCity` (no city_id until an admin maps it).
+ */
+async function checkLocation(tx: PanelTx, cur: { stateId: string | null; cityId: string | null }, fd: FormData, required = false): Promise<Location> {
   const stateId = isUuid(fd.get("stateId")) ? (fd.get("stateId") as string) : null;
+  if (fd.get("cityId") === OTHER_CITY) {
+    if (!stateId) return reject("Choose your state first.", "stateId");
+    const place = str(fd.get("otherCity"), 100) || reject("Enter your city or place.", "otherCity");
+    const [s] = await tx.select({ active: states.isActive }).from(states).where(eq(states.id, stateId));
+    if (!s || (!s.active && cur.stateId !== stateId)) reject("That state is not available.", "stateId");
+    return { stateId, cityId: null, otherCity: place };
+  }
   const cityId = isUuid(fd.get("cityId")) ? (fd.get("cityId") as string) : null;
   if (required && !stateId) reject("Choose your state.", "stateId");
   if (required && !cityId) reject("Choose your city.", "cityId");
@@ -111,7 +123,7 @@ async function checkLocation(tx: PanelTx, cur: { stateId: string | null; cityId:
     const [c] = await tx.select({ active: cities.isActive, stateId: cities.stateId }).from(cities).where(eq(cities.id, cityId));
     if (!c || c.stateId !== stateId || (!c.active && cur.cityId !== cityId)) reject("That city is not available for the chosen state.", "cityId");
   }
-  return { stateId, cityId };
+  return { stateId, cityId, otherCity: null };
 }
 
 /** Saves the selected smartphone models. Only ACTIVE ones are added/removed; deactivated links stay as history. Returns the new count. */
@@ -368,6 +380,50 @@ export async function movePackage(_: Result, fd: FormData) {
     await tx.update(packages).set({ status: move.to }).where(and(eq(packages.id, id), eq(packages.photographerId, me.id)));
     return move.to === "pending_review" ? "Submitted for review." : "Moved back to draft.";
   });
+}
+
+/** Hide a live package from the public site (published to paused) or show it again. Needs no review: an admin already approved it. */
+export async function setPackageVisible(_: Result, fd: FormData) {
+  return run(async (tx, me) => {
+    const show = fd.get("show") === "yes";
+    const rows = await tx.update(packages).set({ status: show ? "published" : "paused" })
+      .where(and(eq(packages.id, uuid(fd, "id")), eq(packages.photographerId, me.id), eq(packages.status, show ? "paused" : "published")))
+      .returning({ id: packages.id });
+    if (!rows.length) reject("That package cannot be changed right now.");
+    return show ? "Package is visible on the website." : "Package hidden from the website.";
+  });
+}
+
+/** Same for every package of one service at once: "Pause service" hides its live packages, "Resume service" shows them again. */
+export async function setServiceVisible(_: Result, fd: FormData) {
+  return run(async (tx, me) => {
+    const show = fd.get("show") === "yes";
+    const rows = await tx.update(packages).set({ status: show ? "published" : "paused" })
+      .where(and(eq(packages.serviceId, uuid(fd, "serviceId")), eq(packages.photographerId, me.id), eq(packages.status, show ? "paused" : "published")))
+      .returning({ id: packages.id });
+    if (!rows.length) reject(show ? "No paused packages to show." : "No live packages to hide.");
+    return show ? "Service is visible on the website." : "Service hidden from the website.";
+  });
+}
+
+/**
+ * The photographer deactivates their own account: profile, packages and portfolio disappear from the public site, and
+ * only an admin can reactivate it. Runs on the server-only connection because status is admin-only for the photographer's
+ * own database role. Approved accounts only, so an admin's "Reactivate" can never skip the approval of a pending one.
+ */
+export async function deactivateAccount(_: Result, fd: FormData): Promise<Result> {
+  if (str(fd.get("confirm"), 20) !== "deactivate") return { error: "Type deactivate to confirm.", field: "confirm" };
+  const user = await requirePhotographer(true);
+  try {
+    const rows = await db.update(photographers).set({ status: "inactive" })
+      .where(and(eq(photographers.userId, user.id), eq(photographers.status, "approved"))).returning({ id: photographers.id });
+    if (!rows.length) return { error: "Only an approved account can be deactivated. Contact us for help." };
+  } catch (e) {
+    return { error: dbMessage(e) };
+  }
+  revalidatePath("/photographer", "layout");
+  updateTag(PUBLIC_TAG);
+  redirect("/photographer/deactivated");
 }
 
 export async function deletePackage(_: Result, fd: FormData) {

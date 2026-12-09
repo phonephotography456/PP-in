@@ -51,11 +51,11 @@ export async function asPhotographer<T>(fn: (tx: PanelTx, me: { id: string; user
 /** Fields counted toward profile completion; shared by dashboard and the profile save. */
 export function completion(p: {
   profilePhotoUrl: string | null; bannerUrl: string | null; about: string | null; phone: string | null;
-  whatsapp: string | null; stateId: string | null; cityId: string | null;
+  whatsapp: string | null; stateId: string | null; cityId: string | null; otherCity?: string | null;
 }, counts: { models: number; services: number; packages: number }) {
   const items: [string, boolean, string][] = [
     ["Add contact phone and WhatsApp", !!(p.phone && p.whatsapp), "/photographer/profile"],
-    ["Choose your state and city", !!(p.stateId && p.cityId), "/photographer/profile"],
+    ["Choose your state and city", !!(p.stateId && (p.cityId || p.otherCity)), "/photographer/profile"],
     ["Write your about text", !!p.about?.trim(), "/photographer/profile"],
     ["Select the smartphones you use", counts.models > 0, "/photographer/profile"],
     ["Add a profile photo", !!p.profilePhotoUrl, "/photographer/profile"],
@@ -76,7 +76,7 @@ export const getDashboardData = () =>
         businessName: photographers.businessName, slug: photographers.slug, status: photographers.status,
         profilePhotoUrl: photographers.profilePhotoUrl, bannerUrl: photographers.bannerUrl,
         about: sql<string | null>`left(btrim(${photographers.about}), 1)`,
-        phone: photographers.phone, whatsapp: photographers.whatsapp, stateId: photographers.stateId, cityId: photographers.cityId,
+        phone: photographers.phone, whatsapp: photographers.whatsapp, stateId: photographers.stateId, cityId: photographers.cityId, otherCity: photographers.otherCity,
       }).from(photographers).where(eq(photographers.id, me.id)),
       tx.select({ n: count() }).from(photographerServices).where(eq(photographerServices.photographerId, me.id)),
       tx.select({ n: count() }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id)),
@@ -164,11 +164,15 @@ export const getPortfolioData = () =>
     return { portfolios, used: imgs.filter((i) => i.status !== "inactive").length };
   });
 
-/** False while a new photographer still has to finish the 5-step setup (/photographer/setup). One query, no profile lookup first. */
-export const isOnboarded = async () => {
+/**
+ * Where a photographer belongs: "deactivated" (account switched off: only the contact page is open), "setup" while a new
+ * photographer still has to finish the 5-step setup (/photographer/setup), else "ok". One query, no profile lookup first.
+ */
+export const panelGate = async (): Promise<"ok" | "setup" | "deactivated"> => {
   const user = await requirePhotographer();
   return withUser(user.id, async (tx) => {
-    const [row] = await tx.select({ done: photographers.onboardingCompleted }).from(photographers).where(eq(photographers.userId, user.id));
-    return row?.done ?? true;
+    const [row] = await tx.select({ done: photographers.onboardingCompleted, status: photographers.status }).from(photographers).where(eq(photographers.userId, user.id));
+    if (row?.status === "inactive") return "deactivated";
+    return row && !row.done ? "setup" : "ok";
   });
 };

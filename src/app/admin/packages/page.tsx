@@ -55,11 +55,10 @@ export default async function AdminPackages({ searchParams }: PageProps<"/admin/
               <td><StatusBadge status={k.status} /></td>
               <td>
                 <div className="flex flex-wrap items-start gap-2">
-                  {(k.status === "pending_review" || k.status === "rejected" || k.status === "inactive") && <Act action={setPackageStatus} fields={to("published")} label="Publish" variant="primary" />}
+                  {(k.status === "draft" || k.status === "pending_review" || k.status === "rejected" || k.status === "inactive") && <Act action={setPackageStatus} fields={to("published")} label="Publish" variant="primary" />}
                   {k.status === "published" && <Act action={setPackageStatus} fields={to("inactive")} label="Unpublish" />}
                   {k.status === "pending_review" && <Act action={setPackageStatus} fields={to("rejected")} label="Reject" variant="danger" />}
-                  {k.status === "draft" && <span className="text-xs text-muted">Photographer draft</span>}
-                </div>
+                                  </div>
               </td>
             </tr>
           );

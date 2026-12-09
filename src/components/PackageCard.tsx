@@ -3,15 +3,15 @@ import { LevelIcon } from "./LevelIcon";
 import { VerifiedSeal } from "./VerifiedRating";
 import { Photo } from "./Photo";
 import { Price } from "./Price";
-import { LEVEL_LABEL, serviceHref, telHref, whatsappHref } from "@/lib/format";
+import { LEVEL_LABEL, serviceHref, telHref } from "@/lib/format";
 import type { PackageCardData, PackageExtras as PackageExtrasData } from "@/lib/public";
 
 // Global rule: every package card (stretched link) opens the photographer's page for that service.
-// Call / WhatsApp buttons sit above the link.
+// The Call button sits above the link; View Details opens the same page.
 export function PackageCard({ pkg }: { pkg: PackageCardData }) {
   const p = pkg.photographer;
   const tel = telHref(p.phone);
-  const wa = whatsappHref(p.whatsapp, `Hi ${p.name}, I'm interested in your ${pkg.serviceName} ${LEVEL_LABEL[pkg.level]} package.`);
+  const details = serviceHref(p.slug, pkg.serviceSlug);
   return (
     <div className="group relative flex flex-col overflow-hidden rounded-2xl border border-line bg-canvas transition hover:border-ink shadow-[0_2px_12px_rgba(0,0,0,0.06)] hover:shadow-[0_4px_16px_rgba(0,0,0,0.09)]">
       <div className="relative">
@@ -21,7 +21,7 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
       <div className="flex flex-1 flex-col px-5 pb-5">
         <Photo src={p.logo} alt={`${p.name} logo`} className="-mt-9 h-[72px] w-[72px] rounded-full border-4 border-canvas" sizes="72px" />
         <h3 className="mt-3 flex items-center gap-1.5 text-lg font-bold leading-snug">
-          <Link href={serviceHref(p.slug, pkg.serviceSlug)} className="after:absolute after:inset-0">{p.name}</Link>{" "}
+          <Link href={details} className="after:absolute after:inset-0">{p.name}</Link>{" "}
           <VerifiedSeal size={18} />
         </h3>
         <ul className="mt-2 flex flex-wrap gap-2">
@@ -31,7 +31,10 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
         <div className="mt-3"><Price base={pkg.basePrice} offer={pkg.offerPrice} /></div>
         <Location city={p.city} state={p.state} />
         <PackageExtras extras={pkg.extras} />
-        <Contact tel={tel} wa={wa} />
+        <div className="relative z-10 mt-auto grid grid-cols-2 gap-3 pt-4">
+          {tel ? <a href={tel} className="btn-primary">Call Now</a> : <span />}
+          <Link href={details} className="btn-outline">View Details</Link>
+        </div>
       </div>
     </div>
   );

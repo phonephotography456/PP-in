@@ -5,10 +5,11 @@ import { redirect } from "next/navigation";
 import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones, photographers,
-  photographerServices, portfolioImages, serviceReviews, contactMessages, services, siteSettings, smartphoneBrands, teamMembers, smartphoneModels, states,
+  photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages, services, siteSettings, smartphoneBrands, teamMembers, smartphoneModels, states,
 } from "@/db/schema";
 import { asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
 import { IMAGE_STATUSES, PACKAGE_STATUSES, PHOTOGRAPHER_STATUSES, isUuid, oneOf } from "@/lib/admin-data";
+import { youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isHomeSectionKey } from "@/lib/home-sections";
 import { PUBLIC_TAG } from "@/lib/public";
 import { purgeAdminUrls } from "@/lib/r2";
@@ -16,7 +17,7 @@ import { RESERVED_SLUGS } from "@/lib/resolve";
 import { docImages, docIsEmpty, sanitizeDoc, type RichNode } from "@/lib/rich-text";
 import { createClient } from "@/lib/supabase/server";
 import { SOCIAL_MAX } from "@/lib/footer";
-import { email, phone10, str } from "@/lib/validate";
+import { OTHER_CITY, email, phone10, str } from "@/lib/validate";
 
 export type Result = { ok?: string; error?: string } | null;
 type Tx = Parameters<Parameters<typeof asAdmin>[0]>[0];
@@ -106,7 +107,16 @@ export async function setPhotographerStatus(_: Result, fd: FormData) {
       .where(and(eq(packages.photographerId, photographerId), eq(packages.status, "pending_review"),
         sql`exists (select 1 from ${packageImages} where ${packageImages.packageId} = ${packages.id})`))
       .returning({ id: packages.id });
-    return `Photographer approved.${published.length ? ` ${published.length} package${published.length > 1 ? "s" : ""} published.` : ""}`;
+    // Same for portfolio images awaiting review, so a new sign-up is one approval. Later uploads are reviewed one by one.
+    const approvedImages = await tx.update(portfolioImages).set({ status: "approved" })
+      .where(and(eq(portfolioImages.status, "pending_review"),
+        sql`exists (select 1 from ${portfolioSegments} where ${portfolioSegments.id} = ${portfolioImages.segmentId} and ${portfolioSegments.photographerId} = ${photographerId})`))
+      .returning({ id: portfolioImages.id });
+    const also = [
+      published.length && `${published.length} package${published.length > 1 ? "s" : ""} published`,
+      approvedImages.length && `${approvedImages.length} image${approvedImages.length > 1 ? "s" : ""} approved`,
+    ].filter(Boolean).join(", ");
+    return `Photographer approved.${also ? ` ${also}.` : ""}`;
   });
 }
 
@@ -119,22 +129,81 @@ export async function updatePhotographer(_: Result, fd: FormData) {
     const mail = rawEmail ? email(rawEmail) || reject("Enter a valid email.") : null;
     // State / city: only admins change them after setup. Both empty, or a city that belongs to the chosen state.
     const stateId = isUuid(fd.get("stateId")) ? (fd.get("stateId") as string) : null;
+    // "Other" keeps the place the photographer typed; picking a real city clears it.
+    const isOther = fd.get("cityId") === OTHER_CITY;
+    const otherCity = isOther ? str(fd.get("otherCity"), 100) || reject("Enter the city or place.") : null;
     const cityId = isUuid(fd.get("cityId")) ? (fd.get("cityId") as string) : null;
-    if (cityId && !stateId) reject("Choose a state first.");
-    if (stateId && !cityId) reject("Choose a city.");
+    if ((cityId || isOther) && !stateId) reject("Choose a state first.");
+    if (stateId && !cityId && !isOther) reject("Choose a city.");
     if (cityId) {
       const [c] = await tx.select({ stateId: cities.stateId }).from(cities).where(eq(cities.id, cityId));
       if (!c || c.stateId !== stateId) reject("That city is not in the chosen state.");
     }
+    const photographerId = id(fd);
+    const slug = slugify(str(fd.get("slug"), 150)) || reject("The public page URL cannot be empty.");
     must(await tx.update(photographers).set({
       businessName: name(fd, 150),
+      slug,
       phone: optionalPhone(fd.get("phone"), "Phone"),
       whatsapp: optionalPhone(fd.get("whatsapp"), "WhatsApp"),
       email: mail,
       about: str(fd.get("about"), 5000) || null,
-      stateId, cityId,
-    }).where(eq(photographers.id, id(fd))).returning({ id: photographers.id }));
+      instagramUrl: httpUrl(fd.get("instagramUrl")),
+      youtubeUrl: httpUrl(fd.get("youtubeUrl")),
+      websiteUrl: httpUrl(fd.get("websiteUrl")),
+      stateId, cityId, otherCity,
+    }).where(eq(photographers.id, photographerId)).returning({ id: photographers.id }));
+    // Smartphones: the ticked set replaces the saved one (admins are not held to the photographer's limit of 2).
+    const wanted = [...new Set(fd.getAll("modelId").filter(isUuid))] as string[];
+    if (wanted.length) {
+      const found = await tx.select({ id: smartphoneModels.id }).from(smartphoneModels).where(inArray(smartphoneModels.id, wanted));
+      if (found.length !== wanted.length) reject("One of the selected smartphone models does not exist.");
+    }
+    const have = (await tx.select({ modelId: photographerPhones.modelId }).from(photographerPhones).where(eq(photographerPhones.photographerId, photographerId))).map((r) => r.modelId);
+    const drop = have.filter((m) => !wanted.includes(m));
+    if (drop.length) await tx.delete(photographerPhones).where(and(eq(photographerPhones.photographerId, photographerId), inArray(photographerPhones.modelId, drop)));
+    const add = wanted.filter((m) => !have.includes(m));
+    if (add.length) await tx.insert(photographerPhones).values(add.map((modelId) => ({ photographerId, modelId })));
     return "Photographer saved.";
+  });
+}
+
+// ---------- Packages and portfolio videos (admin edits on the photographer's page; status is not changed) ----------
+const triState = (v: FormDataEntryValue | null) => (v === "yes" ? true : v === "no" ? false : null);
+const money = (fd: FormData, field: string, label: string) => {
+  const n = Number(str(fd.get(field), 12).replace(/,/g, ""));
+  return Number.isFinite(n) && n >= 1999 && n < 100_000_000 ? Math.round(n * 100) / 100 : reject(`Enter ${label} of at least ₹1999.`);
+};
+const watchUrl = (v: FormDataEntryValue | null) => {
+  const raw = str(v, 300);
+  if (!raw) return null;
+  const vid = youtubeId(raw);
+  return vid ? youtubeWatchUrl(vid) : reject("Enter a valid YouTube video link (for example https://www.youtube.com/watch?v=...).");
+};
+
+export async function updatePackage(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    const basePrice = money(fd, "basePrice", "a base price");
+    const offerPrice = money(fd, "offerPrice", "an offer price");
+    if (offerPrice >= basePrice) reject("Offer price must be less than the base price.");
+    must(await tx.update(packages).set({
+      basePrice: basePrice.toFixed(2), offerPrice: offerPrice.toFixed(2), price: offerPrice.toFixed(2),
+      inclusions: str(fd.get("inclusions"), 4000).split("\n").map((l) => l.trim()).filter(Boolean).join("\n") || reject("List what is included."),
+      shortDescription: str(fd.get("shortDescription"), 300) || null,
+      detailedDescription: str(fd.get("detailedDescription"), 8000) || null,
+      youtubeUrl: watchUrl(fd.get("youtubeUrl")),
+      travelStayIncluded: triState(fd.get("travelStayIncluded")), locationIncluded: triState(fd.get("locationIncluded")),
+      makeupIncluded: triState(fd.get("makeupIncluded")), costumeIncluded: triState(fd.get("costumeIncluded")),
+    }).where(eq(packages.id, id(fd))).returning({ id: packages.id }));
+    return "Package saved.";
+  });
+}
+
+export async function updatePortfolioVideos(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    const videoUrls = [...new Set(["video1", "video2", "video3"].flatMap((k) => watchUrl(fd.get(k)) ?? []))];
+    must(await tx.update(portfolioSegments).set({ videoUrls }).where(eq(portfolioSegments.id, id(fd))).returning({ id: portfolioSegments.id }));
+    return "Videos saved.";
   });
 }
 
@@ -293,8 +362,10 @@ export async function deleteLocation(_: Result, fd: FormData) {
 }
 
 // ---------- Packages & portfolio ----------
-// Moderation transitions. Drafts belong to the photographer and cannot be touched by admin.
+// Moderation transitions. An admin can publish a photographer's draft (it needs a banner image, enforced by the DB);
+// only the photographer edits, submits or withdraws it.
 const PACKAGE_MOVES: Record<string, string[]> = {
+  draft: ["published"],
   pending_review: ["published", "rejected"],
   published: ["inactive"],
   rejected: ["published"],

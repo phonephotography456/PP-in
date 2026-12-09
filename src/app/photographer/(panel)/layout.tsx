@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { PanelShell } from "@/components/PanelShell";
 import { RoleGuard } from "@/components/RoleGuard";
-import { isOnboarded } from "@/lib/photographer";
+import { panelGate } from "@/lib/photographer";
 import { logout } from "./actions";
 
 const ITEMS = [
@@ -11,14 +11,18 @@ const ITEMS = [
   { href: "/photographer/services", label: "Services & Packages" },
   { href: "/photographer/portfolio", label: "My Portfolio" },
   { href: "/photographer/settings", label: "Account Settings" },
+  { href: "/photographer/contact", label: "Contact" },
 ];
 
 /**
- * New photographers finish the 5-step setup before any panel page opens. Rendered beside the page, not above it, so
- * this check and the page's own queries run at the same time instead of one after the other.
+ * New photographers finish the 5-step setup before any panel page opens, and a deactivated account only gets the
+ * contact page. Rendered beside the page, not above it, so this check and the page's own queries run at the same time
+ * instead of one after the other.
  */
 async function SetupGate() {
-  if (!(await isOnboarded())) redirect("/photographer/setup");
+  const gate = await panelGate();
+  if (gate === "setup") redirect("/photographer/setup");
+  if (gate === "deactivated") redirect("/photographer/deactivated");
   return null;
 }
 

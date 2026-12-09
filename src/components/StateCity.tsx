@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Field } from "@/components/PanelUI";
+import { OTHER_CITY } from "@/lib/validate";
 
 type Opt = { id: string; name: string; active: boolean };
 type City = Opt & { stateId: string };
@@ -9,11 +10,11 @@ type City = Opt & { stateId: string };
  * A photographer's own location: pickers while none is saved yet, read-only once it is (then only an admin can change
  * it; the DB guard enforces the same rule).
  */
-export function PhotographerLocation({ states, cities, stateId, cityId, required = false }: {
-  states: Opt[]; cities: City[]; stateId: string | null; cityId: string | null; required?: boolean;
+export function PhotographerLocation({ states, cities, stateId, cityId, otherCity = null, required = false }: {
+  states: Opt[]; cities: City[]; stateId: string | null; cityId: string | null; otherCity?: string | null; required?: boolean;
 }) {
-  if (!cityId) return <StateCity states={states} cities={cities} stateId={stateId} cityId={cityId} required={required} />;
-  const place = [cities.find((c) => c.id === cityId)?.name, states.find((s) => s.id === stateId)?.name].filter(Boolean).join(", ");
+  if (!cityId && !otherCity) return <StateCity states={states} cities={cities} stateId={stateId} cityId={cityId} required={required} />;
+  const place = [cityId ? cities.find((c) => c.id === cityId)?.name : otherCity, states.find((s) => s.id === stateId)?.name].filter(Boolean).join(", ");
   return (
     <div className="sm:col-span-2">
       <p className="label">State / City</p>
@@ -23,12 +24,15 @@ export function PhotographerLocation({ states, cities, stateId, cityId, required
   );
 }
 
-/** State + dependent city selects. Inactive options appear only when already selected (history kept). */
-export function StateCity({ states, cities, stateId, cityId, required = false }: {
-  states: Opt[]; cities: City[]; stateId: string | null; cityId: string | null; required?: boolean;
+/**
+ * State + dependent city selects. Inactive options appear only when already selected (history kept). The city list ends
+ * with "Other": it shows a text box for a place that is not listed (stored as `otherCity`; an admin can map it later).
+ */
+export function StateCity({ states, cities, stateId, cityId, otherCity = null, required = false }: {
+  states: Opt[]; cities: City[]; stateId: string | null; cityId: string | null; otherCity?: string | null; required?: boolean;
 }) {
   const [state, setState] = useState(stateId ?? "");
-  const [city, setCity] = useState(cityId ?? "");
+  const [city, setCity] = useState(cityId ?? (otherCity ? OTHER_CITY : ""));
   const stateOpts = states.filter((s) => s.active || s.id === stateId);
   const cityOpts = cities.filter((c) => c.stateId === state && (c.active || c.id === cityId));
   return (
@@ -43,8 +47,14 @@ export function StateCity({ states, cities, stateId, cityId, required = false }:
         <select name="cityId" required={required} className="input" value={city} onChange={(e) => setCity(e.target.value)} disabled={!state}>
           <option value="">Select city</option>
           {cityOpts.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          <option value={OTHER_CITY}>Other</option>
         </select>
       </Field>
+      {city === OTHER_CITY && (
+        <Field label="Your city or place" className="sm:col-span-2">
+          <input name="otherCity" required maxLength={100} className="input" defaultValue={otherCity ?? ""} placeholder="Type your city, town or area" />
+        </Field>
+      )}
     </>
   );
 }

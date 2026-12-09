@@ -67,7 +67,7 @@ export default async function SetupPage({ searchParams }: PageProps<"/photograph
   let [{ p, states, cities, models, selected }, services] = await load(asked);
   if (p.onboardingCompleted) redirect("/photographer/dashboard");
 
-  const s1 = !!(p.businessName && p.phone && p.whatsapp && p.stateId && p.cityId);
+  const s1 = !!(p.businessName && p.phone && p.whatsapp && p.stateId && (p.cityId || p.otherCity));
   const s2 = !!(p.profilePhotoUrl && p.bannerUrl);
   const s3 = !!(p.about?.trim() && selected.size > 0);
   const s4 = !!p.instagramUrl;
@@ -100,7 +100,7 @@ function StepBasics({ p, states, cities }: Pick<Profile, "p" | "states" | "citie
         </Field>
         <Field label="Phone"><input name="phone" {...PHONE_INPUT} required className="input" defaultValue={p.phone ?? ""} /></Field>
         <Field label="WhatsApp"><input name="whatsapp" {...PHONE_INPUT} required className="input" defaultValue={p.whatsapp ?? ""} /></Field>
-        <PhotographerLocation states={states} cities={cities} stateId={p.stateId} cityId={p.cityId} required />
+        <PhotographerLocation states={states} cities={cities} stateId={p.stateId} cityId={p.cityId} otherCity={p.otherCity} required />
       </PanelForm>
     </Card>
   );

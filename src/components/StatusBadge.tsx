@@ -3,6 +3,7 @@ const TONES: Record<string, string> = {
   Published: "status-success",
   Active: "status-success",
   Pending: "status-warning",
+  Paused: "status-warning",
   "Pending review": "status-warning",
   Draft: "status-neutral",
   Rejected: "status-danger",

@@ -9,7 +9,7 @@ import { PanelPrice } from "@/components/PanelPrice";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ImageUpload } from "@/components/ImageUpload";
 import { LEVELS, MAX_PACKAGE_IMAGES, MIN_PACKAGE_IMAGES, getServicesData } from "@/lib/photographer";
-import { addService, deletePackage, deletePackageImage, movePackage, removeService } from "../actions";
+import { addService, deletePackage, deletePackageImage, movePackage, removeService, setPackageVisible, setServiceVisible } from "../actions";
 
 export const metadata = { title: "Services & Packages" };
 
@@ -63,11 +63,14 @@ function Tier({ svc, level, pkg }: { svc: Svc; level: string; pkg?: Pkg }) {
       <p className="mt-1 text-sm text-muted">{pkg.name} · <PanelPrice base={pkg.basePrice} offer={pkg.offerPrice} /></p>
       {pkg.status === "rejected" && <p className="mt-1 text-xs text-danger">Rejected by admin. Edit, then resubmit.</p>}
       {locked && <p className="mt-1 text-xs text-muted">Deactivated by an admin. Kept for history.</p>}
+      {pkg.status === "paused" && <p className="mt-1 text-xs text-muted">Hidden from the website. Customers cannot see it until you show it again.</p>}
       {pkg.images.length < MIN_PACKAGE_IMAGES && <p className="mt-1 text-xs text-danger">Banner image missing. Open Edit to upload it.</p>}
       {!locked && (
         <div className="mt-3 flex flex-wrap items-start gap-2">
           {(pkg.status === "draft" || pkg.status === "rejected") && <Act action={movePackage} fields={{ id: pkg.id, move: "submit" }} label="Submit for review" variant="primary" />}
           {pkg.status === "pending_review" && <Act action={movePackage} fields={{ id: pkg.id, move: "withdraw" }} label="Withdraw" />}
+          {pkg.status === "published" && <Act action={setPackageVisible} fields={{ id: pkg.id, show: "no" }} label="Hide from website" confirm="Hide this package from the public website? You can show it again any time." />}
+          {pkg.status === "paused" && <Act action={setPackageVisible} fields={{ id: pkg.id, show: "yes" }} label="Show on website" variant="primary" />}
           <Act action={deletePackage} fields={{ id: pkg.id }} label="Delete" variant="danger" confirm={`Delete your ${cap(level)} package for ${svc.name}?\n\nThis will also permanently delete its banner image. This cannot be undone. Packages with customer reviews cannot be deleted.`} />
         </div>
       )}
@@ -100,7 +103,11 @@ export default async function ServicesPage() {
             <section key={s.id} className="card p-5 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-bold">{s.name} {s.status === "inactive" && <span className="text-xs font-normal text-muted">(no longer offered; existing packages kept)</span>}</h2>
-                {list.length === 0 && <Act action={removeService} fields={{ serviceId: s.id }} label="Remove service" variant="danger" confirm="Remove this service?" />}
+                <div className="flex flex-wrap items-center gap-2">
+                  {list.some((k) => k.status === "published") && <Act action={setServiceVisible} fields={{ serviceId: s.id, show: "no" }} label="Pause service" confirm={`Hide all live ${s.name} packages from the public website? You can resume any time.`} />}
+                  {!list.some((k) => k.status === "published") && list.some((k) => k.status === "paused") && <Act action={setServiceVisible} fields={{ serviceId: s.id, show: "yes" }} label="Resume service" variant="primary" />}
+                  {list.length === 0 && <Act action={removeService} fields={{ serviceId: s.id }} label="Remove service" variant="danger" confirm="Remove this service?" />}
+                </div>
               </div>
               <div className="mt-4 grid gap-4 md:grid-cols-3">
                 {LEVELS.map((level) => {

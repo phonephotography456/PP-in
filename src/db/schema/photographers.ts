@@ -33,6 +33,8 @@ export const photographers = pgTable(
     websiteUrl: text("website_url"),
     stateId: uuid("state_id").references(() => states.id, { onDelete: "set null" }),
     cityId: uuid("city_id").references(() => cities.id, { onDelete: "set null" }),
+    /** Place typed by the photographer when their city is not listed (city_id stays null until an admin picks one). */
+    otherCity: varchar("other_city", { length: 100 }),
     status: photographerStatusEnum("status").default("pending").notNull(),
     isProfileComplete: boolean("is_profile_complete").default(false).notNull(),
     /** False until a new photographer finishes the 5-step setup (existing rows were set to true). */

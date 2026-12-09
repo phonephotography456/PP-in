@@ -19,6 +19,7 @@ export const packageStatusEnum = pgEnum("package_status", [
   "published",
   "rejected",
   "inactive",
+  "paused",
 ]);
 
 export const portfolioImageStatusEnum = pgEnum("portfolio_image_status", [

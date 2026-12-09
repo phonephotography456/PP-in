@@ -12,7 +12,7 @@ import {
 } from "@/lib/admin-data";
 import { StateCity } from "@/components/StateCity";
 import { PHONE_INPUT } from "@/lib/validate";
-import { setPhotographerStatus, setReviewStatus, updatePhotographer } from "../actions";
+import { setImageStatus, setPackageStatus, setPhotographerStatus, setReviewStatus, updatePackage, updatePhotographer, updatePortfolioVideos } from "../actions";
 
 export const metadata = { title: "Admin Photographers" };
 
@@ -23,6 +23,9 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const when = (d: Date | null, empty: string) =>
   d ? d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : empty;
 
+/** Inputs of the package edit form: [form field, label, key in the package row]. */
+const EXTRA_INPUTS = [["travelStayIncluded", "Travel & stay", "travelStay"], ["locationIncluded", "Location", "location"], ["makeupIncluded", "Makeup", "makeup"], ["costumeIncluded", "Costume", "costume"]] as const;
+const tri = (v: boolean | null) => (v === null ? "" : v ? "yes" : "no");
 const EXTRAS = [["travelStay", "Travel & stay"], ["location", "Location"], ["makeup", "Makeup"], ["costume", "Costume"]] as const;
 /** Only http(s) URLs become links; anything else prints as text (the values are photographer input). */
 const link = (u: string | null) => !u ? "—" : /^https?:\/\//i.test(u) ? <a href={u} target="_blank" rel="noopener noreferrer" className="underline">{u}</a> : u;
@@ -38,26 +41,68 @@ function StatusActions({ id, status }: { id: string; status: string }) {
   );
 }
 
-async function Detail({ id }: { id: string }) {
-  const d = await getPhotographerDetail(id);
-  if (!d) return <p className="card mb-6 p-5 text-sm text-muted">Photographer not found.</p>;
+type Review = Awaited<ReturnType<typeof getReviews>>["rows"][number];
+
+function ReviewCard({ r }: { r: Review }) {
+  return (
+    <div className="card flex flex-col gap-3 p-5 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-brand" aria-label={`${r.rating} out of 5`}>{"★".repeat(r.rating)}<span className="text-line">{"★".repeat(5 - r.rating)}</span></p>
+        {r.title && <p className="mt-1 break-words text-sm font-semibold">{r.title}</p>}
+        {r.text ? <p className="mt-1 whitespace-pre-line break-words text-sm">{r.text}</p> : <p className="mt-1 text-sm text-muted">No written review.</p>}
+        <p className="mt-2 text-xs text-muted">By {r.reviewerName ?? "Customer"}{r.reviewerEmail && ` (${r.reviewerEmail})`} for {r.photographer} · {r.service}{r.level && ` · ${cap(r.level)} package`} · {r.submittedAt.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</p>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-start gap-2">
+        <StatusBadge status={r.status} />
+        {r.status !== "approved" && <Act action={setReviewStatus} fields={{ id: r.id, status: "approved" }} label="Approve" variant="primary" />}
+        {r.status !== "rejected" && <Act action={setReviewStatus} fields={{ id: r.id, status: "rejected" }} label="Reject" variant="danger" />}
+      </div>
+    </div>
+  );
+}
+
+const DETAIL_TABS = ["profile", "packages", "portfolio", "reviews"] as const;
+type DetailTab = (typeof DETAIL_TABS)[number];
+
+/** One photographer, everything in one place: profile, packages, portfolio and reviews as tabs (only the open tab loads its data). */
+async function Detail({ id, tab }: { id: string; tab: DetailTab }) {
+  const [d, reviews] = await Promise.all([
+    getPhotographerDetail(id),
+    tab === "reviews" ? getReviews({ photographerId: id }).then((r) => r.rows) : [],
+  ]);
+  if (!d) return <><PageTitle title="Photographers" /><p className="card p-5 text-sm text-muted">Photographer not found. <Link href="/admin/photographers" className="underline">Back to list</Link></p></>;
   const { p } = d;
   const imgs = (s: string) => d.images.find((i) => i.status === s)?.n ?? 0;
+  const href = (t: DetailTab) => `/admin/photographers?view=${id}${t === "profile" ? "" : `&dtab=${t}`}`;
+  const pendingPackages = d.packages.filter((k) => k.status === "pending_review").length;
+  const withCount = (label: string, n: number) => (n ? `${label} (${n} to review)` : label);
   return (
-    <section className="card mb-6 p-5 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <>
+      <Link href="/admin/photographers" className="mb-3 inline-block text-sm text-muted underline underline-offset-4">← All photographers</Link>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <h2 className="text-lg font-bold">{p.businessName}</h2>
+          <h1 className="text-2xl font-extrabold tracking-tight">{p.businessName}</h1>
           <StatusBadge status={p.status} />
         </div>
-        <div className="flex flex-wrap items-start gap-2">
-          <StatusActions id={p.id} status={p.status} />
-          <Link href="/admin/photographers" className="btn-outline btn-sm">Close</Link>
-        </div>
+        <div className="flex flex-wrap items-start gap-2"><StatusActions id={p.id} status={p.status} /></div>
       </div>
-      <dl className="mt-4 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
+      <LinkTabs
+        active={tab}
+        tabs={[
+          { id: "profile", label: "Profile", href: href("profile") },
+          { id: "packages", label: withCount("Packages", pendingPackages), href: href("packages") },
+          { id: "portfolio", label: withCount("Portfolio", imgs("pending_review")), href: href("portfolio") },
+          { id: "reviews", label: "Reviews", href: href("reviews") },
+        ]}
+      />
+    <section className="card mt-6 p-5 sm:p-6">
+      {tab === "profile" && <>
+      <dl className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
         <div><dt className="text-muted">Email</dt><dd>{p.email ?? "—"}</dd></div>
         <div><dt className="text-muted">Phone / WhatsApp</dt><dd>{[p.phone, p.whatsapp].filter(Boolean).join(" / ") || "—"}</dd></div>
+        <div><dt className="text-muted">Location</dt><dd>{p.otherCity
+          ? <>{p.otherCity}, {d.states.find((s) => s.id === p.stateId)?.name} <span className="text-xs text-muted">· typed by photographer, not in the city list. Pick a city in Edit details to list them publicly.</span></>
+          : [d.cities.find((c) => c.id === p.cityId)?.name, d.states.find((s) => s.id === p.stateId)?.name].filter(Boolean).join(", ") || "—"}</dd></div>
         <div><dt className="text-muted">Services</dt><dd>{d.services.join(", ") || "—"}</dd></div>
         <div><dt className="text-muted">Smartphones</dt><dd>{d.phones.join(", ") || "—"}</dd></div>
         <div><dt className="text-muted">Submitted for approval</dt><dd>{when(p.submittedAt, "Setup not finished yet")}</dd></div>
@@ -81,14 +126,46 @@ async function Detail({ id }: { id: string }) {
       </div>
       {p.about && <><h3 className="mb-2 mt-6 text-sm font-bold">About</h3><p className="whitespace-pre-line text-sm">{p.about}</p></>}
 
-      <h3 className="mb-2 mt-6 text-sm font-bold">Packages</h3>
+      <h3 className="mb-3 mt-6 text-sm font-bold">Edit details</h3>
+      <AdminForm action={updatePhotographer} submit="Save details" className="grid gap-4 sm:grid-cols-2">
+        <input type="hidden" name="id" value={p.id} />
+        <Field label="Business name"><input name="name" required maxLength={150} defaultValue={p.businessName} className="input" /></Field>
+        <Field label="Public page URL (changing it breaks old links)"><input name="slug" required maxLength={150} defaultValue={p.slug} className="input" /></Field>
+        <Field label="Email"><input name="email" type="email" maxLength={255} defaultValue={p.email ?? ""} className="input" /></Field>
+        <Field label="Phone"><input name="phone" {...PHONE_INPUT} defaultValue={p.phone ?? ""} className="input" /></Field>
+        <Field label="WhatsApp"><input name="whatsapp" {...PHONE_INPUT} defaultValue={p.whatsapp ?? ""} className="input" /></Field>
+        <StateCity states={d.states} cities={d.cities} stateId={p.stateId} cityId={p.cityId} otherCity={p.otherCity} />
+        <Field label="Instagram"><input name="instagramUrl" type="url" maxLength={500} defaultValue={p.instagramUrl ?? ""} className="input" placeholder="https://instagram.com/…" /></Field>
+        <Field label="YouTube"><input name="youtubeUrl" type="url" maxLength={500} defaultValue={p.youtubeUrl ?? ""} className="input" placeholder="https://youtube.com/…" /></Field>
+        <Field label="Website"><input name="websiteUrl" type="url" maxLength={500} defaultValue={p.websiteUrl ?? ""} className="input" placeholder="https://…" /></Field>
+        <Field label="About" className="sm:col-span-2"><textarea name="about" maxLength={5000} defaultValue={p.about ?? ""} className="input min-h-24" /></Field>
+        <div className="sm:col-span-2">
+          <p className="label">Smartphones</p>
+          <div className="grid gap-x-6 gap-y-1 sm:grid-cols-3">
+            {d.models.map((m) => (
+              <label key={m.id} className="flex items-center gap-2 py-0.5 text-sm">
+                <input type="checkbox" name="modelId" value={m.id} defaultChecked={d.selectedModelIds.has(m.id)} className="accent-brand" />
+                {m.brand} {m.name}{!m.active && <span className="text-xs text-muted">(inactive)</span>}
+              </label>
+            ))}
+          </div>
+        </div>
+      </AdminForm>
+      </>}
+
+      {tab === "packages" && <>
       {d.packages.length === 0 ? <p className="text-sm text-muted">No packages.</p> : (
         <ul className="divide-y divide-line text-sm">
           {d.packages.map((k) => (
             <li key={k.id} className="py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold">{k.service} · {cap(k.level)} · {k.name}</span>
-                <span className="flex items-center gap-3"><PanelPrice base={k.basePrice} offer={k.offerPrice} /><StatusBadge status={k.status} /></span>
+                <span className="flex flex-wrap items-center gap-3">
+                  <PanelPrice base={k.basePrice} offer={k.offerPrice} /><StatusBadge status={k.status} />
+                  {(k.status === "draft" || k.status === "pending_review" || k.status === "rejected" || k.status === "inactive") && <Act action={setPackageStatus} fields={{ id: k.id, status: "published" }} label="Publish" variant="primary" />}
+                  {k.status === "pending_review" && <Act action={setPackageStatus} fields={{ id: k.id, status: "rejected" }} label="Reject" variant="danger" />}
+                  {k.status === "published" && <Act action={setPackageStatus} fields={{ id: k.id, status: "inactive" }} label="Unpublish" />}
+                </span>
               </div>
               <div className="mt-2 grid gap-3 sm:grid-cols-[160px_1fr]">
                 <div>
@@ -102,21 +179,53 @@ async function Detail({ id }: { id: string }) {
                   {k.youtubeUrl && <p className="break-all text-xs">Video: {link(k.youtubeUrl)}</p>}
                 </div>
               </div>
+              <details className="mt-3 border border-line p-3">
+                <summary className="cursor-pointer text-sm font-semibold">Edit package</summary>
+                <AdminForm action={updatePackage} submit="Save package" className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <input type="hidden" name="id" value={k.id} />
+                  <Field label="Base price (₹)"><input name="basePrice" required inputMode="decimal" defaultValue={Number(k.basePrice)} className="input" /></Field>
+                  <Field label="Offer price (₹)"><input name="offerPrice" required inputMode="decimal" defaultValue={Number(k.offerPrice)} className="input" /></Field>
+                  <Field label="What's included (one per line)" className="sm:col-span-2"><textarea name="inclusions" required maxLength={4000} defaultValue={k.inclusions ?? ""} className="input min-h-24" /></Field>
+                  <Field label="Short description" className="sm:col-span-2"><input name="shortDescription" maxLength={300} defaultValue={k.shortDescription ?? ""} className="input" /></Field>
+                  <Field label="Description" className="sm:col-span-2"><textarea name="detailedDescription" maxLength={8000} defaultValue={k.detailedDescription ?? ""} className="input min-h-24" /></Field>
+                  <Field label="YouTube video"><input name="youtubeUrl" maxLength={300} defaultValue={k.youtubeUrl ?? ""} className="input" placeholder="https://www.youtube.com/watch?v=…" /></Field>
+                  {EXTRA_INPUTS.map(([name, label, key]) => (
+                    <Field key={name} label={label}>
+                      <select name={name} className="input" defaultValue={tri(k[key])}>
+                        <option value="">Not mentioned</option><option value="yes">Included</option><option value="no">Not included</option>
+                      </select>
+                    </Field>
+                  ))}
+                </AdminForm>
+              </details>
             </li>
           ))}
         </ul>
       )}
 
-      <h3 className="mb-2 mt-6 text-sm font-bold">Portfolio</h3>
+      </>}
+
+      {tab === "portfolio" && <>
       {d.portfolio.length === 0 ? <p className="text-sm text-muted">No portfolio uploaded.</p> : d.portfolio.map((s) => (
         <div key={s.name} className="mb-4">
           <p className="text-sm font-semibold">{s.name} <span className="font-normal text-muted">· {s.images.length} images</span></p>
-          {s.videoUrls.length > 0 && <p className="break-all text-xs text-muted">Videos: {s.videoUrls.map((u, n) => <span key={u}>{n > 0 && ", "}{link(u)}</span>)}</p>}
+          <details className="mt-1">
+            <summary className="cursor-pointer text-xs font-semibold text-muted">Videos ({s.videoUrls.length}) · edit</summary>
+            <AdminForm action={updatePortfolioVideos} submit="Save videos" className="mt-2 grid gap-2 sm:max-w-xl">
+              <input type="hidden" name="id" value={s.id} />
+              {[0, 1, 2].map((n) => <input key={n} name={`video${n + 1}`} maxLength={300} defaultValue={s.videoUrls[n] ?? ""} className="input" placeholder="https://www.youtube.com/watch?v=…" aria-label={`Video ${n + 1}`} />)}
+            </AdminForm>
+          </details>
           <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-6">
             {s.images.map((im) => (
               <div key={im.id}>
                 <Photo src={im.url} alt={im.alt ?? s.name} className="aspect-square w-full rounded-lg border border-line" sizes="140px" />
-                <div className="mt-1"><StatusBadge status={im.status} /></div>
+                <div className="mt-1 flex flex-wrap items-center gap-1">
+                  <StatusBadge status={im.status} />
+                  {im.status !== "approved" && <Act action={setImageStatus} fields={{ id: im.id, status: "approved" }} label="Approve" variant="primary" />}
+                  {im.status === "pending_review" && <Act action={setImageStatus} fields={{ id: im.id, status: "rejected" }} label="Reject" variant="danger" />}
+                  {im.status === "approved" && <Act action={setImageStatus} fields={{ id: im.id, status: "inactive" }} label="Hide" />}
+                </div>
               </div>
             ))}
           </div>
@@ -124,17 +233,11 @@ async function Detail({ id }: { id: string }) {
         </div>
       ))}
 
-      <h3 className="mb-3 mt-6 text-sm font-bold">Edit details</h3>
-      <AdminForm action={updatePhotographer} submit="Save details" className="grid gap-4 sm:grid-cols-2">
-        <input type="hidden" name="id" value={p.id} />
-        <Field label="Business name"><input name="name" required maxLength={150} defaultValue={p.businessName} className="input" /></Field>
-        <Field label="Email"><input name="email" type="email" maxLength={255} defaultValue={p.email ?? ""} className="input" /></Field>
-        <Field label="Phone"><input name="phone" {...PHONE_INPUT} defaultValue={p.phone ?? ""} className="input" /></Field>
-        <Field label="WhatsApp"><input name="whatsapp" {...PHONE_INPUT} defaultValue={p.whatsapp ?? ""} className="input" /></Field>
-        <StateCity states={d.states} cities={d.cities} stateId={p.stateId} cityId={p.cityId} />
-        <Field label="About" className="sm:col-span-2"><textarea name="about" maxLength={5000} defaultValue={p.about ?? ""} className="input min-h-24" /></Field>
-      </AdminForm>
+      </>}
+
+      {tab === "reviews" && (reviews.length === 0 ? <p className="text-sm text-muted">No reviews yet.</p> : <div className="space-y-3">{reviews.map((r) => <ReviewCard key={r.id} r={r} />)}</div>)}
     </section>
+    </>
   );
 }
 
@@ -142,12 +245,10 @@ async function PhotographersTab({ sp }: { sp: Params }) {
   const q = first(sp.q) ?? "";
   const status = first(sp.status) ?? "";
   const sort = first(sp.sort) ?? "submitted";
-  const view = first(sp.view);
   const page = pageOf(sp.page);
   const { rows, hasNext } = await getPhotographers({ q, status, sort, page });
   return (
     <>
-      {isUuid(view) && <Detail id={view} />}
       <form className="mb-4 flex flex-col gap-3 sm:flex-row">
         <input name="q" defaultValue={q} className="input sm:max-w-xs" placeholder="Search name, email, phone…" />
         <select name="status" defaultValue={status} className="input sm:max-w-[180px]">
@@ -163,7 +264,7 @@ async function PhotographersTab({ sp }: { sp: Params }) {
         {rows.length === 0 && <tr><td colSpan={7} className="text-muted">No photographers match.</td></tr>}
         {rows.map((p) => (
           <tr key={p.id}>
-            <td className="font-semibold">{p.name}<div className="text-xs font-normal text-muted">{p.email ?? p.phone}</div></td>
+            <td className="font-semibold">{p.name}{p.toReview && <span className="ml-2 rounded-full bg-brand px-2 py-0.5 text-xs font-bold text-white">To review</span>}<div className="text-xs font-normal text-muted">{p.email ?? p.phone}</div></td>
             <td className="text-muted">{[p.city, p.state].filter(Boolean).join(", ") || "—"}</td>
             <td className="text-muted">{p.phones.join(", ") || "—"}</td>
             <td className="whitespace-nowrap text-muted">{when(p.submittedAt, "Setup not finished")}</td>
@@ -214,21 +315,7 @@ async function ReviewsTab({ sp }: { sp: Params }) {
       </form>
       <div className="space-y-3">
         {reviews.length === 0 && <p className="text-sm text-muted">No reviews match.</p>}
-        {reviews.map((r) => (
-          <div key={r.id} className="card flex flex-col gap-3 p-5 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0">
-              <p className="text-brand" aria-label={`${r.rating} out of 5`}>{"★".repeat(r.rating)}<span className="text-line">{"★".repeat(5 - r.rating)}</span></p>
-              {r.title && <p className="mt-1 break-words text-sm font-semibold">{r.title}</p>}
-              {r.text ? <p className="mt-1 whitespace-pre-line break-words text-sm">{r.text}</p> : <p className="mt-1 text-sm text-muted">No written review.</p>}
-              <p className="mt-2 text-xs text-muted">By {r.reviewerName ?? "Customer"}{r.reviewerEmail && ` (${r.reviewerEmail})`} for {r.photographer} · {r.service}{r.level && ` · ${cap(r.level)} package`} · {r.submittedAt.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</p>
-            </div>
-            <div className="flex shrink-0 flex-wrap items-start gap-2">
-              <StatusBadge status={r.status} />
-              {r.status !== "approved" && <Act action={setReviewStatus} fields={{ id: r.id, status: "approved" }} label="Approve" variant="primary" />}
-              {r.status !== "rejected" && <Act action={setReviewStatus} fields={{ id: r.id, status: "rejected" }} label="Reject" variant="danger" />}
-            </div>
-          </div>
-        ))}
+        {reviews.map((r) => <ReviewCard key={r.id} r={r} />)}
       </div>
       <Pager path="/admin/photographers" sp={sp} page={page} hasNext={hasNext} param="rpage" />
     </>
@@ -237,6 +324,12 @@ async function ReviewsTab({ sp }: { sp: Params }) {
 
 export default async function AdminPhotographers({ searchParams }: PageProps<"/admin/photographers">) {
   const sp = await searchParams;
+  // One photographer open: only that photographer, never the list.
+  const view = first(sp.view);
+  if (isUuid(view)) {
+    const dtab = DETAIL_TABS.find((t) => t === first(sp.dtab)) ?? "profile";
+    return <Detail id={view} tab={dtab} />;
+  }
   const active = first(sp.tab) === "reviews" ? "reviews" : "list";
   return (
     <>

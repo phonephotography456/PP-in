@@ -7,6 +7,8 @@ export const email = (v: unknown) => {
 };
 export const passwordOk = (v: unknown): v is string => typeof v === "string" && v.length >= 8 && v.length <= 72;
 /** Indian mobile number: exactly 10 digits, starting 6-9. Returns "" when invalid. */
+/** Value of the city select's "Other" option: the photographer types their place in `otherCity` instead. */
+export const OTHER_CITY = "other";
 export const phone10 = (v: unknown) => (/^[6-9]\d{9}$/.test(str(v, 20)) ? str(v, 20) : "");
 /** Browser-side check matching phone10, for every phone / WhatsApp <input>. */
 export const PHONE_INPUT = {

@@ -51,7 +51,7 @@ export const getDashboard = () =>
       tx
         .select({
           id: photographers.id, name: photographers.businessName, status: photographers.status,
-          createdAt: photographers.createdAt, city: cities.name, state: states.name,
+          createdAt: photographers.createdAt, city: sql<string | null>`coalesce(${cities.name}, ${photographers.otherCity})`, state: states.name,
         })
         .from(photographers)
         .leftJoin(cities, eq(cities.id, photographers.cityId))
@@ -90,7 +90,8 @@ export const getPhotographers = (f: { q?: string; status?: string; sort?: string
       .select({
         id: photographers.id, name: photographers.businessName, status: photographers.status, phone: photographers.phone,
         email: photographers.email, createdAt: photographers.createdAt, submittedAt: photographers.submittedAt, approvedAt: photographers.approvedAt,
-        city: cities.name, state: states.name,
+        city: sql<string | null>`coalesce(${cities.name}, ${photographers.otherCity})`, state: states.name,
+        toReview: sql<boolean>`(${needsAction})`,
         phones: sql<string[]>`array(select b.name || ' ' || m.name from ${photographerPhones} pp
           join ${smartphoneModels} m on m.id = pp.model_id join ${smartphoneBrands} b on b.id = m.brand_id
           where pp.photographer_id = "photographers"."id" order by pp.created_at)`,
@@ -108,9 +109,9 @@ export const getPhotographerDetail = (id: string) =>
   asAdmin(async (tx) => {
     const [p] = await tx.select().from(photographers).where(eq(photographers.id, id)).limit(1);
     if (!p) return null;
-    const [svc, phones, pkgs, pkgImgs, segs, images, stateRows, cityRows] = await Promise.all([
+    const [svc, phones, pkgs, pkgImgs, segs, images, stateRows, cityRows, allModels] = await Promise.all([
       tx.select({ name: services.name }).from(photographerServices).innerJoin(services, eq(services.id, photographerServices.serviceId)).where(eq(photographerServices.photographerId, id)),
-      tx.select({ model: smartphoneModels.name, brand: smartphoneBrands.name }).from(photographerPhones)
+      tx.select({ modelId: smartphoneModels.id, model: smartphoneModels.name, brand: smartphoneBrands.name }).from(photographerPhones)
         .innerJoin(smartphoneModels, eq(smartphoneModels.id, photographerPhones.modelId))
         .innerJoin(smartphoneBrands, eq(smartphoneBrands.id, smartphoneModels.brandId))
         .where(eq(photographerPhones.photographerId, id)),
@@ -135,10 +136,14 @@ export const getPhotographerDetail = (id: string) =>
       // Location pickers for the admin edit form (only admins change a photographer's state / city after setup).
       tx.select({ id: states.id, name: states.name, active: states.isActive }).from(states).orderBy(asc(states.sortOrder), asc(states.name)),
       tx.select({ id: cities.id, stateId: cities.stateId, name: cities.name, active: cities.isActive }).from(cities).orderBy(asc(cities.sortOrder), asc(cities.name)),
+      // Smartphone picker for the admin edit form.
+      tx.select({ id: smartphoneModels.id, name: smartphoneModels.name, brand: smartphoneBrands.name, active: sql<boolean>`${smartphoneModels.status} = 'active' and ${smartphoneBrands.status} = 'active'` })
+        .from(smartphoneModels).innerJoin(smartphoneBrands, eq(smartphoneBrands.id, smartphoneModels.brandId))
+        .orderBy(asc(smartphoneBrands.sortOrder), asc(smartphoneBrands.name), asc(smartphoneModels.sortOrder), asc(smartphoneModels.name)),
     ]);
-    const portfolio = new Map<string, { name: string; videoUrls: string[]; images: { id: string; url: string; alt: string | null; status: ImageStatus }[] }>();
+    const portfolio = new Map<string, { id: string; name: string; videoUrls: string[]; images: { id: string; url: string; alt: string | null; status: ImageStatus }[] }>();
     for (const r of segs) {
-      const seg = portfolio.get(r.segmentId) ?? { name: r.segment, videoUrls: r.videoUrls, images: [] };
+      const seg = portfolio.get(r.segmentId) ?? { id: r.segmentId, name: r.segment, videoUrls: r.videoUrls, images: [] };
       if (r.imageId && r.url && r.status) seg.images.push({ id: r.imageId, url: r.url, alt: r.alt, status: r.status });
       portfolio.set(r.segmentId, seg);
     }
@@ -146,6 +151,7 @@ export const getPhotographerDetail = (id: string) =>
       p, services: svc.map((s) => s.name), phones: phones.map((x) => `${x.brand} ${x.model}`),
       packages: pkgs.map((k) => ({ ...k, images: pkgImgs.filter((i) => i.packageId === k.id) })),
       portfolio: [...portfolio.values()], images, states: stateRows, cities: cityRows,
+      models: allModels, selectedModelIds: new Set(phones.map((x) => x.modelId)),
     };
   });
 
@@ -347,14 +353,18 @@ export const getContactMessages = () =>
 export const getNewContactCount = () =>
   asAdmin(async (tx) => (await tx.select({ n: count() }).from(contactMessages).where(eq(contactMessages.isRead, false)))[0].n);
 
-/** Work waiting for an admin, per nav item (one query). Photographers = finished sign-ups to approve + reviews to moderate. */
+/** Photographers with something to review: a finished sign-up, a package or portfolio image in review, or a pending review. */
+const needsAction = sql`(${photographers.status} = 'pending' and ${photographers.onboardingCompleted})
+  or exists (select 1 from ${packages} where ${packages.photographerId} = ${photographers.id} and ${packages.status} = 'pending_review')
+  or exists (select 1 from ${portfolioSegments} join ${portfolioImages} on ${portfolioImages.segmentId} = ${portfolioSegments.id}
+    where ${portfolioSegments.photographerId} = ${photographers.id} and ${portfolioImages.status} = 'pending_review')
+  or exists (select 1 from ${serviceReviews} where ${serviceReviews.photographerId} = ${photographers.id} and ${serviceReviews.status} = 'pending')`;
+
+/** Work waiting for an admin, per nav item (one query). Photographers = how many photographers need action (everything of theirs is on their page). */
 export const getAdminBadges = () =>
   asAdmin(async (tx) => {
-    const [row] = await tx.execute<{ photographers: number; packages: number; portfolio: number; contact: number }>(sql`select
-      (select count(*) from ${photographers} where ${photographers.status} = 'pending' and ${photographers.onboardingCompleted})::int
-        + (select count(*) from ${serviceReviews} where ${serviceReviews.status} = 'pending')::int as photographers,
-      (select count(*) from ${packages} where ${packages.status} = 'pending_review')::int as packages,
-      (select count(*) from ${portfolioImages} where ${portfolioImages.status} = 'pending_review')::int as portfolio,
+    const [row] = await tx.execute<{ photographers: number; contact: number }>(sql`select
+      (select count(*) from ${photographers} where ${needsAction})::int as photographers,
       (select count(*) from ${contactMessages} where not ${contactMessages.isRead})::int as contact`);
     return row;
   });
