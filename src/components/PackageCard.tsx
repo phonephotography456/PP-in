@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { LevelIcon } from "./LevelIcon";
-import { VerifiedSeal } from "./VerifiedRating";
+import { CategoryBadge, RatingStars, VerifiedSeal } from "./VerifiedRating";
 import { Photo } from "./Photo";
 import { Price } from "./Price";
 import { ContactButton } from "./ContactGate";
@@ -19,6 +19,7 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
       <div className="relative">
         <Photo src={pkg.image} alt={`${pkg.serviceName} by ${p.name}`} className="aspect-[16/9]" />
         <span className="absolute left-3 top-3 flex items-center gap-1.5 rounded-sm bg-canvas px-2.5 py-1 text-xs font-bold"><LevelIcon level={pkg.level} size={16} />{LEVEL_LABEL[pkg.level]}</span>
+        <CategoryBadge category={p.category} className="absolute right-3 top-3" />
       </div>
       <div className="flex flex-1 flex-col px-5 pb-5">
         <Photo src={p.logo} alt={`${p.name} logo`} className="-mt-9 h-[72px] w-[72px] rounded-full border-4 border-canvas" sizes="72px" />
@@ -27,7 +28,15 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
           <VerifiedSeal size={18} />
         </h3>
         <ul className="mt-2 flex flex-wrap gap-2">
-          <li className="badge-accent">{pkg.serviceName}</li>
+          {pkg.rating ? (
+            <li className="flex items-center gap-1.5 text-sm">
+              <span className="font-semibold">{pkg.rating.average.toFixed(1)}</span>
+              <RatingStars rating={pkg.rating.average} />
+              <span className="text-muted">({pkg.rating.count})</span>
+            </li>
+          ) : (
+            <li className="badge-accent">{pkg.serviceName}</li>
+          )}
           {p.phoneModel && <li className="badge">{p.phoneModel}</li>}
         </ul>
         <div className="mt-3"><Price base={pkg.basePrice} offer={pkg.offerPrice} /></div>

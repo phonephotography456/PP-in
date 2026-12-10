@@ -12,7 +12,7 @@ import {
 } from "@/lib/admin-data";
 import { StateCity } from "@/components/StateCity";
 import { PHONE_INPUT } from "@/lib/validate";
-import { setImageStatus, setPackageStatus, setPhotographerStatus, setReviewStatus, updatePackage, updatePhotographer, updatePortfolioVideos } from "../actions";
+import { setImageStatus, setPackageStatus, setPhotographerStatus, deleteReview, updatePackage, updatePhotographer, updatePortfolioVideos } from "../actions";
 
 export const metadata = { title: "Admin Photographers" };
 
@@ -50,12 +50,12 @@ function ReviewCard({ r }: { r: Review }) {
         <p className="text-brand" aria-label={`${r.rating} out of 5`}>{"★".repeat(r.rating)}<span className="text-line">{"★".repeat(5 - r.rating)}</span></p>
         {r.title && <p className="mt-1 break-words text-sm font-semibold">{r.title}</p>}
         {r.text ? <p className="mt-1 whitespace-pre-line break-words text-sm">{r.text}</p> : <p className="mt-1 text-sm text-muted">No written review.</p>}
+        {r.replyText && <p className="mt-2 whitespace-pre-line break-words border-l-2 border-line pl-3 text-sm"><span className="font-semibold">Photographer reply:</span> {r.replyText}</p>}
         <p className="mt-2 text-xs text-muted">By {r.reviewerName ?? "Customer"}{r.reviewerEmail && ` (${r.reviewerEmail})`} for {r.photographer} · {r.service}{r.level && ` · ${cap(r.level)} package`} · {r.submittedAt.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</p>
       </div>
       <div className="flex shrink-0 flex-wrap items-start gap-2">
         <StatusBadge status={r.status} />
-        {r.status !== "approved" && <Act action={setReviewStatus} fields={{ id: r.id, status: "approved" }} label="Approve" variant="primary" />}
-        {r.status !== "rejected" && <Act action={setReviewStatus} fields={{ id: r.id, status: "rejected" }} label="Reject" variant="danger" />}
+        <Act action={deleteReview} fields={{ id: r.id }} label="Delete" variant="danger" confirm="Delete this review permanently? This cannot be undone." />
       </div>
     </div>
   );

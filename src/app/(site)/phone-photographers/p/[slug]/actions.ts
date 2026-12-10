@@ -1,6 +1,9 @@
 "use server";
 
+import { withAnon } from "@/db/with-anon";
 import { withUser } from "@/db/with-user";
+import { Invalidation } from "@/lib/cache-tags";
+import { flush, footprintOf } from "@/lib/invalidate";
 import { serviceReviews } from "@/db/schema";
 import { dbMessage } from "@/lib/admin";
 import { isUuid } from "@/lib/admin-data";
@@ -10,11 +13,11 @@ import { str } from "@/lib/validate";
 
 export type ReviewResult = { ok?: string; error?: string } | null;
 
-const REVIEW_CONFIRMATION = "Your review has been submitted successfully and is awaiting admin approval. It will appear publicly once approved.";
+const REVIEW_CONFIRMATION = "Thank you! Your review is now live. You can see it, and any reply from the photographer, under My reviews.";
 
 /**
  * Customer submits a review. Identity comes from the verified session, never from the form.
- * The insert runs under RLS: customer role only, status forced to 'pending', target must be public.
+ * The insert runs under RLS: customer role only, status must be 'approved' (published at once, 0049), target must be public.
  */
 export async function submitReview(_: ReviewResult, fd: FormData): Promise<ReviewResult> {
   const user = await getUser();
@@ -40,8 +43,13 @@ export async function submitReview(_: ReviewResult, fd: FormData): Promise<Revie
 
   try {
     await withUser(user.id, (tx) =>
-      tx.insert(serviceReviews).values({ reviewerUserId: user.id, photographerId, serviceId, packageId, rating, title, reviewText, status: "pending" }),
+      tx.insert(serviceReviews).values({ reviewerUserId: user.id, photographerId, serviceId, packageId, rating, title, reviewText, status: "approved" }),
     );
+    // The review is public now: refresh this photographer's cached pages. Read as anon (customers cannot read photographers).
+    const inv = new Invalidation();
+    // The review is already saved, so a failed lookup must not turn into an error message.
+    inv.photographer(await withAnon((tx) => footprintOf(tx, { id: photographerId })).catch(() => null));
+    await flush(inv, "action");
     return { ok: REVIEW_CONFIRMATION };
   } catch (e) {
     const code = (e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code;

@@ -69,7 +69,7 @@ export function MobileMenu({ services: items }: { services: Svc[] }) {
                   <Avatar account={account} size={40} />
                   <p className="min-w-0 truncate font-semibold">{account.name}</p>
                 </div>
-                {account.role !== "customer" && <Link href={account.home} onClick={close} className="btn-outline w-full py-3.5 text-base">Dashboard</Link>}
+                <Link href={account.role === "customer" ? "/reviewer/reviews" : account.home} onClick={close} className="btn-outline w-full py-3.5 text-base">{account.role === "customer" ? "My reviews" : "Dashboard"}</Link>
                 <button type="button" onClick={signOut} className="btn-primary w-full py-3.5 text-base">Sign out</button>
               </>
             ) : (

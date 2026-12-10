@@ -69,7 +69,9 @@ export function AccountMenu({ children }: { children: ReactNode }) {
       {open && (
         <div role="menu" className="menu-panel absolute right-0 top-full z-40 mt-2 w-56 overflow-hidden">
           <p className="truncate border-b border-line px-4 py-3 text-xs text-muted">Signed in as <span className="font-semibold text-ink">{account.name}</span></p>
-          {account.role !== "customer" && <Link role="menuitem" href={account.home} onClick={() => setOpen(false)} className={item}>Dashboard</Link>}
+          {account.role === "customer"
+            ? <Link role="menuitem" href="/reviewer/reviews" onClick={() => setOpen(false)} className={item}>My reviews</Link>
+            : <Link role="menuitem" href={account.home} onClick={() => setOpen(false)} className={item}>Dashboard</Link>}
           <button role="menuitem" type="button" onClick={signOut} className={`${item} border-t border-line`}>Sign out</button>
         </div>
       )}

@@ -10,7 +10,7 @@ import {
   index,
   foreignKey,
 } from "drizzle-orm/pg-core";
-import { photographerStatusEnum } from "./enums";
+import { photographerCategoryEnum, photographerStatusEnum } from "./enums";
 import { states } from "./states";
 import { cities } from "./cities";
 
@@ -42,6 +42,10 @@ export const photographers = pgTable(
     /** Set by the DB trigger stamp_photographer_review_dates only: setup finished / status last became approved. */
     submittedAt: timestamp("submitted_at", { withTimezone: true }),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
+    /** Stored category; read it through public.effective_photographer_category (New turns into Level 1 after new_until). */
+    category: photographerCategoryEnum("category").default("new").notNull(),
+    /** End of the 30 New days; set by the DB trigger stamp_photographer_new_until only. */
+    newUntil: timestamp("new_until", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },

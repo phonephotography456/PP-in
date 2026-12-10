@@ -5,8 +5,10 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones,
   photographers, photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages,
-  services, siteSettings, teamMembers, smartphoneBrands, smartphoneModels, states,
+  services, siteSettings, teamMembers, smartphoneBrands, smartphoneModels, states, photographerCategoryLimits,
 } from "@/db/schema";
+import { effectiveCategory } from "@/lib/category";
+import { CATEGORIES } from "@/lib/format";
 import { asAdmin } from "@/lib/admin";
 import { findBlogPost, findLandingPage } from "@/lib/cms";
 
@@ -42,11 +44,10 @@ const paged = <T>(rows: T[]) => ({ rows: rows.slice(0, PAGE_SIZE), hasNext: rows
 export const getDashboard = () =>
   asAdmin(async (tx) => {
     // Independent reads, sent together (pipelined on the transaction's connection) instead of one after another.
-    const [byStatus, [pkg], [pendingReviews], [pendingImages], recent] = await Promise.all([
+    const [byStatus, [pkg], [pendingImages], recent] = await Promise.all([
       tx.select({ status: photographers.status, n: count() }).from(photographers).groupBy(photographers.status),
       // Both package KPIs in one scan.
       tx.select({ n: count(), pending: sql<number>`count(*) filter (where ${packages.status} = 'pending_review')::int` }).from(packages),
-      tx.select({ n: count() }).from(serviceReviews).where(eq(serviceReviews.status, "pending")),
       tx.select({ n: count() }).from(portfolioImages).where(eq(portfolioImages.status, "pending_review")),
       tx
         .select({
@@ -63,7 +64,7 @@ export const getDashboard = () =>
     return {
       total: byStatus.reduce((a, r) => a + r.n, 0),
       approved: n("approved"), pending: n("pending"), rejected: n("rejected"), inactive: n("inactive"),
-      packages: pkg.n, pendingPackages: pkg.pending, pendingReviews: pendingReviews.n, pendingImages: pendingImages.n,
+      packages: pkg.n, pendingPackages: pkg.pending, pendingImages: pendingImages.n,
       recent,
     };
   });
@@ -166,7 +167,7 @@ export const getReviews = (f: { photographerId?: string; serviceId?: string; sta
       .select({
         id: serviceReviews.id, rating: serviceReviews.rating, title: serviceReviews.title, text: serviceReviews.reviewText,
         status: serviceReviews.status, submittedAt: serviceReviews.submittedAt, reviewerUserId: serviceReviews.reviewerUserId,
-        reviewerName: serviceReviews.reviewerName, reviewedAt: serviceReviews.reviewedAt,
+        reviewerName: serviceReviews.reviewerName, reviewedAt: serviceReviews.reviewedAt, replyText: serviceReviews.replyText,
         photographer: photographers.businessName, service: services.name, level: packages.level,
       })
       .from(serviceReviews)
@@ -353,12 +354,11 @@ export const getContactMessages = () =>
 export const getNewContactCount = () =>
   asAdmin(async (tx) => (await tx.select({ n: count() }).from(contactMessages).where(eq(contactMessages.isRead, false)))[0].n);
 
-/** Photographers with something to review: a finished sign-up, a package or portfolio image in review, or a pending review. */
+/** Photographers with something to review: a finished sign-up, or a package or portfolio image in review. Customer reviews publish without moderation. */
 const needsAction = sql`(${photographers.status} = 'pending' and ${photographers.onboardingCompleted})
   or exists (select 1 from ${packages} where ${packages.photographerId} = ${photographers.id} and ${packages.status} = 'pending_review')
   or exists (select 1 from ${portfolioSegments} join ${portfolioImages} on ${portfolioImages.segmentId} = ${portfolioSegments.id}
-    where ${portfolioSegments.photographerId} = ${photographers.id} and ${portfolioImages.status} = 'pending_review')
-  or exists (select 1 from ${serviceReviews} where ${serviceReviews.photographerId} = ${photographers.id} and ${serviceReviews.status} = 'pending')`;
+    where ${portfolioSegments.photographerId} = ${photographers.id} and ${portfolioImages.status} = 'pending_review')`;
 
 /** Work waiting for an admin, per nav item (one query). Photographers = how many photographers need action (everything of theirs is on their page). */
 export const getAdminBadges = () =>
@@ -392,5 +392,20 @@ export const getLandingOptions = () =>
     return { services: svc, states: st, cities: ci, brands: br, models: mo };
   });
 export type LandingOptions = Awaited<ReturnType<typeof getLandingOptions>>;
+
+/** Categorisation page: the service limit per category and every photographer with their category and service count. */
+export const getCategorisation = () =>
+  asAdmin(async (tx) => {
+    const [limits, rows] = await Promise.all([
+      tx.select().from(photographerCategoryLimits),
+      tx.select({
+        id: photographers.id, name: photographers.businessName, slug: photographers.slug, status: photographers.status,
+        category: effectiveCategory, newUntil: photographers.newUntil, stored: photographers.category,
+        services: sql<number>`(select count(*)::int from ${photographerServices} where ${photographerServices.photographerId} = ${photographers.id})`,
+      }).from(photographers).orderBy(asc(photographers.businessName)).limit(1000),
+    ]);
+    const limitOf = Object.fromEntries(CATEGORIES.map((c) => [c, limits.find((l) => l.category === c)?.maxServices ?? null]));
+    return { limitOf, rows };
+  });
 
 export type { PhotographerStatus, PackageStatus, ReviewStatus, ImageStatus };

@@ -6,11 +6,11 @@ import { redirect } from "next/navigation";
 import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packages, photographerPhones, photographers,
-  photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages, services, siteSettings, smartphoneBrands, teamMembers, smartphoneModels, states,
+  photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages, services, siteSettings, smartphoneBrands, teamMembers, smartphoneModels, states, photographerCategoryLimits,
 } from "@/db/schema";
 import { approvePhotographer, asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
 import { IMAGE_STATUSES, PACKAGE_STATUSES, PHOTOGRAPHER_STATUSES, isUuid, oneOf } from "@/lib/admin-data";
-import { youtubeId, youtubeWatchUrl } from "@/lib/format";
+import { CATEGORIES, CATEGORY_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isHomeSectionKey } from "@/lib/home-sections";
 import { purgeAdminUrls } from "@/lib/r2";
 import { RESERVED_SLUGS } from "@/lib/resolve";
@@ -243,21 +243,37 @@ export async function updatePortfolioVideos(_: Result, fd: FormData) {
 }
 
 // ---------- Reviews ----------
-export async function setReviewStatus(_: Result, fd: FormData) {
-  const admin = await requireAdmin(true);
+/** Reviews publish without moderation (0049); an admin can remove one afterwards. */
+export async function deleteReview(_: Result, fd: FormData) {
   return run(async (tx, inv) => {
     inv.photographer(await ownerFootprint.review(tx, id(fd)));
-    const status = oneOf(["approved", "rejected"], fd.get("status")) ?? reject("Invalid status.");
-    try {
-      must(await tx.update(serviceReviews).set({ status, reviewedBy: admin.id, reviewedAt: new Date() })
-        .where(eq(serviceReviews.id, id(fd))).returning({ id: serviceReviews.id }));
-    } catch (e) {
-      // service_reviews_one_live_per_reviewer: re-approving an old rejected review while a newer live one exists.
-      const err = e as { code?: string; cause?: { code?: string } };
-      if ((err.cause?.code ?? err.code) === "23505") reject("This customer already has a newer review for this service. Reject that one first.");
-      throw e;
+    must(await tx.delete(serviceReviews).where(eq(serviceReviews.id, id(fd))).returning({ id: serviceReviews.id }));
+    return "Review deleted.";
+  });
+}
+
+// ---------- Categorisation ----------
+/** Service limit per category; blank = no limit. Affects every photographer of that category, so every public page. */
+export async function saveCategoryLimits(_: Result, fd: FormData) {
+  return run(async (tx, inv) => {
+    for (const category of CATEGORIES) {
+      const raw = str(fd.get(category), 4);
+      const max = raw === "" ? null : Number(raw);
+      if (max !== null && (!Number.isInteger(max) || max < 1 || max > 100)) reject(`${CATEGORY_LABEL[category]}: enter a whole number from 1 to 100, or leave it blank for no limit.`);
+      await tx.update(photographerCategoryLimits).set({ maxServices: max }).where(eq(photographerCategoryLimits.category, category));
     }
-    return `Review ${status}.`;
+    inv.all();
+    return "Limits saved.";
+  });
+}
+
+/** Sets one photographer's category by hand. Setting New restarts its 30 days (DB trigger). */
+export async function setPhotographerCategory(_: Result, fd: FormData) {
+  return run(async (tx, inv) => {
+    const category = oneOf(CATEGORIES, fd.get("category")) ?? reject("Invalid category.");
+    inv.photographer(await footprintOf(tx, { id: id(fd) }));
+    must(await tx.update(photographers).set({ category }).where(eq(photographers.id, id(fd))).returning({ id: photographers.id }));
+    return `Category set to ${CATEGORY_LABEL[category]}.`;
   });
 }
 

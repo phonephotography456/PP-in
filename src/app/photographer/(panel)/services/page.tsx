@@ -5,6 +5,7 @@ import { Modal } from "@/components/Modal";
 import { PackageForm } from "@/components/PackageForm";
 import { PanelForm } from "@/components/PanelForm";
 import { Field, PageTitle, RequiredMark } from "@/components/PanelUI";
+import { CategoryBadge } from "@/components/VerifiedRating";
 import { PanelPrice } from "@/components/PanelPrice";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ImageUpload } from "@/components/ImageUpload";
@@ -80,10 +81,16 @@ function Tier({ svc, level, pkg }: { svc: Svc; level: string; pkg?: Pkg }) {
 }
 
 export default async function ServicesPage() {
-  const { mine, addable, packages, portfolioFilled } = await getServicesData();
+  const { mine, addable, packages, portfolioFilled, tier } = await getServicesData();
   return (
     <>
       <PageTitle title="Services & Packages" sub="One Basic, Standard and Premium package per service. You do not need all three." />
+      {tier && (
+        <p className="mb-6 flex flex-wrap items-center gap-2 text-sm">
+          Your category: <CategoryBadge category={tier.category} />
+          {tier.maxServices !== null && <span className="text-muted">Up to {tier.maxServices} service{tier.maxServices !== 1 && "s"} show on the website{mine.length > tier.maxServices && " (the ones you added first)"}.</span>}
+        </p>
+      )}
 
       {addable.length > 0 && (
         <PanelForm action={addService} submit="Add service" className="card mb-6 flex flex-wrap items-end gap-3 p-4">

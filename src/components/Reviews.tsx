@@ -8,13 +8,19 @@ import { LEVEL_LABEL } from "@/lib/format";
 import type { PublicReview, ReviewTarget } from "@/lib/public";
 import { Modal } from "./Modal";
 import { ReviewForm } from "./ReviewForm";
-import { StatusBadge } from "./StatusBadge";
+import { RatingStars } from "./VerifiedRating";
 
-const date = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+export const date = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
-function Stars({ rating }: { rating: number }) {
-  const n = Math.round(rating);
-  return <span className="text-brand" role="img" aria-label={`${rating} out of 5`}>{"★".repeat(n)}<span className="text-line">{"★".repeat(5 - n)}</span></span>;
+
+/** The photographer's reply under a review (public page, customer's and photographer's review lists). */
+export function ReviewReply({ text, date: at }: { text: string; date: Date | null }) {
+  return (
+    <div className="mt-3 border-l-2 border-brand bg-surface px-3 py-2">
+      <p className="text-xs font-semibold">Reply from the photographer{at && <span className="font-normal text-muted"> · {date(at)}</span>}</p>
+      <p className="mt-1 whitespace-pre-line break-words text-sm">{text}</p>
+    </div>
+  );
 }
 
 /** Customer-specific part: sign-in prompt, own review status, or the form. Needs the session, so it streams separately. */
@@ -45,17 +51,16 @@ async function WriteReview({ photographerId, serviceId, targets, path }: { photo
   // Package level comes from the public targets: signed-in users cannot read other photographers' packages (0028).
   const levelOf = new Map(targets.flatMap((t) => t.packages).map((k) => [k.id, k.level]));
   const rows = await withUser(user.id, (tx) =>
-    tx.select({ status: serviceReviews.status, packageId: serviceReviews.packageId }).from(serviceReviews)
+    tx.select({ packageId: serviceReviews.packageId }).from(serviceReviews)
       .where(and(eq(serviceReviews.reviewerUserId, user.id), eq(serviceReviews.photographerId, photographerId), eq(serviceReviews.serviceId, serviceId), ne(serviceReviews.status, "rejected")))
       .orderBy(desc(serviceReviews.submittedAt)),
   );
-  const mine = rows.map((r) => ({ status: r.status, level: r.packageId ? levelOf.get(r.packageId) : undefined }));
+  const mine = rows.map((r) => (r.packageId ? levelOf.get(r.packageId) : undefined));
   return (
     <Modal label="Write a review" title="Write a review" triggerClass="btn-primary px-8 py-3 text-base">
-      {mine.map((m, i) => (
-        <p key={i} className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-          Your {m.level ? `${LEVEL_LABEL[m.level]} package ` : ""}review: <StatusBadge status={m.status} />
-          {m.status === "pending" && <span className="text-muted">It will be published once approved by our admin team.</span>}
+      {mine.map((level, i) => (
+        <p key={i} className="mb-3 text-sm">
+          You reviewed {level ? `the ${LEVEL_LABEL[level]} package` : "this service"}. <Link href="/reviewer/reviews" className="font-semibold text-brand underline">See my reviews</Link>
         </p>
       ))}
       <ReviewForm photographerId={photographerId} serviceId={serviceId} targets={targets} />
@@ -73,7 +78,7 @@ export function Reviews({ photographerId, serviceId, targets, path, reviews }: {
         <h3 id={`reviews-${serviceId}`} className="heading-section">Reviews</h3>
         {reviews.average !== null && (
           <p className="flex items-center gap-2 text-sm">
-            <Stars rating={reviews.average} />
+            <RatingStars rating={reviews.average} />
             <span className="font-semibold">{reviews.average.toFixed(1)}</span>
             <span className="text-muted">({reviews.count} review{reviews.count !== 1 && "s"})</span>
           </p>
@@ -87,12 +92,13 @@ export function Reviews({ photographerId, serviceId, targets, path, reviews }: {
           {reviews.items.map((r) => (
             <li key={r.id} className="card min-w-0 p-5 [overflow-wrap:anywhere]">
               <div className="flex items-center justify-between gap-2">
-                <Stars rating={r.rating} />
+                <RatingStars rating={r.rating} />
                 {r.level && <span className="badge">{LEVEL_LABEL[r.level]} package</span>}
               </div>
               {r.title && <p className="mt-1 font-semibold">{r.title}</p>}
               {r.text && <p className="mt-1 whitespace-pre-line break-words text-sm">{r.text}</p>}
               <p className="mt-2 text-xs text-muted">{r.name ?? "Customer"} · {date(r.date)}</p>
+              {r.reply && <ReviewReply text={r.reply} date={r.repliedAt} />}
             </li>
           ))}
         </ul>

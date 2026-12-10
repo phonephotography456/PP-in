@@ -10,6 +10,7 @@ const ITEMS = [
   { href: "/photographer/profile", label: "My Profile" },
   { href: "/photographer/services", label: "Services & Packages" },
   { href: "/photographer/portfolio", label: "My Portfolio" },
+  { href: "/photographer/reviews", label: "Reviews" },
   { href: "/photographer/settings", label: "Account Settings" },
   { href: "/photographer/contact", label: "Contact" },
 ];

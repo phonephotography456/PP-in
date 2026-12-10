@@ -33,6 +33,9 @@ export const serviceReviews = pgTable(
     reviewText: text("review_text"),
     reviewerName: varchar("reviewer_name", { length: 150 }),
     status: reviewStatusEnum("status").default("pending").notNull(),
+    /** Photographer's public reply, set only through public.reply_to_review (0049). */
+    replyText: text("reply_text"),
+    repliedAt: timestamp("replied_at", { withTimezone: true }),
     reviewedBy: uuid("reviewed_by"),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     submittedAt: timestamp("submitted_at", { withTimezone: true }).defaultNow().notNull(),

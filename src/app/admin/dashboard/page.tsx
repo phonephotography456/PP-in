@@ -20,7 +20,6 @@ export default async function AdminDashboard() {
 
       <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted">
         <Link href="/admin/packages?status=pending_review" className="hover:text-ink">{d.pendingPackages} packages awaiting review</Link>
-        <Link href="/admin/photographers?tab=reviews" className="hover:text-ink">{d.pendingReviews} reviews awaiting moderation</Link>
         <Link href="/admin/portfolio?status=pending_review" className="hover:text-ink">{d.pendingImages} portfolio images awaiting review</Link>
       </div>
 

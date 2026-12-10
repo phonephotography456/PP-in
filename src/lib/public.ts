@@ -10,7 +10,8 @@ import {
 } from "@/db/schema";
 import { withAnon } from "@/db/with-anon";
 import { DEFAULT_COPYRIGHT, parseSocial } from "@/lib/footer";
-import { LEVELS, PRICE_RANGES, youtubeId, type Level } from "@/lib/format";
+import { LEVELS, PRICE_RANGES, youtubeId, type Category, type Level } from "@/lib/format";
+import { effectiveCategory } from "@/lib/category";
 import { findBlogPost, findLandingPage, publishedBlog, publishedLanding } from "@/lib/cms";
 import { findListing, findLocation, findService, type Tx } from "@/lib/resolve";
 
@@ -103,11 +104,13 @@ export type PackageCardData = {
   image: string | null;
   serviceSlug: string;
   serviceName: string;
+  /** Approved reviews of this photographer's service (same scope as the profile's Reviews section); null when none. */
+  rating: { average: number; count: number } | null;
   photographer: PhotographerLite;
 };
 export type PhotographerLite = {
   slug: string; name: string; logo: string | null; city: string | null; state: string | null;
-  phone: string | null; whatsapp: string | null; phoneModel: string | null;
+  phone: string | null; whatsapp: string | null; phoneModel: string | null; category: Category;
 };
 
 const phoneMatch = (phone: string): SQL => {
@@ -150,6 +153,10 @@ const packageFrom = <T extends Tx>(tx: T) => {
     .innerJoin(smartphoneModels, eq(smartphoneModels.id, photographerPhones.modelId))
     .where(and(eq(photographerPhones.photographerId, photographers.id), eq(smartphoneModels.status, "active")))
     .orderBy(asc(photographerPhones.createdAt)).limit(1).as("first_phone");
+  // Review average + count for this photographer's service (service_reviews_approved_target_idx).
+  const rating = tx.select({ avg: sql<string | null>`avg(${serviceReviews.rating})`.as("avg"), n: count().as("n") }).from(serviceReviews)
+    .where(and(eq(serviceReviews.photographerId, photographers.id), eq(serviceReviews.serviceId, packages.serviceId), eq(serviceReviews.status, "approved")))
+    .as("rating");
   return {
     base: tx
       .select({
@@ -159,8 +166,9 @@ const packageFrom = <T extends Tx>(tx: T) => {
         image: sql<string | null>`${firstImage.url}`,
         serviceSlug: services.slug, serviceName: services.name,
         pSlug: photographers.slug, pName: photographers.businessName, pLogo: sql<string | null>`coalesce(${photographers.logoUrl}, ${photographers.profilePhotoUrl})`,
-        phone: photographers.phone, whatsapp: photographers.whatsapp, city: cities.name, state: states.name,
+        phone: photographers.phone, whatsapp: photographers.whatsapp, city: cities.name, state: states.name, category: effectiveCategory,
         phoneModel: sql<string | null>`${firstPhone.model}`,
+        ratingAvg: sql<string | null>`${rating.avg}`, ratingCount: sql<number>`${rating.n}::int`,
       })
       .from(packages)
       .innerJoin(photographers, eq(photographers.id, packages.photographerId))
@@ -168,7 +176,8 @@ const packageFrom = <T extends Tx>(tx: T) => {
       .innerJoin(cities, eq(cities.id, photographers.cityId))
       .innerJoin(states, eq(states.id, photographers.stateId))
       .leftJoinLateral(firstImage, sql`true`)
-      .leftJoinLateral(firstPhone, sql`true`),
+      .leftJoinLateral(firstPhone, sql`true`)
+      .leftJoinLateral(rating, sql`true`),
   };
 };
 
@@ -176,7 +185,8 @@ type PkgRow = Awaited<ReturnType<ReturnType<typeof packageFrom>["base"]["limit"]
 const toCard = (r: PkgRow): PackageCardData => ({
   id: r.id, level: r.level, name: r.name, basePrice: num(r.base), offerPrice: num(r.offer), shortDescription: r.short, extras: toExtras(r), image: r.image,
   serviceSlug: r.serviceSlug, serviceName: r.serviceName,
-  photographer: { slug: r.pSlug, name: r.pName, logo: r.pLogo, city: r.city, state: r.state, phone: r.phone, whatsapp: r.whatsapp, phoneModel: r.phoneModel },
+  rating: r.ratingCount > 0 && r.ratingAvg !== null ? { average: Number(r.ratingAvg), count: r.ratingCount } : null,
+  photographer: { slug: r.pSlug, name: r.pName, logo: r.pLogo, city: r.city, state: r.state, phone: r.phone, whatsapp: r.whatsapp, phoneModel: r.phoneModel, category: r.category },
 });
 
 const searchQuery = (f: Filters, limit: number, page: number) => async (tx: Tx) => {
@@ -262,7 +272,7 @@ const photographerWhere = (f: { state?: string; city?: string; service?: string 
 const photographerCols = {
   id: photographers.id, slug: photographers.slug, name: photographers.businessName,
   logo: sql<string | null>`coalesce(${photographers.logoUrl}, ${photographers.profilePhotoUrl})`,
-  cover: photographers.bannerUrl, phone: photographers.phone, whatsapp: photographers.whatsapp, city: cities.name, state: states.name,
+  cover: photographers.bannerUrl, phone: photographers.phone, whatsapp: photographers.whatsapp, city: cities.name, state: states.name, category: effectiveCategory,
   phoneModel: sql<string | null>`(select m.name from ${photographerPhones} pp join ${smartphoneModels} m on m.id = pp.model_id where pp.photographer_id = ${photographers.id} and m.status = 'active' order by pp.created_at limit 1)`,
 };
 
@@ -529,6 +539,7 @@ export async function getProfile(slug: string) {
         profilePhoto: photographers.profilePhotoUrl, logo: photographers.logoUrl, banner: photographers.bannerUrl,
         phone: photographers.phone, whatsapp: photographers.whatsapp, instagram: photographers.instagramUrl,
         youtube: photographers.youtubeUrl, website: photographers.websiteUrl, city: cities.name, state: states.name, stateSlug: states.slug, citySlug: cities.slug,
+        category: effectiveCategory,
       })
       .from(photographers)
       .leftJoin(cities, and(eq(cities.id, photographers.cityId), eq(cities.isActive, true)))
@@ -573,7 +584,7 @@ async function portfolioFor(tx: Tx, photographerId: string, segmentSlug: string)
   return rows;
 }
 
-export type PublicReview = { id: string; rating: number; title: string | null; text: string | null; name: string | null; date: Date; level: Level | null };
+export type PublicReview = { id: string; rating: number; title: string | null; text: string | null; name: string | null; date: Date; level: Level | null; reply: string | null; repliedAt: Date | null };
 /** Published packages a customer can review for this photographer, grouped by service. */
 export type ReviewTarget = { serviceId: string; serviceName: string; packages: { id: string; level: Level }[] };
 
@@ -583,7 +594,7 @@ async function approvedReviews(tx: Tx, photographerId: string, serviceId: string
   const [[agg], items] = await Promise.all([
     tx.select({ count: count(), avg: sql<string | null>`avg(${serviceReviews.rating})` }).from(serviceReviews).where(approved),
     tx
-      .select({ id: serviceReviews.id, rating: serviceReviews.rating, title: serviceReviews.title, text: serviceReviews.reviewText, name: serviceReviews.reviewerName, date: serviceReviews.submittedAt, level: packages.level })
+      .select({ id: serviceReviews.id, rating: serviceReviews.rating, title: serviceReviews.title, text: serviceReviews.reviewText, name: serviceReviews.reviewerName, date: serviceReviews.submittedAt, level: packages.level, reply: serviceReviews.replyText, repliedAt: serviceReviews.repliedAt })
       .from(serviceReviews)
       .leftJoin(packages, eq(packages.id, serviceReviews.packageId))
       .where(approved)

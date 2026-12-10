@@ -3,6 +3,11 @@ export const LEVELS = ["basic", "standard", "premium"] as const;
 export type Level = (typeof LEVELS)[number];
 export const LEVEL_LABEL: Record<Level, string> = { basic: "Basic", standard: "Standard", premium: "Premium" };
 
+/** Photographer categories, lowest first (DB enum photographer_category). */
+export const CATEGORIES = ["new", "level_1", "level_2", "level_3", "pro"] as const;
+export type Category = (typeof CATEGORIES)[number];
+export const CATEGORY_LABEL: Record<Category, string> = { new: "New", level_1: "Level 1", level_2: "Level 2", level_3: "Level 3", pro: "Pro" };
+
 // Price filters use offer_price. min inclusive, max exclusive.
 export const PRICE_RANGES = [
   { id: "0-5000", label: "Under ₹5,000", min: 0, max: 5000 },

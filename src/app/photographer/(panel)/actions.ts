@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { and, count, eq, inArray } from "drizzle-orm";
+import { and, count, eq, inArray, sql } from "drizzle-orm";
 import {
   cities, packageImages, packages, photographerPhones, photographers, photographerServices,
   portfolioImages, portfolioSegments, services, smartphoneModels, states,
@@ -538,6 +538,19 @@ export async function changePassword(_: Result, fd: FormData) {
   if (badCurrent) return { error: "Current password is incorrect." };
   const { error } = await supabase.auth.updateUser({ password: next });
   return error ? { error: "Could not update the password. Choose a different one." } : { ok: "Password changed." };
+}
+
+// ---------- Reviews ----------
+/** Sets, edits or (empty text) removes the reply on one review of this photographer's profile. The SQL function checks ownership. */
+export async function replyToReview(_: Result, fd: FormData): Promise<Result> {
+  return run(async (tx) => {
+    const reviewId = uuid(fd, "id");
+    const raw = fd.get("reply");
+    if (typeof raw === "string" && raw.trim().length > 1000) reject("Reply is too long (max 1000 characters).", "reply");
+    const reply = str(raw, 1000);
+    await tx.execute(sql`select public.reply_to_review(${reviewId}::uuid, ${reply})`);
+    return reply ? "Reply saved." : "Reply removed.";
+  });
 }
 
 export async function logout() {

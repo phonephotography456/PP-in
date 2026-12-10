@@ -44,6 +44,9 @@ export const modelStatusEnum = pgEnum("model_status", [
   "inactive",
 ]);
 
+/** Photographer category (0050). Shown publicly; decides how many services they may offer. */
+export const photographerCategoryEnum = pgEnum("photographer_category", ["new", "level_1", "level_2", "level_3", "pro"]);
+
 export const reviewStatusEnum = pgEnum("review_status", [
   "pending",
   "approved",

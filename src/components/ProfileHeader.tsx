@@ -3,7 +3,7 @@ import { Photo } from "./Photo";
 import { PhotoGallery } from "./PhotoGallery";
 import { ReadMore } from "./ReadMore";
 import { SocialLinks } from "./SocialLinks";
-import { VerifiedBadge } from "./VerifiedRating";
+import { CategoryBadge, VerifiedBadge } from "./VerifiedRating";
 import { ContactButton } from "./ContactGate";
 import { telHref, whatsappHref } from "@/lib/format";
 import type { getProfile } from "@/lib/public";
@@ -31,6 +31,7 @@ export function ProfileHeader({ p, subtitle, intro }: { p: Profile; subtitle?: R
               <h1 className="flex flex-wrap items-center gap-x-4 gap-y-1 text-2xl font-extrabold tracking-tight sm:text-3xl">
                 {p.name}
                 <VerifiedBadge />
+                <CategoryBadge category={p.category} />
               </h1>
               <p className="mb-2 text-sm text-muted">{subtitle}{subtitle && place ? " · " : null}{place}</p>
               {brands.length > 0 && (

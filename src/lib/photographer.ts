@@ -2,13 +2,14 @@ import "server-only";
 import { cookies } from "next/headers";
 import { and, asc, count, eq, inArray, ne, sql } from "drizzle-orm";
 import {
-  cities, packageImages, packages, photographerPhones, photographers, photographerServices,
+  cities, packageImages, packages, photographerCategoryLimits, photographerPhones, photographers, photographerServices,
   portfolioImages, portfolioSegments, services, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { withUser } from "@/db/with-user";
 import { getUser, requireRole, roleOf } from "@/lib/auth";
 import { isUuid } from "@/lib/admin-data";
 import { ensurePhotographerProfile } from "@/lib/photographer-profile";
+import { effectiveCategory } from "@/lib/category";
 
 export const LEVELS = packages.level.enumValues;
 export type Level = (typeof LEVELS)[number];
@@ -145,7 +146,7 @@ export const getProfileData = (only: { locations?: boolean; models?: boolean } =
 
 export const getServicesData = () =>
   asPhotographer(async (tx, me) => {
-    const [mine, active, pk, imgs, filled] = await Promise.all([
+    const [mine, active, pk, imgs, filled, [tier]] = await Promise.all([
       tx
         .select({ id: services.id, name: services.name, slug: services.slug, status: services.status, travelStay: services.travelStayEnabled, location: services.locationEnabled, makeup: services.makeupEnabled, costume: services.costumeEnabled })
         .from(photographerServices)
@@ -161,10 +162,15 @@ export const getServicesData = () =>
       tx.select({ slug: portfolioSegments.slug }).from(portfolioSegments)
         .where(and(eq(portfolioSegments.photographerId, me.id), sql`(cardinality(${portfolioSegments.videoUrls}) > 0 or exists (
           select 1 from ${portfolioImages} where ${portfolioImages.segmentId} = ${portfolioSegments.id} and ${portfolioImages.status} <> 'inactive'))`)),
+      // Category and its service limit (0050): only the oldest <limit> services show on the website.
+      tx.select({ category: effectiveCategory, maxServices: photographerCategoryLimits.maxServices }).from(photographers)
+        .innerJoin(photographerCategoryLimits, sql`${photographerCategoryLimits.category} = ${effectiveCategory}`)
+        .where(eq(photographers.id, me.id)),
     ]);
     const have = new Set(mine.map((s) => s.id));
     return {
       me,
+      tier: tier ?? null,
       mine,
       portfolioFilled: filled.map((f) => f.slug),
       addable: active.filter((s) => !have.has(s.id)),
@@ -194,6 +200,14 @@ export const getPortfolioData = () =>
     });
     return { portfolios, used: imgs.filter((i) => i.status !== "inactive").length };
   });
+
+export type PanelReview = {
+  id: string; service_name: string; package_level: Level | null; rating: number; title: string | null; review_text: string | null;
+  reviewer_name: string | null; submitted_at: string; reply_text: string | null; replied_at: string | null;
+};
+/** Live reviews of the photographer's own profile. A SQL function (0049): photographers have no SELECT policy on reviews. */
+export const getReviewsData = () =>
+  asPhotographer(async (tx) => Array.from(await tx.execute<PanelReview>(sql`select * from public.my_photographer_reviews()`)));
 
 /**
  * Where a photographer belongs: "deactivated" (account switched off: only the contact page is open), "setup" while a new

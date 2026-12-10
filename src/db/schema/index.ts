@@ -6,6 +6,7 @@ export * from "./states";
 export * from "./cities";
 export * from "./photographers";
 export * from "./photographer_services";
+export * from "./photographer_category_limits";
 export * from "./photographer_phones";
 export * from "./packages";
 export * from "./package_images";
