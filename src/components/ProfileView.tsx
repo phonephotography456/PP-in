@@ -61,7 +61,7 @@ export async function ProfileView({ slug, service }: { slug: string; service?: s
       <ProfileHeader p={p} intro={p.about} subtitle={current?.name} />
       <div className="container-page">
         {/* One JSON-LD block for the page (profile + selected service + breadcrumb). */}
-        <JsonLd data={{ "@graph": [profileJsonLd(p), ...(offer ? [serviceJsonLd(p, offer)] : []), breadcrumbJsonLd(crumbs)] }} />
+        <JsonLd data={{ "@graph": [profileJsonLd(p, offer?.reviews), ...(offer ? [serviceJsonLd(p, offer)] : []), breadcrumbJsonLd(crumbs)] }} />
         {p.services.length > 1 && (
           <nav aria-label="Services" className="mt-8 flex flex-wrap items-center gap-2">
             <span className="text-sm font-semibold">Other services</span>

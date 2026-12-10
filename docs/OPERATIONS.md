@@ -22,7 +22,7 @@ Secrets live in the hosting platform's secret store and in GitHub environment se
 | `GTM_ID` | No | Build | Production only. Unset = no Tag Manager |
 | `NEXT_PUBLIC_SENTRY_DSN` | No | Build | Browser error reports |
 | `SENTRY_DSN` | No | Run | Server error reports |
-| `ALLOW_INDEXING` | No | Build | `true` only for the public production build |
+| `ALLOW_INDEXING` | No | Build | `true` only for the public production build. Not needed on Vercel: its production deployment (`VERCEL_ENV=production`) is indexed automatically, previews never are |
 | `GOOGLE_SITE_VERIFICATION`, `BING_SITE_VERIFICATION` | No | Build | Optional |
 
 Do not set `SUPABASE_SERVICE_ROLE_KEY` on the app server. Only local scripts use it.

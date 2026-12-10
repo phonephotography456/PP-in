@@ -12,9 +12,8 @@ export const metadata = { title: "Edit Blog Post" };
 
 export default async function EditBlogPost({ params }: PageProps<"/admin/blog/[id]">) {
   const { id } = await params;
-  const post = id === "new" ? null : isUuid(id) ? await getBlogForEdit(id) : null;
+  const [post, team] = await Promise.all([id === "new" ? null : isUuid(id) ? getBlogForEdit(id) : null, getTeamOptions()]);
   if (id !== "new" && !post) notFound();
-  const team = await getTeamOptions();
   const imageBase = process.env.R2_PUBLIC_URL?.replace(/\/+$/, "") ?? "";
   return (
     <>

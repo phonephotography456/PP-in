@@ -1,6 +1,6 @@
 import { LEVEL_LABEL } from "./format";
 import { shareImage } from "./seo";
-import { SITE_NAME, canonicalUrl } from "./site";
+import { CONTACT, SITE_NAME, canonicalUrl } from "./site";
 import type { getProfile, getProfileService } from "./public";
 
 // Structured data built only from public, visible page data. Nothing is invented: absent values are omitted
@@ -11,14 +11,35 @@ type ServiceData = NonNullable<Awaited<ReturnType<typeof getProfileService>>>;
 const strip = <T extends Record<string, unknown>>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && !v.length))) as T;
 const businessId = (slug: string) => `${canonicalUrl(`/phone-photographers/p/${slug}`)}#business`;
 
-export const homeJsonLd = () => ({
-  "@graph": [
-    { "@type": "WebSite", "@id": `${canonicalUrl("/")}#website`, name: SITE_NAME, url: canonicalUrl("/") },
-    { "@type": "Organization", "@id": `${canonicalUrl("/")}#organization`, name: SITE_NAME, url: canonicalUrl("/") },
-  ],
-});
+const ORG_ID = `${canonicalUrl("/")}#organization`;
+/** Real profile links only: the footer defaults (bare https://instagram.com etc.) are not this brand's profiles. */
+const profileLinks = (links: { url: string }[]) => links.map((l) => l.url).filter((u) => /^https:\/\//i.test(u) && new URL(u).pathname.length > 1);
 
-export function profileJsonLd(p: Profile) {
+/** Site identity for search engines and LLMs: the logo, social profiles and contact details the site itself shows. */
+export const homeJsonLd = (b: { logoUrl: string | null; social: { url: string }[] }) => {
+  const logo = shareImage(b.logoUrl);
+  const contactPoint = CONTACT.email || CONTACT.phone
+    ? strip({ "@type": "ContactPoint", contactType: "customer support", email: CONTACT.email ?? undefined, telephone: CONTACT.phone ?? undefined, areaServed: "IN", availableLanguage: ["en", "hi"] })
+    : undefined;
+  return {
+    "@graph": [
+      { "@type": "WebSite", "@id": `${canonicalUrl("/")}#website`, name: SITE_NAME, url: canonicalUrl("/"), inLanguage: "en-IN", publisher: { "@id": ORG_ID } },
+      strip({
+        "@type": "Organization", "@id": ORG_ID, name: SITE_NAME, url: canonicalUrl("/"),
+        description: "Directory of smartphone photographers across India: compare packages, prices, portfolios and reviews, then contact photographers directly.",
+        logo: logo ? { "@type": "ImageObject", url: logo } : undefined,
+        sameAs: profileLinks(b.social), contactPoint, areaServed: { "@type": "Country", name: "India" },
+      }),
+    ],
+  };
+};
+
+type Rating = { count: number; average: number | null };
+const aggregateRating = (r: Rating | undefined) =>
+  r && r.count > 0 && r.average !== null ? { "@type": "AggregateRating", ratingValue: Number(r.average.toFixed(1)), reviewCount: r.count, bestRating: 5, worstRating: 1 } : undefined;
+
+/** `rating`: the approved reviews the page shows. Google shows review stars for a LocalBusiness (not for a Service). */
+export function profileJsonLd(p: Profile, rating?: Rating) {
   return strip({
     "@type": "LocalBusiness",
     "@id": businessId(p.slug),
@@ -30,13 +51,13 @@ export function profileJsonLd(p: Profile) {
     // Only the city and state shown on the page. No street address or phone is published.
     address: p.city || p.state ? strip({ "@type": "PostalAddress", addressLocality: p.city, addressRegion: p.state, addressCountry: "IN" }) : undefined,
     sameAs: [p.instagram, p.youtube, p.website].filter((u): u is string => !!u && /^https:\/\//i.test(u)),
+    aggregateRating: aggregateRating(rating),
   });
 }
 
 export function serviceJsonLd(p: Profile, data: ServiceData) {
   const s = data.service;
   const url = `${canonicalUrl(`/phone-photographers/p/${p.slug}`)}?service=${s.slug}`; // one page per photographer; ?service= selects the service
-  const { count, average } = data.reviews;
   return strip({
     "@type": "Service",
     name: `${s.name} by ${p.name}`,
@@ -47,8 +68,6 @@ export function serviceJsonLd(p: Profile, data: ServiceData) {
     provider: strip({ "@type": "LocalBusiness", "@id": businessId(p.slug), name: p.name, url: canonicalUrl(`/phone-photographers/p/${p.slug}`) }),
     areaServed: p.city ? { "@type": "City", name: p.city } : undefined,
     offers: data.packages.map((k) => ({ "@type": "Offer", name: `${LEVEL_LABEL[k.level]} – ${k.name}`, price: k.offerPrice, priceCurrency: "INR", url })),
-    // Approved reviews only (the page shows the same count and one-decimal average).
-    aggregateRating: count > 0 && average !== null ? { "@type": "AggregateRating", ratingValue: Number(average.toFixed(1)), reviewCount: count, bestRating: 5, worstRating: 1 } : undefined,
   });
 }
 
@@ -70,7 +89,7 @@ export function blogPostJsonLd(post: Post, author: Credit, reviewer: Credit) {
     dateModified: post.updatedAt.toISOString(),
     author: author ? person(author) : undefined,
     reviewedBy: reviewer ? person(reviewer) : undefined,
-    publisher: { "@type": "Organization", name: SITE_NAME, url: canonicalUrl("/") },
+    publisher: { "@type": "Organization", "@id": ORG_ID, name: SITE_NAME, url: canonicalUrl("/") },
   });
 }
 

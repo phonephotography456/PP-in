@@ -60,6 +60,7 @@ export function MobileMenu({ services: items }: { services: Svc[] }) {
             {services && items.map((s) => (
               <Link key={s.slug} href={`/services/${s.slug}`} onClick={close} className="block border-b border-line py-3.5 pl-4 text-base text-muted">{s.name}</Link>
             ))}
+            <Link href="/blog" onClick={close} className={row}>Blog</Link>
           </nav>
 
           <div className="grid shrink-0 gap-3 px-6 pb-6 pt-4">

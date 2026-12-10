@@ -27,6 +27,7 @@ export function SiteHeader({ services, logoUrl }: { services: { slug: string; na
           <Link href="/" className="hover:text-brand">Home</Link>
           <ServicesMenu services={services} />
           <Link href="/locations" className="hover:text-brand">Locations</Link>
+          <Link href="/blog" className="hover:text-brand">Blog</Link>
           <Link href="/earn" className="hover:text-brand">Earn</Link>
           <Link href="/contact-us" className="hover:text-brand">Contact</Link>
         </nav>

@@ -54,8 +54,11 @@ async function lookupRoute(pathname: string) {
   try {
     const seg = pathname.split("/").filter(Boolean).map(decodeURIComponent);
     const [root, a, b, c, d] = seg;
-    // CMS: /<landing-page-slug> and /blog/<post-slug>. Files (robots.txt, favicon.ico…) and app routes are not slugs.
-    if (seg.length === 1 && !root.includes(".") && !RESERVED_SLUGS.has(root)) return await withAnon((tx) => landingRouteExists(tx, root));
+    // Root files (robots.txt, favicon.ico, og-default.png…) are app routes named in RESERVED_SLUGS. Any other dotted path
+    // (bots probing /PIE.htc, /wp-login.php…) is not a page: a real 404 instead of a "Page not found" page sent with 200.
+    if (seg.length === 1 && root.includes(".")) return RESERVED_SLUGS.has(root.split(".")[0]);
+    // CMS: /<landing-page-slug> and /blog/<post-slug>. App routes are not slugs.
+    if (seg.length === 1 && !RESERVED_SLUGS.has(root)) return await withAnon((tx) => landingRouteExists(tx, root));
     if (root === "blog" && a) return !b && (await withAnon((tx) => blogRouteExists(tx, a)));
     if (root === "services" && a && !b) return !!(await withAnon((tx) => findService(tx, a)));
     if (root !== "phone-photographers" || !a) return true;

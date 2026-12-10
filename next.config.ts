@@ -66,8 +66,9 @@ const nextConfig: NextConfig = {
         { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
         { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
-        // Pre-launch / staging: keep the whole site out of search results until ALLOW_INDEXING=true at build time.
-        ...(process.env.ALLOW_INDEXING === "true" ? [] : [{ key: "X-Robots-Tag", value: "noindex, nofollow" }]),
+        // Only the production build is indexed: Vercel's production deployment, or ALLOW_INDEXING=true (Docker builds).
+        // Preview and local builds keep the whole site out of search results.
+        ...(process.env.VERCEL_ENV === "production" || process.env.ALLOW_INDEXING === "true" ? [] : [{ key: "X-Robots-Tag", value: "noindex, nofollow" }]),
       ],
     }];
   },

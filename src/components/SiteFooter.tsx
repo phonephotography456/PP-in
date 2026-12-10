@@ -12,6 +12,7 @@ const columns = (services: { slug: string; name: string }[]) => [
       ["Search", "/search"],
       ["Services", "/services"],
       ["Locations", "/locations"],
+      ["Blog", "/blog"],
       ["Earn", "/earn"],
       ["Contact", "/contact-us"],
     ],

@@ -11,7 +11,7 @@ import { PackageCard } from "@/components/PackageCard";
 import { PageHero } from "@/components/PageHero";
 import { PhotographerCard } from "@/components/PhotographerCard";
 import { readFilters, type SP } from "@/components/Listing";
-import { getBanner, getFeaturedPhotographers, getFilterOptions, getHiddenSections, getLinkableServices, getServiceShowcase, getStatesWithCounts, type Filters } from "@/lib/public";
+import { getBanner, getBranding, getFeaturedPhotographers, getFilterOptions, getHiddenSections, getLinkableServices, getServiceShowcase, getStatesWithCounts, type Filters } from "@/lib/public";
 import type { HomeSectionKey } from "@/lib/home-sections";
 import { andList, isFiltered, pageMetadata, shareImage } from "@/lib/seo";
 
@@ -32,6 +32,11 @@ export async function generateMetadata({ searchParams }: PageProps<"/">): Promis
   });
 }
 
+/** Organization + WebSite markup with the admin-managed logo and social links (cached read, part of the shell). */
+async function SiteJsonLd() {
+  return <JsonLd data={homeJsonLd(await getBranding())} />;
+}
+
 // Order: header, banner, filters, one section per service, Browse States,
 // Become a Photographer, Browse Services, footer (header/footer come from the site layout).
 export default function Home({ searchParams }: PageProps<"/">) {
@@ -40,7 +45,7 @@ export default function Home({ searchParams }: PageProps<"/">) {
   // Only request data (the filters in ?query) streams, inside the filter bar and the package sections.
   return (
     <>
-      <JsonLd data={homeJsonLd()} />
+      <SiteJsonLd />
       {/* The page keeps one h1 even when the admin hides the banner. */}
       <Show k="banner" fallback={<h1 className="container-page heading-page pt-10">{HERO_FALLBACK_H1}</h1>}><Hero /></Show>
 
