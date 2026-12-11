@@ -41,8 +41,9 @@ const columns = (services: { slug: string; name: string }[]) => [
 export function SiteFooter({ services, logoUrl, copyright, social }: { services: { slug: string; name: string }[]; logoUrl: string | null; copyright: string; social: SocialLink[] }) {
   return (
     <footer className="mt-20 bg-ink text-on-brand">
-      <div className="container-page grid gap-10 py-12 lg:grid-cols-[1.4fr_repeat(4,1fr)]">
-        <div>
+      {/* Link columns two per row on phones, four on tablets (brand block on its own row above), five columns on laptops. */}
+      <div className="container-page grid grid-cols-2 gap-x-6 gap-y-10 py-12 md:grid-cols-4 lg:grid-cols-[1.4fr_repeat(4,1fr)]">
+        <div className="col-span-2 md:col-span-4 lg:col-span-1">
           <Link href="/" className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
             {logoUrl ? (
               // Light backing so any logo colour stays visible on the dark footer.

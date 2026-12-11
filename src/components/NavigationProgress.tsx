@@ -43,7 +43,11 @@ export function NavigationProgress() {
       const a = (e.target as Element).closest?.("a[href]") as HTMLAnchorElement | null;
       if (!a || a.target === "_blank" || a.hasAttribute("download") || a.origin !== location.origin) return;
       if (a.pathname === location.pathname && a.search === location.search) return; // same page or #hash only
-      start(a.pathname !== location.pathname);
+      const newPage = a.pathname !== location.pathname;
+      // The short loading skeleton would clamp a deep scroll position, so Next.js would not scroll up and the new page
+      // would open at its footer. Go to the top now; the cover hides the jump.
+      if (newPage) window.scrollTo({ top: 0, behavior: "instant" });
+      start(newPage);
     };
     // Filter forms (GET, next/form) navigate client-side too.
     const onSubmit = (e: SubmitEvent) => {

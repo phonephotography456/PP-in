@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { JsonLd } from "@/components/JsonLd";
 import { breadcrumbJsonLd, profileJsonLd, serviceJsonLd } from "@/lib/jsonld";
-import { PortfolioGrid, ProfileHeader } from "@/components/ProfileHeader";
+import { PortfolioGrid, ProfileHeader, profileContactLinks } from "@/components/ProfileHeader";
+import { StickyContact } from "@/components/ContactGate";
 import { Reviews } from "@/components/Reviews";
 import { TierCards } from "@/components/TierCards";
 import { serviceHref } from "@/lib/format";
@@ -95,6 +96,7 @@ export async function ProfileView({ slug, service }: { slug: string; service?: s
           </nav>
         )}
       </div>
+      <StickyContact {...profileContactLinks(p)} lead={{ slug: p.slug }} />
     </article>
   );
 }

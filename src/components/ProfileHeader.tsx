@@ -11,11 +11,15 @@ import type { getProfile } from "@/lib/public";
 
 type Profile = NonNullable<Awaited<ReturnType<typeof getProfile>>>;
 
+/** Call (tel:) and WhatsApp (wa.me) links of the photographer page, shared by its header and its sticky contact bar. */
+export function profileContactLinks(p: Pick<Profile, "name" | "phone" | "whatsapp">) {
+  return { tel: telHref(p.phone), wa: whatsappHref(p.whatsapp, `Hi ${p.name}, I found you on PhonePhotography.in.`) };
+}
+
 /** Banner + identity block of the photographer page. */
 export function ProfileHeader({ p, subtitle, intro }: { p: Profile; subtitle?: ReactNode; intro?: string | null }) {
   const avatar = p.profilePhoto ?? p.logo;
-  const tel = telHref(p.phone);
-  const wa = whatsappHref(p.whatsapp, `Hi ${p.name}, I found you on PhonePhotography.in.`);
+  const { tel, wa } = profileContactLinks(p);
   const brands = [...new Set(p.models.map((m) => m.brand))].map((b) => ({ brand: b, models: p.models.filter((m) => m.brand === b).map((m) => m.model) }));
   const place = [p.city, p.state].filter(Boolean).join(", ");
 
