@@ -5,7 +5,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones,
   photographers, photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages,
-  services, siteSettings, teamMembers, smartphoneBrands, smartphoneModels, states, photographerCategoryLimits,
+  services, siteSettings, teamMembers, smartphoneBrands, smartphoneModels, states, photographerCategoryLimits, contactLeads,
 } from "@/db/schema";
 import { effectiveCategory } from "@/lib/category";
 import { CATEGORIES } from "@/lib/format";
@@ -408,25 +408,91 @@ export const getCategorisation = () =>
     return { limitOf, rows };
   });
 
+/** Lead count periods (Service count page and the photographer Analytics tab). Unknown values mean all time. */
+export const LEAD_PERIODS = { all: "All time", "30d": "Last 30 days", "7d": "Last 7 days" } as const;
+export type LeadPeriod = keyof typeof LEAD_PERIODS;
+export const leadPeriod = (v: string | undefined): LeadPeriod => (v && Object.hasOwn(LEAD_PERIODS, v) ? (v as LeadPeriod) : "all");
+const leadsSince = (period: LeadPeriod) =>
+  period === "all" ? undefined : gte(contactLeads.createdAt, new Date(Date.now() - (period === "7d" ? 7 : 30) * 86_400_000));
+type LeadCounts = { whatsapp: number; call: number };
+const noLeads = (): LeadCounts => ({ whatsapp: 0, call: 0 });
+
+export type ServiceCountFilters = { q?: string; category?: string; serviceId?: string; stateId?: string; cityId?: string; period: LeadPeriod };
+
 /**
  * Service count page: approved photographers with each service that has published packages (and how many of the three
- * levels are published), their category limit, join date, and last update (profile or any of their packages).
+ * levels are published), their category limit, Call / WhatsApp leads in the period, join date, and last update
+ * (profile or any of their packages).
  */
-export const getServiceCounts = () =>
+export const getServiceCounts = (f: ServiceCountFilters) =>
   asAdmin(async (tx) => {
-    const [limits, rows, published] = await Promise.all([
+    const where = and(
+      eq(photographers.status, "approved"),
+      f.q ? ilike(photographers.businessName, `%${f.q}%`) : undefined,
+      f.category && (CATEGORIES as readonly string[]).includes(f.category) ? sql`${effectiveCategory} = ${f.category}` : undefined,
+      isUuid(f.stateId) ? eq(photographers.stateId, f.stateId as string) : undefined,
+      isUuid(f.cityId) ? eq(photographers.cityId, f.cityId as string) : undefined,
+      isUuid(f.serviceId)
+        ? sql`exists (select 1 from ${packages} where ${packages.photographerId} = ${photographers.id} and ${packages.serviceId} = ${f.serviceId} and ${packages.status} = 'published')`
+        : undefined,
+    );
+    const [limits, rows, published, leads] = await Promise.all([
       tx.select().from(photographerCategoryLimits),
       tx.select({
         id: photographers.id, name: photographers.businessName, category: effectiveCategory, joined: photographers.createdAt,
         updated: sql<Date>`greatest(${photographers.updatedAt}, (select max(${packages.updatedAt}) from ${packages} where ${packages.photographerId} = ${photographers.id}))`.mapWith(photographers.updatedAt),
-      }).from(photographers).where(eq(photographers.status, "approved")).orderBy(asc(photographers.businessName)).limit(1000),
+      }).from(photographers).where(where).orderBy(asc(photographers.businessName)).limit(1000),
       tx.select({ photographerId: packages.photographerId, service: services.name, n: count() })
         .from(packages).innerJoin(services, eq(services.id, packages.serviceId))
         .where(eq(packages.status, "published")).groupBy(packages.photographerId, services.name).orderBy(asc(services.name)),
+      tx.select({ photographerId: contactLeads.photographerId, channel: contactLeads.channel, n: count() })
+        .from(contactLeads).where(leadsSince(f.period)).groupBy(contactLeads.photographerId, contactLeads.channel),
     ]);
     const limitOf = Object.fromEntries(CATEGORIES.map((c) => [c, limits.find((l) => l.category === c)?.maxServices ?? null]));
     const byPhotographer = Map.groupBy(published, (s) => s.photographerId);
-    return rows.map((p) => ({ ...p, limit: limitOf[p.category], services: byPhotographer.get(p.id) ?? [] }));
+    const leadsOf = new Map<string, LeadCounts>();
+    for (const l of leads) {
+      const c = leadsOf.get(l.photographerId) ?? noLeads();
+      c[l.channel] = l.n;
+      leadsOf.set(l.photographerId, c);
+    }
+    return rows.map((p) => ({ ...p, limit: limitOf[p.category], services: byPhotographer.get(p.id) ?? [], leads: leadsOf.get(p.id) ?? noLeads() }));
+  });
+
+/**
+ * Analytics tab of one photographer: every package grouped by service with its Call / WhatsApp leads in the period.
+ * Leads keep their service and level after a package is deleted, so those show as a deleted package; leads from the
+ * profile header or a listing card (no package) are `general`.
+ */
+export const getPhotographerAnalytics = (photographerId: string, period: LeadPeriod) =>
+  asAdmin(async (tx) => {
+    const [pkgs, leads] = await Promise.all([
+      tx.select({ id: packages.id, serviceId: packages.serviceId, service: services.name, level: packages.level, status: packages.status, basePrice: packages.basePrice, offerPrice: packages.offerPrice })
+        .from(packages).innerJoin(services, eq(services.id, packages.serviceId))
+        .where(eq(packages.photographerId, photographerId)).orderBy(asc(services.name)),
+      tx.select({ serviceId: contactLeads.serviceId, service: services.name, level: contactLeads.level, channel: contactLeads.channel, n: count() })
+        .from(contactLeads).leftJoin(services, eq(services.id, contactLeads.serviceId))
+        .where(and(eq(contactLeads.photographerId, photographerId), leadsSince(period)))
+        .groupBy(contactLeads.serviceId, services.name, contactLeads.level, contactLeads.channel),
+    ]);
+    const general = noLeads();
+    const total = noLeads();
+    const cards = new Map<string, { service: string; level: string; pkg: (typeof pkgs)[number] | null; leads: LeadCounts }>();
+    const keyOf = (serviceId: string, level: string) => `${serviceId}|${level}`;
+    for (const k of pkgs) cards.set(keyOf(k.serviceId, k.level), { service: k.service, level: k.level, pkg: k, leads: noLeads() });
+    for (const l of leads) {
+      total[l.channel] += l.n;
+      if (!l.serviceId || !l.level) { general[l.channel] += l.n; continue; }
+      const key = keyOf(l.serviceId, l.level);
+      const card = cards.get(key) ?? { service: l.service ?? "Removed service", level: l.level, pkg: null, leads: noLeads() };
+      card.leads[l.channel] += l.n;
+      cards.set(key, card);
+    }
+    const order = ["basic", "standard", "premium"];
+    const grouped = [...Map.groupBy(cards.values(), (c) => c.service)]
+      .map(([service, list]) => ({ service, cards: list.sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level)) }))
+      .sort((a, b) => a.service.localeCompare(b.service));
+    return { services: grouped, general, total };
   });
 
 export type { PhotographerStatus, PackageStatus, ReviewStatus, ImageStatus };

@@ -1,6 +1,6 @@
 import { Act, AdminForm } from "@/components/AdminForm";
 import { Field, PageTitle } from "@/components/PanelUI";
-import { actingTarget } from "@/lib/photographer";
+import { actingSetupTarget } from "@/lib/photographer";
 import SetupPage from "@/app/photographer/setup/page";
 import { createPhotographer, exitAddPhotographer } from "../../actions";
 
@@ -8,7 +8,7 @@ export const metadata = { title: "Add photographer" };
 
 /** Admin adds a photographer: account details first, then the same setup steps a photographer sees. Finishing approves it. */
 export default async function AddPhotographer({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  if (!(await actingTarget())) {
+  if (!(await actingSetupTarget())) {
     return (
       <>
         <PageTitle title="Add photographer" />

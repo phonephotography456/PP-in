@@ -41,7 +41,7 @@ export async function ProfileView({ slug, service }: { slug: string; service?: s
   if (!p) notFound();
   const current = p.services.find((s) => s.slug === service) ?? p.services[0];
   const offer = current ? await getProfileService(p.slug, current.slug) : null;
-  const contact = { name: p.name, phone: p.phone, whatsapp: p.whatsapp };
+  const contact = { slug: p.slug, name: p.name, phone: p.phone, whatsapp: p.whatsapp };
   // Location pages exist only for an active state + city (getProfile drops inactive ones).
   const statePath = p.stateSlug ? `/phone-photographers/${p.stateSlug}` : null;
   const cityPath = statePath && p.citySlug ? `${statePath}/${p.citySlug}` : null;

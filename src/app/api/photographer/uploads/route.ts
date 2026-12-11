@@ -97,6 +97,11 @@ export async function POST(req: Request) {
         const [{ n, top }] = await tx.select({ n: count(), top: max(packageImages.sortOrder) }).from(packageImages).where(eq(packageImages.packageId, target));
         if (n >= MAX_PACKAGE_IMAGES) return fail(409, "A package has one banner image. Remove the current one to upload a new one.");
         [{ id }] = await tx.insert(packageImages).values({ packageId: target, imageUrl: url, sortOrder: (top ?? -1) + 1 }).returning({ id: packageImages.id });
+        // An admin adding a package for an approved photographer publishes it once its banner is in (the DB requires one).
+        if (acting && me.status === "approved" && pkg.status === "draft") {
+          await tx.update(packages).set({ status: "published" }).where(eq(packages.id, target));
+          message = "Image uploaded. Package published.";
+        }
       } else {
         const [seg] = await tx.select({ id: portfolioSegments.id }).from(portfolioSegments).where(and(eq(portfolioSegments.id, target), eq(portfolioSegments.photographerId, me.id)));
         if (!seg) return fail(404, "Segment not found.");
@@ -106,8 +111,9 @@ export async function POST(req: Request) {
           .where(and(eq(portfolioSegments.photographerId, me.id), ne(portfolioImages.status, "inactive")));
         if (total >= MAX_PORTFOLIO_IMAGES) return fail(409, `Your portfolio is limited to ${MAX_PORTFOLIO_IMAGES} images.`);
         const [{ top }] = await tx.select({ top: max(portfolioImages.sortOrder) }).from(portfolioImages).where(eq(portfolioImages.segmentId, target));
-        [{ id }] = await tx.insert(portfolioImages).values({ segmentId: target, imageUrl: url, sortOrder: (top ?? -1) + 1 }).returning({ id: portfolioImages.id });
-        message = "Image uploaded. It appears publicly after admin review.";
+        // An admin uploading for a photographer is the reviewer: the image is approved right away.
+        [{ id }] = await tx.insert(portfolioImages).values({ segmentId: target, imageUrl: url, sortOrder: (top ?? -1) + 1, ...(acting ? { status: "approved" as const } : {}) }).returning({ id: portfolioImages.id });
+        message = acting ? "Image uploaded and approved." : "Image uploaded. It appears publicly after admin review.";
       }
       inv.photographer(await footprintOf(tx, { id: me.id })); // portfolio / package / profile images change this photographer's pages only
       stored.committing = true; // from here a failure may be a lost COMMIT reply: the row can exist
@@ -117,6 +123,7 @@ export async function POST(req: Request) {
 
     if (replaced.url) await purgeUrls([replaced.url], replaced.owner!); // after commit; never fails the request
     revalidatePath("/photographer", "layout");
+    if (acting) revalidatePath("/admin/photographers");
     await flush(inv, "route");
     return json(201, { ok: true, ...result });
   } catch (e) {

@@ -8,11 +8,14 @@ import { Pager } from "@/components/Pager";
 import { LinkTabs } from "@/components/Tabs";
 import {
   PHOTOGRAPHER_SORTS, PHOTOGRAPHER_STATUSES, REVIEW_STATUSES, getPhotographerDetail, getPhotographerOptions, getPhotographers, getReviews,
-  getServiceOptions, isUuid, pageOf,
+  getServiceOptions, isUuid, pageOf, getPhotographerAnalytics, leadPeriod, LEAD_PERIODS, type LeadPeriod,
 } from "@/lib/admin-data";
 import { StateCity } from "@/components/StateCity";
 import { PHONE_INPUT } from "@/lib/validate";
-import { setImageStatus, setPackageStatus, setPhotographerStatus, deleteReview, updatePackage, updatePhotographer, updatePortfolioVideos } from "../actions";
+import { setImageStatus, setPackageStatus, setPhotographerStatus, deleteReview, startEditAsAdmin, stopEditAsAdmin, updatePackage, updatePhotographer, updatePortfolioVideos } from "../actions";
+import { PortfolioManager } from "@/components/PortfolioManager";
+import { ServicesManager } from "@/components/ServicesManager";
+import { actingTarget, getPortfolioData, getServicesData } from "@/lib/photographer";
 
 export const metadata = { title: "Admin Photographers" };
 
@@ -61,14 +64,81 @@ function ReviewCard({ r }: { r: Review }) {
   );
 }
 
-const DETAIL_TABS = ["profile", "packages", "portfolio", "reviews"] as const;
+type AnalyticsData = Awaited<ReturnType<typeof getPhotographerAnalytics>>;
+const Leads = ({ n }: { n: { whatsapp: number; call: number } }) => (
+  <p className="mt-2 flex gap-4 text-sm"><span>WhatsApp: <b>{n.whatsapp}</b></span><span>Calls: <b>{n.call}</b></span></p>
+);
+
+/** Leads per service and package level (Call / WhatsApp confirmed in the contact notice), for the chosen period. */
+function Analytics({ id, period, data }: { id: string; period: LeadPeriod; data: AnalyticsData }) {
+  return (
+    <>
+      <form className="mb-5 flex flex-wrap items-center gap-3">
+        <input type="hidden" name="view" value={id} />
+        <input type="hidden" name="dtab" value="analytics" />
+        <select name="period" defaultValue={period} aria-label="Lead period" className="input w-auto">
+          {Object.entries(LEAD_PERIODS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+        <button className="btn-outline btn-sm">Show</button>
+        <span className="text-sm text-muted">Total: WhatsApp <b>{data.total.whatsapp}</b> · Calls <b>{data.total.call}</b></span>
+      </form>
+      <div className="space-y-6">
+        {data.services.map((s) => (
+          <div key={s.service}>
+            <h3 className="font-bold">{s.service}</h3>
+            <div className="mt-3 grid gap-4 md:grid-cols-3">
+              {s.cards.map((c) => (
+                <div key={c.level} className={`border p-4 ${c.pkg ? "border-line" : "border-dashed border-line"}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">{cap(c.level)}</span>
+                    {c.pkg ? <StatusBadge status={c.pkg.status} /> : <span className="text-xs text-muted">Package deleted</span>}
+                  </div>
+                  {c.pkg && <p className="mt-1 text-sm text-muted"><PanelPrice base={c.pkg.basePrice} offer={c.pkg.offerPrice} /></p>}
+                  <Leads n={c.leads} />
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+        {data.services.length === 0 && <p className="text-sm text-muted">No packages yet.</p>}
+        <div className="border border-dashed border-line p-4">
+          <p className="font-semibold">General (profile page / listing cards)</p>
+          <p className="text-xs text-muted">Contacts not made from a package card.</p>
+          <Leads n={data.general} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Packages / Portfolio tabs: switch "Edit as admin" on (photographer's editors appear) or off. */
+function EditAsAdmin({ id, tab, editing }: { id: string; tab: "packages" | "portfolio"; editing: boolean }) {
+  return editing ? (
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border border-ink bg-surface px-4 py-3 text-sm">
+      <span><b>Editing as admin.</b> For an approved photographer, packages you add, copy or edit and photos you upload go live right away.</span>
+      <Act action={stopEditAsAdmin} fields={{ id, tab }} label="Done editing" />
+    </div>
+  ) : (
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border border-line px-4 py-3 text-sm">
+      <span className="text-muted">{tab === "packages" ? "Add services and packages, or copy pricing, for this photographer." : "Add portfolio photos and videos for each service of this photographer."}</span>
+      <Act action={startEditAsAdmin} fields={{ id, tab }} label={tab === "packages" ? "Add / edit services & packages" : "Add photos & videos"} variant="primary" />
+    </div>
+  );
+}
+
+const DETAIL_TABS =["profile", "packages", "portfolio", "reviews", "analytics"] as const;
 type DetailTab = (typeof DETAIL_TABS)[number];
 
 /** One photographer, everything in one place: profile, packages, portfolio and reviews as tabs (only the open tab loads its data). */
-async function Detail({ id, tab }: { id: string; tab: DetailTab }) {
-  const [d, reviews] = await Promise.all([
+async function Detail({ id, tab, period }: { id: string; tab: DetailTab; period: LeadPeriod }) {
+  // "Edit as admin" is on for this photographer: the photographer's own editors load (they act through the cookie).
+  const editing = (tab === "packages" || tab === "portfolio") && (await actingTarget())?.id === id;
+  const [d, reviews, analytics, servicesData, portfolioData] = await Promise.all([
     getPhotographerDetail(id),
     tab === "reviews" ? getReviews({ photographerId: id }).then((r) => r.rows) : [],
+    tab === "analytics" ? getPhotographerAnalytics(id, period) : null,
+    editing && tab === "packages" ? getServicesData() : null,
+    editing && tab === "portfolio" ? getPortfolioData() : null,
   ]);
   if (!d) return <><PageTitle title="Photographers" /><p className="card p-5 text-sm text-muted">Photographer not found. <Link href="/admin/photographers" className="underline">Back to list</Link></p></>;
   const { p } = d;
@@ -93,6 +163,7 @@ async function Detail({ id, tab }: { id: string; tab: DetailTab }) {
           { id: "packages", label: withCount("Packages", pendingPackages), href: href("packages") },
           { id: "portfolio", label: withCount("Portfolio", imgs("pending_review")), href: href("portfolio") },
           { id: "reviews", label: "Reviews", href: href("reviews") },
+          { id: "analytics", label: "Analytics", href: href("analytics") },
         ]}
       />
     <section className="card mt-6 p-5 sm:p-6">
@@ -154,6 +225,11 @@ async function Detail({ id, tab }: { id: string; tab: DetailTab }) {
       </>}
 
       {tab === "packages" && <>
+      <EditAsAdmin id={id} tab="packages" editing={editing} />
+      {servicesData && <>
+        <ServicesManager data={servicesData} admin={{ portfolioHref: (slug) => `${href("portfolio")}#${slug}` }} />
+        <h3 className="mb-3 mt-8 text-sm font-bold">All packages (review and quick edit)</h3>
+      </>}
       {d.packages.length === 0 ? <p className="text-sm text-muted">No packages.</p> : (
         <ul className="divide-y divide-line text-sm">
           {d.packages.map((k) => (
@@ -206,6 +282,11 @@ async function Detail({ id, tab }: { id: string; tab: DetailTab }) {
       </>}
 
       {tab === "portfolio" && <>
+      <EditAsAdmin id={id} tab="portfolio" editing={editing} />
+      {portfolioData && <>
+        <PortfolioManager data={portfolioData} empty="Add a package in the Packages tab first. Each service with a package gets its own portfolio." />
+        <h3 className="mb-3 mt-8 text-sm font-bold">Review images</h3>
+      </>}
       {d.portfolio.length === 0 ? <p className="text-sm text-muted">No portfolio uploaded.</p> : d.portfolio.map((s) => (
         <div key={s.name} className="mb-4">
           <p className="text-sm font-semibold">{s.name} <span className="font-normal text-muted">· {s.images.length} images</span></p>
@@ -236,6 +317,8 @@ async function Detail({ id, tab }: { id: string; tab: DetailTab }) {
       </>}
 
       {tab === "reviews" && (reviews.length === 0 ? <p className="text-sm text-muted">No reviews yet.</p> : <div className="space-y-3">{reviews.map((r) => <ReviewCard key={r.id} r={r} />)}</div>)}
+
+      {analytics && <Analytics id={id} period={period} data={analytics} />}
     </section>
     </>
   );
@@ -329,7 +412,7 @@ export default async function AdminPhotographers({ searchParams }: PageProps<"/a
   const view = first(sp.view);
   if (isUuid(view)) {
     const dtab = DETAIL_TABS.find((t) => t === first(sp.dtab)) ?? "profile";
-    return <Detail id={view} tab={dtab} />;
+    return <Detail id={view} tab={dtab} period={leadPeriod(first(sp.period))} />;
   }
   const active = first(sp.tab) === "reviews" ? "reviews" : "list";
   return (

@@ -44,6 +44,18 @@ export async function actingTarget() {
   return admin && roleOf(admin) === "admin" ? { admin, id } : null;
 }
 
+/**
+ * The acting target only while an admin is still setting up a new photographer (setup not finished). The same cookie
+ * also marks "Edit as admin" on an existing photographer; that must not take over the Add photographer page.
+ */
+export async function actingSetupTarget() {
+  const acting = await actingTarget();
+  if (!acting) return null;
+  const [p] = await withUser(acting.admin.id, (tx) =>
+    tx.select({ done: photographers.onboardingCompleted }).from(photographers).where(eq(photographers.id, acting.id)).limit(1));
+  return p && !p.done ? acting : null;
+}
+
 /** Where the setup steps live: the admin's page while an admin sets a photographer up, else the photographer's own. */
 export const setupPath = async () => ((await actingTarget()) ? "/admin/photographers/add" : "/photographer/setup");
 

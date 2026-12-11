@@ -3,7 +3,7 @@ import { LevelIcon } from "./LevelIcon";
 import { CategoryBadge, RatingStars, VerifiedSeal } from "./VerifiedRating";
 import { Photo } from "./Photo";
 import { Price } from "./Price";
-import { ContactButton } from "./ContactGate";
+import { ContactButton, type Lead } from "./ContactGate";
 import { LEVEL_LABEL, serviceHref, telHref, whatsappHref } from "@/lib/format";
 import type { PackageCardData, PackageExtras as PackageExtrasData } from "@/lib/public";
 
@@ -43,7 +43,7 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
         <Location city={p.city} state={p.state} />
         <PackageExtras extras={pkg.extras} />
         <div className="relative z-10 mt-auto grid grid-cols-2 gap-3 pt-4">
-          {tel || wa ? <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-primary" /> : <span />}
+          {tel || wa ? <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-primary" lead={{ slug: p.slug, packageId: pkg.id }} /> : <span />}
           <Link href={details} className="btn-outline">View Details</Link>
         </div>
       </div>
@@ -93,12 +93,12 @@ export function PackageExtras({ extras }: { extras: PackageExtrasData }) {
 }
 
 /** Call / WhatsApp buttons; each renders only when the photographer has that contact. Both open the contact notice first. */
-export function Contact({ tel, wa }: { tel: string | null; wa: string | null }) {
+export function Contact({ tel, wa, lead }: { tel: string | null; wa: string | null; lead: Lead }) {
   if (!tel && !wa) return null;
   return (
     <div className="relative z-10 mt-auto grid grid-cols-2 gap-3 pt-4">
-      {tel ? <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-primary" /> : <span />}
-      {wa ? <ContactButton tel={tel} wa={wa} label="WhatsApp" className="btn-outline" /> : <span />}
+      {tel ? <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-primary" lead={lead} /> : <span />}
+      {wa ? <ContactButton tel={tel} wa={wa} label="WhatsApp" className="btn-outline" lead={lead} /> : <span />}
     </div>
   );
 }

@@ -52,7 +52,7 @@ async function collect<T extends Record<string, () => unknown>>(checks: T) {
 const failed = (e: Rejected): FieldFailure => ({ error: e.message, field: e.field });
 
 /** Every action: verify photographer first, run under RLS, map errors to a safe message, refresh pages. */
-async function run(work: (tx: PanelTx, me: { id: string }) => Promise<string | { ok: string; id: string } | FieldFailure>): Promise<Result> {
+async function run(work: (tx: PanelTx, me: { id: string; status: string }) => Promise<string | { ok: string; id: string } | FieldFailure>): Promise<Result> {
   const inv = new Invalidation();
   try {
     const out = await asPhotographer(async (tx, me) => {
@@ -63,6 +63,7 @@ async function run(work: (tx: PanelTx, me: { id: string }) => Promise<string | {
     }, true);
     // Only a committed write gets here (a thrown error rolled it back): refresh just this photographer's public pages.
     revalidatePath("/photographer", "layout");
+    if (await actingTarget()) revalidatePath("/admin/photographers"); // an admin editing for a photographer sees the change
     await flush(inv, "action");
     return typeof out === "string" ? { ok: out } : out;
   } catch (e) {
@@ -73,6 +74,12 @@ async function run(work: (tx: PanelTx, me: { id: string }) => Promise<string | {
     return { error: dbMessage(e) };
   }
 }
+
+/**
+ * An admin acting for an approved photographer is the reviewer: their package changes go live without review. While an
+ * admin sets up a new (not yet approved) photographer, packages stay unpublished until the setup approves the photographer.
+ */
+const adminPublishes = async (me: { status: string }) => me.status === "approved" && !!(await actingTarget());
 
 const uuid = (fd: FormData, k: string) => (isUuid(fd.get(k)) ? (fd.get(k) as string) : reject("Invalid selection."));
 const phone = (fd: FormData, name: string, label: string, required = false) => {
@@ -368,8 +375,8 @@ export async function savePackage(_: Result, fd: FormData) {
       const [cur] = await tx.select({ status: packages.status }).from(packages).where(and(eq(packages.id, id as string), eq(packages.photographerId, me.id)));
       if (!cur) reject("Package not found.");
       if (cur.status === "inactive") reject("This package was deactivated by an admin.");
-      // Editing a live package sends it back to admin review; it is hidden from customers until approved again.
-      const live = cur.status === "published";
+      // Editing a live package sends it back to admin review (hidden until approved again), except when an admin edits it.
+      const live = cur.status === "published" && !(await adminPublishes(me));
       const rows = await tx.update(packages).set(live ? { ...values, status: "pending_review" } : values)
         .where(and(eq(packages.id, id as string), eq(packages.photographerId, me.id))).returning({ id: packages.id });
       if (!rows.length) reject("Package not found.");
@@ -404,10 +411,11 @@ export async function savePackage(_: Result, fd: FormData) {
       await copyKey(from!, to);
       await tx.insert(packageImages).values({ packageId: created.id, imageUrl: publicUrl(to), altText: img.altText, sortOrder: img.sortOrder });
     }
-    // The banner is in place, so the copy goes to admin review right away (the DB requires a banner for pending_review).
-    await tx.update(packages).set({ status: "pending_review" }).where(and(eq(packages.id, created.id), eq(packages.photographerId, me.id)));
+    // The banner is in place (the DB requires one), so the copy goes to admin review right away, or live when an admin made it.
+    const publish = await adminPublishes(me);
+    await tx.update(packages).set({ status: publish ? "published" : "pending_review" }).where(and(eq(packages.id, created.id), eq(packages.photographerId, me.id)));
     finished = true;
-    return { ok: "Package copied and sent for review.", id: created.id };
+    return { ok: publish ? "Package copied and published." : "Package copied and sent for review.", id: created.id };
   });
   // Work failed before it finished: the transaction rolled back, so no row points at the copied files. A failure after
   // that (a lost COMMIT reply) keeps them; scripts/r2-orphans.mjs sweeps any that end up unreferenced.

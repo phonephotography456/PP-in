@@ -151,6 +151,28 @@ export async function exitAddPhotographer(): Promise<Result> {
   redirect("/admin/photographers");
 }
 
+const EDIT_TABS = ["packages", "portfolio"] as const;
+const editTab = (fd: FormData) => EDIT_TABS.find((t) => t === fd.get("tab")) ?? "packages";
+
+/**
+ * "Edit as admin" on an existing photographer: the photographer's own Services & Packages and Portfolio editors then
+ * work for that photographer under the admin's login (same acting cookie as Add photographer; see actingTarget).
+ */
+export async function startEditAsAdmin(_: Result, fd: FormData): Promise<Result> {
+  await requireAdmin(true);
+  const photographerId = fd.get("id");
+  if (!isUuid(photographerId)) return { error: "Invalid photographer." };
+  (await cookies()).set(ACTING_COOKIE, photographerId, ACTING_COOKIE_OPTIONS);
+  redirect(`/admin/photographers?view=${photographerId}&dtab=${editTab(fd)}`);
+}
+
+export async function stopEditAsAdmin(_: Result, fd: FormData): Promise<Result> {
+  await requireAdmin(true);
+  (await cookies()).delete(ACTING_COOKIE);
+  const photographerId = fd.get("id");
+  redirect(isUuid(photographerId) ? `/admin/photographers?view=${photographerId}&dtab=${editTab(fd)}` : "/admin/photographers");
+}
+
 const optionalPhone = (v: FormDataEntryValue | null, label: string) =>
   str(v, 20) ? phone10(v) || reject(`${label} must be a 10-digit mobile number.`) : null;
 

@@ -43,8 +43,8 @@ export function ProfileHeader({ p, subtitle, intro }: { p: Profile; subtitle?: R
             </div>
             <div className="flex shrink-0 flex-col gap-3 sm:items-end">
               <div className="flex gap-2">
-                {tel && <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-primary" />}
-                {wa && <ContactButton tel={tel} wa={wa} label="WhatsApp" className="btn-outline" />}
+                {tel && <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-primary" lead={{ slug: p.slug }} />}
+                {wa && <ContactButton tel={tel} wa={wa} label="WhatsApp" className="btn-outline" lead={{ slug: p.slug }} />}
               </div>
               <SocialLinks instagram={p.instagram} youtube={p.youtube} website={p.website} />
             </div>

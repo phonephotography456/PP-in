@@ -30,7 +30,7 @@ export function PhotographerCard({ p, service, viewServices = false, priority = 
           <Location city={p.city} state={p.state} />
           {viewServices
             ? <Link href={href} className="btn-primary relative mt-4 w-full">View services</Link>
-            : <Contact tel={telHref(p.phone)} wa={whatsappHref(p.whatsapp, `Hi ${p.name}, I found you on PhonePhotography.in.`)} />}
+            : <Contact tel={telHref(p.phone)} wa={whatsappHref(p.whatsapp, `Hi ${p.name}, I found you on PhonePhotography.in.`)} lead={{ slug: p.slug }} />}
         </div>
       </div>
     </div>

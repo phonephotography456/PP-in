@@ -6,7 +6,7 @@ import { ContactButton } from "./ContactGate";
 import { LEVELS, LEVEL_LABEL, telHref, whatsappHref } from "@/lib/format";
 import type { PackageDetail } from "@/lib/public";
 
-type Contact = { name: string; phone: string | null; whatsapp: string | null };
+type Contact = { slug: string; name: string; phone: string | null; whatsapp: string | null };
 
 // Basic / Standard / Premium cards for one photographer + service. These are the dedicated service page's
 // own sections (no per-package pages exist).
@@ -37,8 +37,8 @@ export function TierCards({ pkgs, serviceName, contact }: { pkgs: PackageDetail[
               <PackageExtras extras={k.extras} />
               {(wa || tel) && (
                 <div className="mt-auto grid grid-cols-2 gap-2 pt-4">
-                  {wa ? <ContactButton tel={tel} wa={wa} label="WhatsApp" className="btn-primary" /> : <span />}
-                  {tel ? <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-outline" /> : <span />}
+                  {wa ? <ContactButton tel={tel} wa={wa} label="WhatsApp" className="btn-primary" lead={{ slug: contact.slug, packageId: k.id }} /> : <span />}
+                  {tel ? <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-outline" lead={{ slug: contact.slug, packageId: k.id }} /> : <span />}
                 </div>
               )}
             </div>
