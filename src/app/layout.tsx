@@ -26,7 +26,9 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 // Set only in the production build, so development, tests and staging never report to the live container.
-const GTM_ID = /^GTM-[A-Z0-9]+$/.test(process.env.GTM_ID ?? "") ? process.env.GTM_ID : undefined;
+// Trimmed: a value pasted with a stray space or newline would otherwise fail the check and silently drop the tag.
+const GTM_RAW = (process.env.GTM_ID ?? "").trim().toUpperCase();
+const GTM_ID = /^GTM-[A-Z0-9]+$/.test(GTM_RAW) ? GTM_RAW : undefined;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

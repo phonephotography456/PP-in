@@ -12,7 +12,7 @@ import { approvePhotographer, asAdmin, dbMessage, requireAdmin, slugify } from "
 import { IMAGE_STATUSES, PACKAGE_STATUSES, PHOTOGRAPHER_STATUSES, isUuid, oneOf } from "@/lib/admin-data";
 import { CATEGORIES, CATEGORY_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isHomeSectionKey } from "@/lib/home-sections";
-import { purgeAdminUrls } from "@/lib/r2";
+import { purgeAdminUrls, purgeUrls } from "@/lib/r2";
 import { RESERVED_SLUGS } from "@/lib/resolve";
 import { docImages, docIsEmpty, sanitizeDoc, type RichNode } from "@/lib/rich-text";
 import { createClient } from "@/lib/supabase/server";
@@ -123,6 +123,31 @@ export async function setPhotographerStatus(_: Result, fd: FormData) {
     must(await tx.update(photographers).set({ status }).where(eq(photographers.id, photographerId)).returning({ id: photographers.id }));
     return `Photographer ${status}.`;
   });
+}
+
+/** What the admin must type to confirm a permanent account deletion (same word in components/DeleteAccount.tsx). */
+const DELETE_ACCOUNT_WORD = "deleteuser";
+
+/**
+ * Permanently deletes a photographer account: profile, packages, portfolio, reviews, leads and the login (SQL function,
+ * admin only), then the stored image files once the delete has committed.
+ */
+export async function deletePhotographerAccount(_: Result, fd: FormData) {
+  if (fd.get("confirm") !== DELETE_ACCOUNT_WORD) return { error: `Type ${DELETE_ACCOUNT_WORD} to confirm.` };
+  const photographerId = isUuid(fd.get("id")) ? (fd.get("id") as string) : null;
+  if (!photographerId) return { error: "Invalid photographer." };
+  let files: string[] = [];
+  const res = await run(async (tx, inv) => {
+    inv.photographer(await footprintOf(tx, { id: photographerId }));
+    const rows = await tx.execute<{ url: string }>(sql`select u as url from public.admin_delete_photographer(${photographerId}) as u`);
+    files = Array.from(rows, (r) => r.url);
+    return "Photographer account deleted.";
+  });
+  if (!res?.ok) return res;
+  await purgeUrls(files, photographerId);
+  const jar = await cookies();
+  if (jar.get(ACTING_COOKIE)?.value === photographerId) jar.delete(ACTING_COOKIE);
+  redirect("/admin/photographers");
 }
 
 /** Admin adds a photographer: creates the confirmed login + pending profile (SQL function, admin only), then opens the setup steps for it. */

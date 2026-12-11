@@ -12,7 +12,8 @@ import {
 } from "@/lib/admin-data";
 import { StateCity } from "@/components/StateCity";
 import { PHONE_INPUT } from "@/lib/validate";
-import { setImageStatus, setPackageStatus, setPhotographerStatus, deleteReview, startEditAsAdmin, stopEditAsAdmin, updatePackage, updatePhotographer, updatePortfolioVideos } from "../actions";
+import { DeleteAccount } from "@/components/DeleteAccount";
+import { deletePhotographerAccount, setImageStatus, setPackageStatus, setPhotographerStatus, deleteReview, startEditAsAdmin, stopEditAsAdmin, updatePackage, updatePhotographer, updatePortfolioVideos } from "../actions";
 import { PortfolioManager } from "@/components/PortfolioManager";
 import { ServicesManager } from "@/components/ServicesManager";
 import { actingTarget, getPortfolioData, getServicesData } from "@/lib/photographer";
@@ -154,7 +155,10 @@ async function Detail({ id, tab, period }: { id: string; tab: DetailTab; period:
           <h1 className="text-2xl font-extrabold tracking-tight">{p.businessName}</h1>
           <StatusBadge status={p.status} />
         </div>
-        <div className="flex flex-wrap items-start gap-2"><StatusActions id={p.id} status={p.status} /></div>
+        <div className="flex flex-wrap items-start gap-2">
+          <StatusActions id={p.id} status={p.status} />
+          <DeleteAccount action={deletePhotographerAccount} id={p.id} name={p.businessName} />
+        </div>
       </div>
       <LinkTabs
         active={tab}
