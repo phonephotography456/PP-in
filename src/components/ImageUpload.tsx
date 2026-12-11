@@ -9,13 +9,14 @@ export const IMAGE_TYPES = TYPES;
 export const IMAGE_MAX_BYTES = MAX_BYTES;
 
 /** Posts one image to the upload route. Returns the server's message; `stop` = a limit/permission error that applies to every remaining file. */
-export async function postImage(kind: string, targetId: string | undefined, file: File): Promise<{ ok: boolean; text: string; stop: boolean }> {
+export async function postImage(kind: string, targetId: string | undefined, file: File, replace = false): Promise<{ ok: boolean; text: string; stop: boolean }> {
   if (!TYPES.includes(file.type)) return { ok: false, text: `${file.name}: only JPEG, PNG or WebP.`, stop: false };
   if (file.size > MAX_BYTES) return { ok: false, text: `${file.name}: larger than 5 MB.`, stop: false };
   const body = new FormData();
   body.set("kind", kind);
   if (targetId) body.set("targetId", targetId);
   body.set("file", file);
+  if (replace) body.set("replace", "1"); // package banner: swap it in one step (works on live packages)
   try {
     const res = await fetch("/api/photographer/uploads", { method: "POST", body });
     const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
@@ -26,8 +27,8 @@ export async function postImage(kind: string, targetId: string | undefined, file
 }
 
 /** Uploads one image at a time to /api/photographer/uploads. The server re-validates everything; checks here are only for quick feedback. */
-export function ImageUpload({ kind, targetId, remaining, label = "Add images", single = false }: {
-  kind: "package" | "portfolio" | "profile_photo" | "logo" | "banner"; targetId?: string; remaining?: number; label?: string; single?: boolean;
+export function ImageUpload({ kind, targetId, remaining, label = "Add images", single = false, replace = false }: {
+  kind: "package" | "portfolio" | "profile_photo" | "logo" | "banner"; targetId?: string; remaining?: number; label?: string; single?: boolean; replace?: boolean;
 }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
@@ -39,7 +40,7 @@ export function ImageUpload({ kind, targetId, remaining, label = "Add images", s
     const out: { ok: boolean; text: string }[] = [];
     const allowed = remaining ?? files.length;
     for (const file of files.slice(0, allowed)) {
-      const r = await postImage(kind, targetId, file);
+      const r = await postImage(kind, targetId, file, replace);
       out.push({ ok: r.ok, text: r.text });
       if (r.stop) break;
     }

@@ -226,10 +226,9 @@ async function Detail({ id, tab, period }: { id: string; tab: DetailTab; period:
 
       {tab === "packages" && <>
       <EditAsAdmin id={id} tab="packages" editing={editing} />
-      {servicesData && <>
-        <ServicesManager data={servicesData} admin={{ portfolioHref: (slug) => `${href("portfolio")}#${slug}` }} />
-        <h3 className="mb-3 mt-8 text-sm font-bold">All packages (review and quick edit)</h3>
-      </>}
+      {/* While editing, the card editor above replaces the long package list below (it has Publish / Reject / Edit). */}
+      {servicesData && <ServicesManager data={servicesData} admin={{ portfolioHref: (slug) => `${href("portfolio")}#${slug}` }} />}
+      {!servicesData && <>
       {d.packages.length === 0 ? <p className="text-sm text-muted">No packages.</p> : (
         <ul className="divide-y divide-line text-sm">
           {d.packages.map((k) => (
@@ -278,6 +277,7 @@ async function Detail({ id, tab, period }: { id: string; tab: DetailTab; period:
           ))}
         </ul>
       )}
+      </>}
 
       </>}
 

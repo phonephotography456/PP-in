@@ -8,6 +8,7 @@ import { PanelForm } from "@/components/PanelForm";
 import { Field, RequiredMark } from "@/components/PanelUI";
 import { CategoryBadge } from "@/components/VerifiedRating";
 import { PanelPrice } from "@/components/PanelPrice";
+import { Photo } from "@/components/Photo";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ImageUpload } from "@/components/ImageUpload";
 import { LEVELS, MAX_PACKAGE_IMAGES, MIN_PACKAGE_IMAGES, type getServicesData } from "@/lib/photographer";
@@ -31,7 +32,8 @@ function PackageImages({ pkg }: { pkg: Pkg }) {
           <div key={img.id} className={`relative aspect-square overflow-hidden bg-surface ${i === 0 ? "ring-2 ring-ink" : ""}`}>
             <Image src={img.imageUrl} alt={img.altText ?? pkg.name} fill unoptimized className="object-cover" />
             {i === 0 && <span className="absolute left-1 top-1 bg-ink px-1.5 py-0.5 text-[11px] font-bold text-canvas">Banner</span>}
-            {pkg.status !== "inactive" && (
+            {/* A live package must keep a banner (DB rule), so it has Replace only, no Remove. */}
+            {pkg.status !== "inactive" && pkg.status !== "published" && (
               <div className="absolute inset-x-0 bottom-0 bg-canvas/90 p-1">
                 <Act action={deletePackageImage} fields={{ id: img.id }} label="Remove" variant="danger" confirm="Remove this image?" />
               </div>
@@ -39,7 +41,9 @@ function PackageImages({ pkg }: { pkg: Pkg }) {
           </div>
         ))}
       </div>
-      {pkg.status !== "inactive" && <ImageUpload kind="package" targetId={pkg.id} remaining={Math.max(0, MAX_PACKAGE_IMAGES - n)} single label="Upload banner image" />}
+      {pkg.status !== "inactive" && (n > 0
+        ? <ImageUpload kind="package" targetId={pkg.id} single replace label="Replace banner image" />
+        : <ImageUpload kind="package" targetId={pkg.id} remaining={Math.max(0, MAX_PACKAGE_IMAGES - n)} single label="Upload banner image" />)}
     </div>
   );
 }
@@ -64,7 +68,12 @@ function Tier({ svc, level, pkg, published, admin }: { svc: Svc; level: string; 
   }
   const locked = pkg.status === "inactive";
   return (
-    <div className="border border-line p-4">
+    <div className="overflow-hidden border border-line">
+      {/* Banner on top, as on the public package card. */}
+      {pkg.images[0]
+        ? <Photo src={pkg.images[0].imageUrl} alt={`${pkg.name} banner`} className="aspect-[16/9] w-full" sizes="(min-width:768px) 33vw, 100vw" />
+        : <div className="grid aspect-[16/9] place-items-center bg-surface text-xs text-muted">No banner image</div>}
+      <div className="p-4">
       <div className="flex items-center justify-between">
         <span className="font-semibold">{cap(level)}</span>
         <StatusBadge status={pkg.status} />
@@ -86,6 +95,7 @@ function Tier({ svc, level, pkg, published, admin }: { svc: Svc; level: string; 
         </div>
       )}
       {!locked && <div className="mt-3"><Modal label="Edit" title={`Edit ${cap(level)} package`} subtitle={svc.name}><PackageForm svc={svc} level={level} pkg={pkg} /><PackageImages pkg={pkg} /></Modal></div>}
+      </div>
     </div>
   );
 }

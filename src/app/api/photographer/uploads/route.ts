@@ -1,5 +1,5 @@
 import { revalidatePath } from "next/cache";
-import { and, count, eq, max, ne, sql } from "drizzle-orm";
+import { and, count, eq, inArray, max, ne, sql } from "drizzle-orm";
 import { packageImages, packages, photographers, portfolioImages, portfolioSegments } from "@/db/schema";
 import { withUser } from "@/db/with-user";
 import { dbMessage } from "@/lib/admin";
@@ -64,6 +64,7 @@ export async function POST(req: Request) {
     const webp = await processImage(Buffer.from(await (file as File).arrayBuffer()));
     const target = profileSlot ? "" : (targetId as string).toLowerCase(); // stored keys are lowercase (see r2.ts KEY)
     const replaced: { url?: string; owner?: string } = {}; // old profile image, removed after commit
+    const replacedPackage: { urls: string[]; owner?: string } = { urls: [] }; // old package banner, removed after commit
 
     // The object key is built from the caller's own profile id (read under RLS), never from client input.
     const [owner] = await withUser(user!.id, (tx) => tx.select({ id: photographers.id }).from(photographers).where(mine).limit(1));
@@ -94,13 +95,28 @@ export async function POST(req: Request) {
         if (!pkg) return fail(404, "Package not found.");
         if (pkg.status === "inactive") return fail(403, "This package was deactivated by an admin.");
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${target}, 0))`);
-        const [{ n, top }] = await tx.select({ n: count(), top: max(packageImages.sortOrder) }).from(packageImages).where(eq(packageImages.packageId, target));
-        if (n >= MAX_PACKAGE_IMAGES) return fail(409, "A package has one banner image. Remove the current one to upload a new one.");
-        [{ id }] = await tx.insert(packageImages).values({ packageId: target, imageUrl: url, sortOrder: (top ?? -1) + 1 }).returning({ id: packageImages.id });
+        const old = await tx.select({ id: packageImages.id, url: packageImages.imageUrl, sortOrder: packageImages.sortOrder }).from(packageImages).where(eq(packageImages.packageId, target));
+        // replace=1 swaps the banner in one transaction: the new row goes in before the old one is deleted, so a live
+        // package never has zero images (the DB refuses that) and the swap works on published packages too.
+        const replace = form.get("replace") === "1" && old.length > 0;
+        if (!replace && old.length >= MAX_PACKAGE_IMAGES) return fail(409, "A package has one banner image. Use Replace to change it.");
+        const top = Math.max(-1, ...old.map((o) => o.sortOrder));
+        [{ id }] = await tx.insert(packageImages).values({ packageId: target, imageUrl: url, sortOrder: replace ? Math.min(...old.map((o) => o.sortOrder)) : top + 1 }).returning({ id: packageImages.id });
+        if (replace) {
+          await tx.delete(packageImages).where(inArray(packageImages.id, old.map((o) => o.id)));
+          replacedPackage.urls = old.map((o) => o.url);
+          replacedPackage.owner = me.id;
+          message = "Banner replaced.";
+          // A photographer's new banner on a live package goes back to review, like any edit of a live package.
+          if (!acting && pkg.status === "published") {
+            await tx.update(packages).set({ status: "pending_review" }).where(eq(packages.id, target));
+            message = "Banner replaced and sent for approval.";
+          }
+        }
         // An admin adding a package for an approved photographer publishes it once its banner is in (the DB requires one).
         if (acting && me.status === "approved" && pkg.status === "draft") {
           await tx.update(packages).set({ status: "published" }).where(eq(packages.id, target));
-          message = "Image uploaded. Package published.";
+          message = replace ? "Banner replaced. Package published." : "Image uploaded. Package published.";
         }
       } else {
         const [seg] = await tx.select({ id: portfolioSegments.id }).from(portfolioSegments).where(and(eq(portfolioSegments.id, target), eq(portfolioSegments.photographerId, me.id)));
@@ -122,6 +138,7 @@ export async function POST(req: Request) {
     delete stored.key; // committed and referenced: nothing later may remove it
 
     if (replaced.url) await purgeUrls([replaced.url], replaced.owner!); // after commit; never fails the request
+    if (replacedPackage.urls.length) await purgeUrls(replacedPackage.urls, replacedPackage.owner!);
     revalidatePath("/photographer", "layout");
     if (acting) revalidatePath("/admin/photographers");
     await flush(inv, "route");

@@ -12,7 +12,8 @@ type Action = (prev: Result, fd: FormData) => Promise<Result>;
  * Create-package form with a required banner image. The image needs the new package's id, so it is uploaded right
  * after the package is created. The file input has no `name`, so the file is never sent through the server action.
  */
-export function NewPackageForm({ action, children }: { action: Action; children: ReactNode }) {
+/** copy: the server already copied the source banner, so a new image is optional and replaces that copy. */
+export function NewPackageForm({ action, children, submit = "Create package", copy = false }: { action: Action; children: ReactNode; submit?: string; copy?: boolean }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -30,12 +31,12 @@ export function NewPackageForm({ action, children }: { action: Action; children:
   const create = useCallback(async (prev: Result, fd: FormData): Promise<Result> => {
     const r = await action(prev, fd);
     if (r?.ok && r.id && file) {
-      const res = await postImage("package", r.id, file);
+      const res = await postImage("package", r.id, file, copy);
       router.refresh();
-      if (!res.ok) return { error: `Package saved, but the banner failed. Open Edit to upload it. ${res.text}` };
+      if (!res.ok) return { error: `Package saved, but the banner failed. Open Edit to change it. ${res.text}` };
     }
     return r;
-  }, [action, file, router]);
+  }, [action, file, router, copy]);
 
   const onSuccess = useCallback(() => {
     document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
@@ -43,10 +44,10 @@ export function NewPackageForm({ action, children }: { action: Action; children:
   }, [router]);
 
   return (
-    <PanelForm action={create} submit="Create package" className="grid gap-3" onSuccess={onSuccess}>
+    <PanelForm action={create} submit={submit} className="grid gap-3" onSuccess={onSuccess}>
       {children}
       <div>
-        <p className="label">Banner image<RequiredMark /></p>
+        <p className="label">{copy ? "Replace banner image (optional)" : <>Banner image<RequiredMark /></>}</p>
         {preview && (
           <div className="mb-2 aspect-[16/9] w-full max-w-xs overflow-hidden border border-line bg-surface">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -54,9 +55,9 @@ export function NewPackageForm({ action, children }: { action: Action; children:
           </div>
         )}
         <label className="btn-outline relative inline-block cursor-pointer text-xs">
-          {file ? "Change image" : "Upload banner image"}
+          {file ? "Change image" : copy ? "Choose a different banner" : "Upload banner image"}
           {/* sr-only (not display:none) so the browser can still flag it as required. */}
-          <input type="file" required data-field="banner" accept={IMAGE_TYPES.join(",")} className="sr-only" onChange={(e) => pick(e.target.files?.[0])} />
+          <input type="file" required={!copy} data-field="banner" accept={IMAGE_TYPES.join(",")} className="sr-only" onChange={(e) => pick(e.target.files?.[0])} />
         </label>
         <FieldError name="banner" />
         {error && <p role="alert" className="mt-1 text-xs font-semibold text-danger-strong">{error}</p>}
