@@ -12,8 +12,8 @@ type Action = (prev: Result, fd: FormData) => Promise<Result>;
  * Create-package form with a required banner image. The image needs the new package's id, so it is uploaded right
  * after the package is created. The file input has no `name`, so the file is never sent through the server action.
  */
-/** copy: the server already copied the source banner, so a new image is optional and replaces that copy. */
-export function NewPackageForm({ action, children, submit = "Create package", copy = false }: { action: Action; children: ReactNode; submit?: string; copy?: boolean }) {
+/** copy: the server already copied the source banner, so a new image is optional and replaces that copy. current: that copied banner, shown until a new file is picked. */
+export function NewPackageForm({ action, children, submit = "Create package", copy = false, current }: { action: Action; children: ReactNode; submit?: string; copy?: boolean; current?: ReactNode }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,15 +45,15 @@ export function NewPackageForm({ action, children, submit = "Create package", co
 
   return (
     <PanelForm action={create} submit={submit} className="grid gap-3" onSuccess={onSuccess}>
-      {children}
+      {/* Banner first, the details below it, the submit button last. */}
       <div>
-        <p className="label">{copy ? "Replace banner image (optional)" : <>Banner image<RequiredMark /></>}</p>
-        {preview && (
+        <p className="label">{copy ? "Banner image (copied, you can replace it)" : <>Banner image<RequiredMark /></>}</p>
+        {preview ? (
           <div className="mb-2 aspect-[16/9] w-full max-w-xs overflow-hidden border border-line bg-surface">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={preview} alt="Banner preview" className="h-full w-full object-cover" />
           </div>
-        )}
+        ) : current && <div className="mb-2">{current}</div>}
         <label className="btn-outline relative inline-block cursor-pointer text-xs">
           {file ? "Change image" : copy ? "Choose a different banner" : "Upload banner image"}
           {/* sr-only (not display:none) so the browser can still flag it as required. */}
@@ -62,6 +62,7 @@ export function NewPackageForm({ action, children, submit = "Create package", co
         <FieldError name="banner" />
         {error && <p role="alert" className="mt-1 text-xs font-semibold text-danger-strong">{error}</p>}
       </div>
+      {children}
     </PanelForm>
   );
 }

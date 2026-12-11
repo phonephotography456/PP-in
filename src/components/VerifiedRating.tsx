@@ -9,10 +9,17 @@ export function VerifiedSeal({ size = 20 }: { size?: number }) {
   );
 }
 
-/** Photographer category chip (New, Level 1-3, Pro). Pro is inverted so it stands out. */
+const CATEGORY_TEXT: Record<Category, string> = {
+  new: "text-[#16A34A]",
+  level_1: "text-[#0EA5E9]",
+  level_2: "text-[#4F46E5]",
+  level_3: "text-[#9333EA]",
+  pro: "text-[#D97706]",
+};
+
+/** Photographer category chip (New, Level 1-3, Pro); each category has its own text colour. */
 export function CategoryBadge({ category, className = "" }: { category: Category; className?: string }) {
-  const tone = category === "pro" ? "border-ink bg-ink text-on-brand" : "border-line bg-canvas text-ink";
-  return <span className={`inline-flex items-center rounded-sm border px-2.5 py-1 text-xs font-bold leading-none ${tone} ${className}`} title="Photographer category">{CATEGORY_LABEL[category]}</span>;
+  return <span className={`inline-flex items-center rounded-sm border border-line bg-canvas px-2.5 py-1 text-xs font-bold leading-none ${CATEGORY_TEXT[category]} ${className}`} title="Photographer category">{CATEGORY_LABEL[category]}</span>;
 }
 
 /** Amazon-style yellow stars, filled to the exact rating (4.3 fills 4 stars and 30% of the fifth). */

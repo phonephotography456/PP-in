@@ -53,17 +53,16 @@ export function PackageForm({ svc, level, pkg, from }: { svc: Svc; level: string
         </div>
       )}
       <Field label="Description"><textarea name="detailedDescription" maxLength={8000} className="input min-h-24" defaultValue={src?.detailedDescription ?? ""} /></Field>
-      {from?.images[0] && (
-        <div>
-          <p className="label">Banner image (copied from {from.name})</p>
-          <div className="aspect-[16/9] w-full max-w-xs overflow-hidden border border-line bg-surface">
-            <Photo src={from.images[0].imageUrl} alt={`${from.name} banner`} className="h-full w-full" sizes="320px" />
-          </div>
-        </div>
-      )}
     </>
   );
-  if (from) return <NewPackageForm action={savePackage} submit="Copy package" copy>{fields}</NewPackageForm>;
+  if (from) {
+    const copied = from.images[0] && (
+      <div className="aspect-[16/9] w-full max-w-xs overflow-hidden border border-line bg-surface">
+        <Photo src={from.images[0].imageUrl} alt={`${from.name} banner`} className="h-full w-full" sizes="320px" />
+      </div>
+    );
+    return <NewPackageForm action={savePackage} submit="Copy package" copy current={copied}>{fields}</NewPackageForm>;
+  }
   return pkg
     ? <PanelForm action={savePackage} submit="Save package" className="grid gap-3">{fields}</PanelForm>
     : <NewPackageForm action={savePackage}>{fields}</NewPackageForm>;

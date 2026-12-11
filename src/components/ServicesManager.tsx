@@ -25,7 +25,7 @@ type Svc = Data["mine"][number];
 function PackageImages({ pkg }: { pkg: Pkg }) {
   const n = pkg.images.length;
   return (
-    <div className="mt-5 border-t border-line pt-5">
+    <div className="mb-5 border-b border-line pb-5">
       <p className="label">Banner image<RequiredMark /></p>
       <div className="grid grid-cols-3 gap-2">
         {pkg.images.map((img, i) => (
@@ -94,7 +94,7 @@ function Tier({ svc, level, pkg, published, admin }: { svc: Svc; level: string; 
           <Act action={deletePackage} fields={{ id: pkg.id }} label="Delete" variant="danger" confirm={`Delete your ${cap(level)} package for ${svc.name}?\n\nThis will also permanently delete its banner image. This cannot be undone. Packages with customer reviews cannot be deleted.`} />
         </div>
       )}
-      {!locked && <div className="mt-3"><Modal label="Edit" title={`Edit ${cap(level)} package`} subtitle={svc.name}><PackageForm svc={svc} level={level} pkg={pkg} /><PackageImages pkg={pkg} /></Modal></div>}
+      {!locked && <div className="mt-3"><Modal label="Edit" title={`Edit ${cap(level)} package`} subtitle={svc.name}><PackageImages pkg={pkg} /><PackageForm svc={svc} level={level} pkg={pkg} /></Modal></div>}
       </div>
     </div>
   );

@@ -38,12 +38,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {/* Google Tag Manager (placed immediately after <head>, on every page once) */}
         {GTM_ID && (
           <>
-            <script async src={`https://www.googletagmanager.com/gtm.js?id=${GTM_ID}`}></script>
+            {/* The gtm.js event is what fires the container's "All Pages" / Initialization triggers. */}
             <script
               dangerouslySetInnerHTML={{
-                __html: `window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date());`,
+                __html: `window.dataLayer = window.dataLayer || []; window.dataLayer.push({ "gtm.start": new Date().getTime(), event: "gtm.js" });`,
               }}
             ></script>
+            <script async src={`https://www.googletagmanager.com/gtm.js?id=${GTM_ID}`}></script>
           </>
         )}
         {children}

@@ -17,8 +17,8 @@ type Args = {
   /** Use `{ absolute }` semantics: skip the "| PhonePhotography.in" title suffix (homepage). */
   absoluteTitle?: boolean;
   index?: boolean;
-  /** Real uploaded image for social previews. Without one, the generated brand card is used. */
-  image?: string;
+  /** Real uploaded image for social previews, or a generated 1200x630 card. Without one, the brand card is used. */
+  image?: string | typeof DEFAULT_IMAGE;
   type?: "website" | "profile";
 };
 
@@ -29,13 +29,14 @@ const DEFAULT_IMAGE = { url: "/og-default.png", width: 1200, height: 630, alt: `
 export function pageMetadata({ path, title, description, absoluteTitle = false, index = true, image, type = "website" }: Args): Metadata {
   const desc = clip(description);
   const full = absoluteTitle ? title : `${title} | ${SITE_NAME}`;
+  const og = typeof image === "string" ? { url: image } : (image ?? DEFAULT_IMAGE);
   return {
     title: absoluteTitle ? { absolute: title } : title,
     description: desc,
     alternates: { canonical: path },
     robots: index ? { index: true, follow: true } : { index: false, follow: true },
-    openGraph: { title: full, description: desc, url: path, siteName: SITE_NAME, locale: "en_IN", type: type === "profile" ? "website" : type, images: [image ? { url: image } : DEFAULT_IMAGE] },
-    twitter: { card: "summary_large_image", title: full, description: desc, images: [image ?? DEFAULT_IMAGE.url] },
+    openGraph: { title: full, description: desc, url: path, siteName: SITE_NAME, locale: "en_IN", type: type === "profile" ? "website" : type, images: [og] },
+    twitter: { card: "summary_large_image", title: full, description: desc, images: [og.url] },
   };
 }
 

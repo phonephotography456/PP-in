@@ -8,7 +8,7 @@ import { Reviews } from "@/components/Reviews";
 import { TierCards } from "@/components/TierCards";
 import { serviceHref } from "@/lib/format";
 import { getProfile, getProfileService } from "@/lib/public";
-import { TITLE_MAX, clip, pageMetadata, shareImage } from "@/lib/seo";
+import { TITLE_MAX, clip, pageMetadata } from "@/lib/seo";
 import { SITE_NAME } from "@/lib/site";
 
 export async function profileMetadata(slug: string): Promise<Metadata> {
@@ -26,7 +26,8 @@ export async function profileMetadata(slug: string): Promise<Metadata> {
       ? clip(p.about)
       : `${p.name} is a smartphone photographer${place ? ` in ${place}` : ""}${offers ? ` offering ${offers}` : ""}. View packages and portfolio.`,
     index: p.services.length > 0, // a profile with no published package has nothing to offer a searcher yet
-    image: shareImage(p.banner, p.profilePhoto, p.logo),
+    // Generated share card (app/og/p/[slug]): banner, profile photo, name, place; a small JPEG so WhatsApp shows it large.
+    image: { url: `/og/p/${p.slug}`, width: 1200, height: 630, alt: `${p.name}, smartphone photographer` },
     type: "profile",
   });
 }

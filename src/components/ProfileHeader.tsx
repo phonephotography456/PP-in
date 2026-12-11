@@ -5,6 +5,7 @@ import { ReadMore } from "./ReadMore";
 import { SocialLinks } from "./SocialLinks";
 import { CategoryBadge, VerifiedBadge } from "./VerifiedRating";
 import { ContactButton } from "./ContactGate";
+import { ShareButton } from "./ShareButton";
 import { telHref, whatsappHref } from "@/lib/format";
 import type { getProfile } from "@/lib/public";
 
@@ -45,6 +46,7 @@ export function ProfileHeader({ p, subtitle, intro }: { p: Profile; subtitle?: R
               <div className="flex gap-2">
                 {tel && <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-primary" lead={{ slug: p.slug }} />}
                 {wa && <ContactButton tel={tel} wa={wa} label="WhatsApp" className="btn-outline" lead={{ slug: p.slug }} />}
+                <ShareButton title={p.name} text={`${p.name}, smartphone photographer${place ? ` in ${place}` : ""}, on PhonePhotography.in:`} />
               </div>
               <SocialLinks instagram={p.instagram} youtube={p.youtube} website={p.website} />
             </div>
