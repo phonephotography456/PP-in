@@ -1,5 +1,6 @@
 import "server-only";
 import { revalidateTag, updateTag } from "next/cache";
+import { after } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { cities, packages, photographers, services, states } from "@/db/schema";
 import type { db } from "@/db";
@@ -49,9 +50,9 @@ async function purgeEdge(target: { everything: true } | { paths: string[] }) {
 }
 
 /**
- * Applies a committed write: expires the Next cache tags, then purges the Cloudflare copies (in that order, so a
- * request that follows the purge renders fresh data). "action" = inside a Server Action (read-your-own-writes);
- * "route" = inside a route handler. Never throws: the data is already saved.
+ * Applies a committed write: expires the Next cache tags, then schedules the Cloudflare purge with after() (tags
+ * first, so a request that follows the purge renders fresh data). "action" = inside a Server Action (read-your-own-writes);
+ * "route" = inside a route handler. Must run inside a request (after() needs one). Never throws: the data is already saved.
  */
 export async function flush(inv: Invalidation, mode: "action" | "route") {
   const { everything, tags, paths } = inv.effective;
@@ -63,6 +64,7 @@ export async function flush(inv: Invalidation, mode: "action" | "route") {
   } catch (e) {
     log.error("cache tag invalidation failed", e);
   }
-  if (everything) await purgeEdge({ everything: true });
-  else if (paths.length) await purgeEdge({ paths });
+  // The Cloudflare call runs after the response is sent, so the user never waits on it. Next tags are already expired above.
+  if (everything) after(() => purgeEdge({ everything: true }));
+  else if (paths.length) after(() => purgeEdge({ paths }));
 }

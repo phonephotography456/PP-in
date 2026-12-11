@@ -15,7 +15,7 @@ import { isUuid } from "@/lib/admin-data";
 import { requirePhotographer, asPhotographer, actingTarget, ACTING_COOKIE, completion, LEVELS, MAX_SMARTPHONES, PORTFOLIO_VIDEO_FIELDS, setupPath, type PanelTx } from "@/lib/photographer";
 import { Invalidation } from "@/lib/cache-tags";
 import { flush, footprintOf } from "@/lib/invalidate";
-import { purgeUrls } from "@/lib/r2";
+import { copyKey, deleteKey, keyFromUrl, objectKey, publicUrl, purgeUrls, r2Configured } from "@/lib/r2";
 import { createClient } from "@/lib/supabase/server";
 import { OTHER_CITY, email as emailOf, passwordOk, phone10, str } from "@/lib/validate";
 
@@ -338,9 +338,15 @@ function youtubeField(v: FormDataEntryValue | null, field: string) {
 /** Optional extra: "yes" = included, "no" = not included, anything else = not specified (null). */
 const triState = (v: FormDataEntryValue | null) => (v === "yes" ? true : v === "no" ? false : null);
 
-/** Create (no id) or edit (id) one package. Ownership: service must be the caller's; id must be the caller's. */
+/**
+ * Create (no id) or edit (id) one package. Ownership: service must be the caller's; id must be the caller's.
+ * Create with copyFrom = id of one of the caller's published packages of the same service: both prices must differ from
+ * it, its banner file is duplicated in R2, and the new package goes straight to admin review.
+ */
 export async function savePackage(_: Result, fd: FormData) {
-  return run(async (tx, me) => {
+  const copied: string[] = []; // R2 keys written for a copy; removed again if the work fails before it finishes
+  let finished = false;
+  const r = await run(async (tx, me) => {
     const level = fd.get("level");
     if (!LEVELS.includes(level as (typeof LEVELS)[number])) reject("Invalid package level.");
     const serviceId = uuid(fd, "serviceId");
@@ -371,11 +377,42 @@ export async function savePackage(_: Result, fd: FormData) {
     }
     const [have] = await tx.select({ id: packages.id }).from(packages).where(and(eq(packages.photographerId, me.id), eq(packages.serviceId, serviceId), eq(packages.level, level as (typeof LEVELS)[number])));
     if (have) reject(`You already have a ${level} package for this service.`);
+    const copyFrom = fd.get("copyFrom");
+    let srcImages: { imageUrl: string; altText: string | null; sortOrder: number }[] = [];
+    if (copyFrom) {
+      if (!isUuid(copyFrom)) reject("Invalid package to copy.");
+      const [src] = await tx.select({ serviceId: packages.serviceId, status: packages.status, basePrice: packages.basePrice, offerPrice: packages.offerPrice })
+        .from(packages).where(and(eq(packages.id, copyFrom as string), eq(packages.photographerId, me.id)));
+      if (!src || src.serviceId !== serviceId || src.status !== "published") reject("You can only copy a published package of this service.");
+      if (Number(values.basePrice) === Number(src.basePrice)) reject("Change the base price. It must differ from the package you copied.", "basePrice");
+      if (Number(values.offerPrice) === Number(src.offerPrice)) reject("Change the offer price. It must differ from the package you copied.", "offerPrice");
+      srcImages = await tx.select({ imageUrl: packageImages.imageUrl, altText: packageImages.altText, sortOrder: packageImages.sortOrder })
+        .from(packageImages).where(eq(packageImages.packageId, copyFrom as string));
+      if (!srcImages.length) reject("The package you copied has no banner image. Use Add package instead.");
+      if (!r2Configured()) reject("Image storage is not configured.");
+    }
     const [created] = await tx.insert(packages).values({ ...values, price: values.offerPrice, photographerId: me.id, serviceId, level: level as (typeof LEVELS)[number], status: "draft" }).returning({ id: packages.id });
     // First package of a service opens that service's portfolio (slug = service slug, as the public page expects).
     await tx.insert(portfolioSegments).values({ photographerId: me.id, name: svc.name, slug: svc.slug }).onConflictDoNothing();
-    return { ok: "Package created as a draft.", id: created.id };
+    if (!copyFrom) return { ok: "Package created as a draft.", id: created.id };
+
+    for (const img of srcImages) {
+      const from = keyFromUrl(img.imageUrl);
+      if (!from || from.split("/")[1] !== me.id) reject("The banner image could not be copied. Use Add package instead.");
+      const to = objectKey("packages", me.id, created.id);
+      copied.push(to); // before the copy: a half-finished one is removed too
+      await copyKey(from!, to);
+      await tx.insert(packageImages).values({ packageId: created.id, imageUrl: publicUrl(to), altText: img.altText, sortOrder: img.sortOrder });
+    }
+    // The banner is in place, so the copy goes to admin review right away (the DB requires a banner for pending_review).
+    await tx.update(packages).set({ status: "pending_review" }).where(and(eq(packages.id, created.id), eq(packages.photographerId, me.id)));
+    finished = true;
+    return { ok: "Package copied and sent for review.", id: created.id };
   });
+  // Work failed before it finished: the transaction rolled back, so no row points at the copied files. A failure after
+  // that (a lost COMMIT reply) keeps them; scripts/r2-orphans.mjs sweeps any that end up unreferenced.
+  if (!r?.ok && !finished) await Promise.all(copied.map((k) => deleteKey(k).catch(() => {})));
+  return r;
 }
 
 const PACKAGE_MOVES = {

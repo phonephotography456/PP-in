@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Act } from "@/components/AdminForm";
+import { CopyPackage } from "@/components/CopyPackage";
 import { Modal } from "@/components/Modal";
 import { PackageForm } from "@/components/PackageForm";
 import { PanelForm } from "@/components/PanelForm";
@@ -44,13 +45,21 @@ function PackageImages({ pkg }: { pkg: Pkg }) {
   );
 }
 
-function Tier({ svc, level, pkg }: { svc: Svc; level: string; pkg?: Pkg }) {
+function Tier({ svc, level, pkg, published }: { svc: Svc; level: string; pkg?: Pkg; published: Pkg[] }) {
   if (!pkg) {
     return (
       <div className="border border-dashed border-line p-4">
         <p className="font-semibold">{cap(level)}</p>
         <p className="mt-1 text-sm text-muted">Not added yet. Optional.</p>
-        <div className="mt-3"><Modal label="Add package" title={`${cap(level)} package`} subtitle={`${svc.name} · fill in the details for this package only`}><PackageForm svc={svc} level={level} /></Modal></div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Modal label="Add package" title={`${cap(level)} package`} subtitle={`${svc.name} · fill in the details for this package only`}><PackageForm svc={svc} level={level} /></Modal>
+          {/* Copy: start from a published package of this service (banner included); both prices must be changed. */}
+          {published.length > 0 && (
+            <Modal label="Copy" title={`Copy into ${cap(level)} package`} subtitle={svc.name}>
+              <CopyPackage sources={published.map((src) => ({ label: cap(src.level), form: <PackageForm svc={svc} level={level} from={src} /> }))} />
+            </Modal>
+          )}
+        </div>
       </div>
     );
   }
@@ -122,7 +131,7 @@ export default async function ServicesPage() {
                   // Deactivated services keep existing packages but take no new ones.
                   return s.status === "inactive" && !pkg
                     ? <div key={level} className="border border-dashed border-line p-4 text-sm text-muted">{cap(level)} unavailable</div>
-                    : <Tier key={level} svc={s} level={level} pkg={pkg} />;
+                    : <Tier key={level} svc={s} level={level} pkg={pkg} published={list.filter((k) => k.status === "published" && k.images.length > 0)} />;
                 })}
               </div>
               {/* Same rule as My Portfolio: a service gets its portfolio once it has a package that is not deactivated. */}

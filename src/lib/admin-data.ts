@@ -408,4 +408,25 @@ export const getCategorisation = () =>
     return { limitOf, rows };
   });
 
+/**
+ * Service count page: approved photographers with each service that has published packages (and how many of the three
+ * levels are published), their category limit, join date, and last update (profile or any of their packages).
+ */
+export const getServiceCounts = () =>
+  asAdmin(async (tx) => {
+    const [limits, rows, published] = await Promise.all([
+      tx.select().from(photographerCategoryLimits),
+      tx.select({
+        id: photographers.id, name: photographers.businessName, category: effectiveCategory, joined: photographers.createdAt,
+        updated: sql<Date>`greatest(${photographers.updatedAt}, (select max(${packages.updatedAt}) from ${packages} where ${packages.photographerId} = ${photographers.id}))`.mapWith(photographers.updatedAt),
+      }).from(photographers).where(eq(photographers.status, "approved")).orderBy(asc(photographers.businessName)).limit(1000),
+      tx.select({ photographerId: packages.photographerId, service: services.name, n: count() })
+        .from(packages).innerJoin(services, eq(services.id, packages.serviceId))
+        .where(eq(packages.status, "published")).groupBy(packages.photographerId, services.name).orderBy(asc(services.name)),
+    ]);
+    const limitOf = Object.fromEntries(CATEGORIES.map((c) => [c, limits.find((l) => l.category === c)?.maxServices ?? null]));
+    const byPhotographer = Map.groupBy(published, (s) => s.photographerId);
+    return rows.map((p) => ({ ...p, limit: limitOf[p.category], services: byPhotographer.get(p.id) ?? [] }));
+  });
+
 export type { PhotographerStatus, PackageStatus, ReviewStatus, ImageStatus };

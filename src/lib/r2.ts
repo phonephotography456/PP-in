@@ -1,5 +1,5 @@
 import "server-only";
-import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { log } from "@/lib/log";
 
 /** Cloudflare R2 over the S3 API. Credentials stay on the server; the public base URL is the only env var that changes for a custom domain. */
@@ -56,6 +56,16 @@ export async function putImage(key: string, body: Buffer) {
   await s3().send(new PutObjectCommand({
     Bucket: env().bucket, Key: key, Body: body, ContentType: "image/webp", ContentLength: body.length,
     CacheControl: "public, max-age=31536000, immutable", // keys are unique per upload, never overwritten
+  }));
+}
+
+/** Server-side copy inside the bucket (the bytes never pass through this server). Both keys must be app-generated. */
+export async function copyKey(from: string, to: string) {
+  assertKey(from);
+  assertKey(to);
+  await s3().send(new CopyObjectCommand({
+    Bucket: env().bucket, Key: to, CopySource: `${env().bucket}/${from}`,
+    MetadataDirective: "REPLACE", ContentType: "image/webp", CacheControl: "public, max-age=31536000, immutable",
   }));
 }
 
