@@ -1,6 +1,6 @@
 import "server-only";
 import { DEFAULT_COPYRIGHT, parseSocial } from "@/lib/footer";
-import { and, asc, count, desc, eq, gte, ilike, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, like, lt, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones,
@@ -11,6 +11,7 @@ import { effectiveCategory } from "@/lib/category";
 import { CATEGORIES } from "@/lib/format";
 import { asAdmin } from "@/lib/admin";
 import { findBlogPost, findLandingPage } from "@/lib/cms";
+import { PAGE_KEY, parseEdits } from "@/lib/page-seo";
 
 type PhotographerStatus = (typeof photographers.status.enumValues)[number];
 type PackageStatus = (typeof packages.status.enumValues)[number];
@@ -328,6 +329,16 @@ export const getHomepage = () =>
     const setting = (k: string) => settings.find((r) => r.key === k)?.value ?? "";
     const branding = { logoUrl: setting("logo_url"), faviconUrl: setting("favicon_url"), copyright: setting("footer_copyright") || DEFAULT_COPYRIGHT, social: parseSocial(setting("footer_social") || null) };
     return { banners, featured, options, sections, serviceList, locations, branding };
+  });
+
+// ---------- Page Details ----------
+export const getPageDetails = () =>
+  asAdmin(async (tx) => {
+    const [rows, serviceList] = await Promise.all([
+      tx.select({ key: siteSettings.key, value: siteSettings.value }).from(siteSettings).where(like(siteSettings.key, `${PAGE_KEY}%`)),
+      tx.select({ slug: services.slug, name: services.name }).from(services).where(eq(services.status, "active")).orderBy(asc(services.sortOrder), asc(services.name)),
+    ]);
+    return { edits: new Map(rows.map((r) => [r.key.slice(PAGE_KEY.length), parseEdits(r.value)])), serviceList };
   });
 
 // ---------- Content (CMS) ----------

@@ -2,13 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Empty } from "@/components/Listing";
-import { getLocations } from "@/lib/public";
+import { getLocations, getPageEdits } from "@/lib/public";
 import { pageMetadata } from "@/lib/seo";
 
 export async function generateMetadata(): Promise<Metadata> {
   const states = await getLocations();
   const cities = states.reduce((n, s) => n + s.cities.length, 0);
   return pageMetadata({
+    edits: await getPageEdits("/locations"),
     path: "/locations",
     title: "Smartphone photographers by state and city",
     description: states.length
@@ -18,10 +19,11 @@ export async function generateMetadata(): Promise<Metadata> {
   });
 }
 
-export default function LocationsPage() {
+export default async function LocationsPage() {
+  const { h1 } = await getPageEdits("/locations");
   return (
     <section className="container-page py-8">
-      <h1 className="heading-page">Locations</h1>
+      <h1 className="heading-page">{h1 || "Locations"}</h1>
       <p className="mt-1 text-muted">Find smartphone photographers by state and city.</p>
       <Suspense fallback={<p className="mt-8 text-sm text-muted">Loading locations…</p>}>
         <States />

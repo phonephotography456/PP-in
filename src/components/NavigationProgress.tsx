@@ -22,6 +22,7 @@ export function NavigationProgress() {
   const last = useRef(url);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const busy = useRef(false);
+  const urlNow = useRef(url);
 
   useEffect(() => {
     const start = (withCover: boolean) => {
@@ -84,12 +85,9 @@ export function NavigationProgress() {
   // more accurate than our generic cover: drop the cover now, so the filters, heading etc. show as soon as they are
   // ready. Only the bar keeps running, until the page has no skeleton left.
   useEffect(() => {
+    urlNow.current = url; // latest URL for the poller above (created once, so it cannot close over `url`)
     if (busy.current && url !== last.current) setCover(false);
   }, [url]);
-
-  // Latest URL for the poller above (it is created once, so it cannot close over `url`).
-  const urlNow = useRef(url);
-  urlNow.current = url;
 
   return (
     <>

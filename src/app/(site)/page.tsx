@@ -11,7 +11,7 @@ import { PackageCard } from "@/components/PackageCard";
 import { PageHero } from "@/components/PageHero";
 import { PhotographerCard } from "@/components/PhotographerCard";
 import { readFilters, type SP } from "@/components/Listing";
-import { getBanner, getBranding, getFeaturedPhotographers, getFilterOptions, getHiddenSections, getLinkableServices, getServiceShowcase, getStatesWithCounts, type Filters } from "@/lib/public";
+import { getBanner, getBranding, getFeaturedPhotographers, getFilterOptions, getHiddenSections, getLinkableServices, getPageEdits, getServiceShowcase, getStatesWithCounts, type Filters } from "@/lib/public";
 import type { HomeSectionKey } from "@/lib/home-sections";
 import { andList, isFiltered, pageMetadata, shareImage } from "@/lib/seo";
 
@@ -23,6 +23,7 @@ export async function generateMetadata({ searchParams }: PageProps<"/">): Promis
   const [filters, banner, { services }] = await Promise.all([readFilters(searchParams), getBanner(), getFilterOptions()]);
   const list = andList(services.slice(0, 3).map((s) => s.name.toLowerCase()));
   return pageMetadata({
+    edits: await getPageEdits("/"),
     path: "/",
     absoluteTitle: true,
     title: "PhonePhotography.in | Find smartphone photographers in India",
@@ -39,7 +40,8 @@ async function SiteJsonLd() {
 
 // Order: header, banner, filters, one section per service, Browse States,
 // Become a Photographer, Browse Services, footer (header/footer come from the site layout).
-export default function Home({ searchParams }: PageProps<"/">) {
+export default async function Home({ searchParams }: PageProps<"/">) {
+  const { h1 } = await getPageEdits("/");
   // No <Suspense> around the sections: everything they read is cached, so they render straight into the prerendered
   // shell. (Boundaries here were outlined into script-revealed segments that appeared one by one and shifted the page.)
   // Only request data (the filters in ?query) streams, inside the filter bar and the package sections.
@@ -47,7 +49,7 @@ export default function Home({ searchParams }: PageProps<"/">) {
     <>
       <SiteJsonLd />
       {/* The page keeps one h1 even when the admin hides the banner. */}
-      <Show k="banner" fallback={<h1 className="container-page heading-page pt-10">{HERO_FALLBACK_H1}</h1>}><Hero /></Show>
+      <Show k="banner" fallback={<h1 className="container-page heading-page pt-10">{h1 || HERO_FALLBACK_H1}</h1>}><Hero h1={h1} /></Show>
 
       <Show k="filters">
         <section id="filters" className="container-page relative z-10 -mt-8 px-4 sm:px-10">
@@ -83,9 +85,9 @@ async function Show({ k, children, fallback = null }: { k: HomeSectionKey; child
   return (await getHiddenSections()).has(k) ? fallback : children;
 }
 
-async function Hero() {
+async function Hero({ h1 }: { h1?: string }) {
   const b = await getBanner();
-  const hero = <PageHero tall imageUrl={b?.imageUrl} alt={b?.heading ?? "PhonePhotography banner"} title={b?.heading || HERO_TITLE} text={b?.description || HERO_TEXT} />;
+  const hero = <PageHero tall imageUrl={b?.imageUrl} alt={b?.heading ?? "PhonePhotography banner"} title={h1 || b?.heading || HERO_TITLE} text={b?.description || HERO_TEXT} />;
   const link = b?.linkUrl;
   const internal = !!link && link.startsWith("/") && !link.startsWith("//");
   if (link && internal) return <Link href={link} className="block">{hero}</Link>;

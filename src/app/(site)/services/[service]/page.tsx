@@ -12,7 +12,7 @@ import { FiltersBar, FiltersFallback } from "@/components/FiltersBar";
 import { NO_PARAMS, PackageResults, readFilters } from "@/components/Listing";
 import { inr } from "@/lib/format";
 import { breadcrumbJsonLd } from "@/lib/jsonld";
-import { PAGE_SIZE, getCoverage, resolveService, searchPackages } from "@/lib/public";
+import { PAGE_SIZE, getCoverage, getPageEdits, resolveService, searchPackages } from "@/lib/public";
 import { andList, isFiltered, pageInRange, pageMetadata, pagePath, plural, shareImage, withPage } from "@/lib/seo";
 import { staticParams } from "@/lib/sitemap-data";
 
@@ -30,6 +30,8 @@ export async function generateMetadata({ params, searchParams }: PageProps<"/ser
   const from = items[0]?.offerPrice;
   const intro = s.description ? `${s.description} ` : "";
   return pageMetadata({
+    edits: await getPageEdits(`/services/${s.slug}`),
+    page,
     path: pagePath(`/services/${s.slug}`, page),
     title: withPage(`${s.name} photographers in India`, page),
     description: total
@@ -55,7 +57,7 @@ async function Body({ params, searchParams }: Pick<PageProps<"/services/[service
   const cov = await getCoverage({ service: s.slug });
   const lower = s.name.toLowerCase();
   const crumbs = [{ name: "Services", path: "/services" }, { name: s.name, path }];
-  const h1 = s.heading || `${s.name} photographers`;
+  const h1 = (await getPageEdits(path)).h1 || s.heading || `${s.name} photographers`;
 
   return (
     <>

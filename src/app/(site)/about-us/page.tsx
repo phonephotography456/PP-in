@@ -1,8 +1,10 @@
+import { getPageEdits } from "@/lib/public";
 import Link from "next/link";
 
 import { pageMetadata } from "@/lib/seo";
 
-export const metadata = pageMetadata({
+export const generateMetadata = async () => pageMetadata({
+  edits: await getPageEdits("/about-us"),
   path: "/about-us",
   title: "About Us",
   description:
@@ -47,11 +49,12 @@ const PRINCIPLES = [
   ["Fair to photographers", "We want photographers to keep their earnings and own their customer relationships."],
 ];
 
-export default function AboutPage() {
+export default async function AboutPage() {
+  const { h1 } = await getPageEdits("/about-us");
   return (
     <>
       <section className="container-page max-w-3xl pt-10">
-        <h1 className="heading-page">About PhonePhotography.in</h1>
+        <h1 className="heading-page">{h1 || "About PhonePhotography.in"}</h1>
         <p className="mt-3 text-lg leading-relaxed text-muted">
           A new venture built to give talented smartphone photographers a real way to earn. We create paid work for people who shoot well on the phone in their pocket, and we bring them customers who need great photos at fair prices.
         </p>

@@ -17,6 +17,7 @@ const ITEMS = [
   { href: "/admin/master-data", label: "Master Data" },
   { href: "/admin/locations", label: "Locations" },
   { href: "/admin/homepage", label: "Homepage" },
+  { href: "/admin/page-details", label: "Page Details" },
   { href: "/admin/team", label: "Team" },
   { href: "/admin/contact", label: "Contact" },
   { href: "/admin/blog", label: "Content: Blog Posts" },

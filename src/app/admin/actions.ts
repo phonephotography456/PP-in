@@ -19,6 +19,7 @@ import { createClient } from "@/lib/supabase/server";
 import { SOCIAL_MAX } from "@/lib/footer";
 import { Invalidation } from "@/lib/cache-tags";
 import { flush, footprintOf } from "@/lib/invalidate";
+import { EDITABLE_PAGES, PAGE_KEY } from "@/lib/page-seo";
 import { ACTING_COOKIE, ACTING_COOKIE_OPTIONS } from "@/lib/photographer";
 import { OTHER_CITY, email, passwordOk, phone10, str } from "@/lib/validate";
 
@@ -636,6 +637,25 @@ export async function saveFooter(_: Result, fd: FormData) {
     else await tx.delete(siteSettings).where(eq(siteSettings.key, "footer_copyright"));
     await save("footer_social", JSON.stringify(social));
     return "Footer saved.";
+  });
+}
+
+/** Page Details: H1, title and meta description of one public page. All empty = back to the page's defaults. */
+export async function savePageDetails(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    const path = str(fd.get("path"), 200);
+    if (!EDITABLE_PAGES.some((p) => p.path === path)) {
+      const slug = path.startsWith("/services/") ? path.slice("/services/".length) : "";
+      if (!slug || !(await tx.select({ id: services.id }).from(services).where(eq(services.slug, slug))).length) reject("Unknown page.");
+    }
+    const edits = { h1: str(fd.get("h1"), 200), title: str(fd.get("title"), 200), description: str(fd.get("description"), 300) };
+    const key = PAGE_KEY + path;
+    if (!edits.h1 && !edits.title && !edits.description) await tx.delete(siteSettings).where(eq(siteSettings.key, key));
+    else {
+      const value = JSON.stringify(edits);
+      await tx.insert(siteSettings).values({ key, value }).onConflictDoUpdate({ target: siteSettings.key, set: { value } });
+    }
+    return "Page saved.";
   });
 }
 

@@ -3,12 +3,13 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Empty } from "@/components/Listing";
 import { inr } from "@/lib/format";
-import { getCoverage, getLinkableServices } from "@/lib/public";
+import { getCoverage, getLinkableServices, getPageEdits } from "@/lib/public";
 import { andList, pageMetadata, plural } from "@/lib/seo";
 
 export async function generateMetadata(): Promise<Metadata> {
   const cov = await getCoverage({});
   return pageMetadata({
+    edits: await getPageEdits("/services"),
     path: "/services",
     title: "Smartphone photography services in India",
     description: cov.services.length
@@ -18,10 +19,11 @@ export async function generateMetadata(): Promise<Metadata> {
   });
 }
 
-export default function ServicesPage() {
+export default async function ServicesPage() {
+  const { h1 } = await getPageEdits("/services");
   return (
     <section className="container-page py-8">
-      <h1 className="heading-page">Smartphone photography services</h1>
+      <h1 className="heading-page">{h1 || "Smartphone photography services"}</h1>
       <p className="mt-2 max-w-3xl text-muted">
         Choose a service to compare Basic, Standard and Premium packages from smartphone photographers, see their portfolios and contact them directly.
       </p>

@@ -1,7 +1,9 @@
+import { getPageEdits } from "@/lib/public";
 import { StaticPage } from "@/components/StaticPage";
 import { pageMetadata } from "@/lib/seo";
 
-export const metadata = pageMetadata({
+export const generateMetadata = async () => pageMetadata({
+  edits: await getPageEdits("/terms-and-conditions"),
   path: "/terms-and-conditions",
   title: "Terms & Conditions",
   description: "Terms for using PhonePhotography.in, a directory where customers find smartphone photographers and contact them directly.",
@@ -10,7 +12,7 @@ export const metadata = pageMetadata({
 // Placeholder wording. Have it reviewed before launch.
 export default function TermsPage() {
   return (
-    <StaticPage title="Terms & Conditions" intro="Last updated: November 2026. Draft text for review.">
+    <StaticPage path="/terms-and-conditions" title="Terms & Conditions" intro="Last updated: November 2026. Draft text for review.">
       <section>
         <h2>Using the site</h2>
         <p>PhonePhotography.in is a directory. We list photographers and their packages so customers can contact them. We are not a party to any booking between a customer and a photographer.</p>

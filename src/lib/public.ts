@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, lt, lte, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { connection } from "next/server";
 import { cacheLife, cacheTag } from "next/cache";
+import { PAGE_KEY, parseEdits } from "./page-seo";
 import { CACHE_LIFE, type CacheLifeName } from "@/lib/cache-life";
 import { BLOG_TAG, HOME_TAG, INDEX_TAG, PUBLIC_TAG, blogPostTag, landingTag, locationTags, photographerTag } from "@/lib/cache-tags";
 import {
@@ -377,6 +378,16 @@ export async function getBranding() {
     const rows = await tx.select().from(siteSettings).where(inArray(siteSettings.key, ["logo_url", "favicon_url", "footer_copyright", "footer_social"]));
     const get = (k: string) => rows.find((r) => r.key === k)?.value ?? null;
     return { logoUrl: get("logo_url"), faviconUrl: get("favicon_url"), copyright: get("footer_copyright") ?? DEFAULT_COPYRIGHT, social: parseSocial(get("footer_social")) };
+  });
+}
+
+/** Admin-set H1 / title / meta description of one page (empty = the page's own defaults). */
+export async function getPageEdits(path: string) {
+  "use cache";
+  pub("public");
+  return withAnon(async (tx) => {
+    const [row] = await tx.select({ value: siteSettings.value }).from(siteSettings).where(eq(siteSettings.key, PAGE_KEY + path));
+    return parseEdits(row?.value);
   });
 }
 

@@ -1,9 +1,11 @@
+import { getPageEdits } from "@/lib/public";
 import Link from "next/link";
 import { Photo } from "@/components/Photo";
 
 import { pageMetadata } from "@/lib/seo";
 
-export const metadata = pageMetadata({
+export const generateMetadata = async () => pageMetadata({
+  edits: await getPageEdits("/earn"),
   path: "/earn",
   title: "Earn with your phone camera",
   description: "List your smartphone photography services on PhonePhotography.in. Add Basic, Standard and Premium packages and get enquiries on WhatsApp or phone.",
@@ -23,14 +25,15 @@ const PERKS = [
   ["Reviews that build trust", "Approved customer reviews appear on your service pages."],
 ];
 
-export default function EarnPage() {
+export default async function EarnPage() {
+  const { h1 } = await getPageEdits("/earn");
   return (
     <>
       <section className="relative">
         <Photo src={null} alt="Photographer shooting with a smartphone" className="h-[300px] !bg-ink sm:h-[380px]" />
         <div className="absolute inset-0 bg-gradient-to-t from-scrim/65 via-scrim/10 to-transparent">
           <div className="container-page flex h-full flex-col justify-end pb-10">
-            <h1 className="max-w-2xl text-3xl font-extrabold leading-tight tracking-tight text-on-brand sm:text-5xl">Earn with your phone camera.</h1>
+            <h1 className="max-w-2xl text-3xl font-extrabold leading-tight tracking-tight text-on-brand sm:text-5xl">{h1 || "Earn with your phone camera."}</h1>
             <p className="mt-3 max-w-xl text-on-brand/90 sm:text-lg">List your photography services and get customers across India.</p>
             <div className="mt-5"><Link href="/photographer/register" className="btn bg-canvas text-ink hover:bg-surface">Become a Photographer</Link></div>
           </div>

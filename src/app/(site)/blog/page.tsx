@@ -4,7 +4,7 @@ import { ExploreServices } from "@/components/BlogExtras";
 import { formatDate } from "@/components/CmsViews";
 import { Empty, Pagination, readFilters, type SP } from "@/components/Listing";
 import { Photo } from "@/components/Photo";
-import { PAGE_SIZE, getBlogPosts } from "@/lib/public";
+import { PAGE_SIZE, getBlogPosts, getPageEdits } from "@/lib/public";
 import { pageInRange, pageMetadata, pagePath, shareImage, withPage } from "@/lib/seo";
 
 const TITLE = "Smartphone photography blog";
@@ -14,6 +14,8 @@ export async function generateMetadata({ searchParams }: PageProps<"/blog">) {
   const { page } = await readFilters(searchParams);
   const { items, total } = await getBlogPosts(page);
   return pageMetadata({
+    edits: await getPageEdits("/blog"),
+    page,
     path: pagePath("/blog", page),
     title: withPage(TITLE, page),
     description: DESCRIPTION,
@@ -22,10 +24,11 @@ export async function generateMetadata({ searchParams }: PageProps<"/blog">) {
   });
 }
 
-export default function BlogPage({ searchParams }: PageProps<"/blog">) {
+export default async function BlogPage({ searchParams }: PageProps<"/blog">) {
+  const { h1 } = await getPageEdits("/blog");
   return (
     <div className="container-page py-8">
-      <h1 className="heading-page">Blog</h1>
+      <h1 className="heading-page">{h1 || "Blog"}</h1>
       <p className="mt-2 max-w-3xl text-muted">{DESCRIPTION}</p>
       <Suspense fallback={<p className="mt-8 text-sm text-muted">Loading posts…</p>}>
         <Posts searchParams={searchParams} />

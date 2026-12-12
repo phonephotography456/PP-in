@@ -3,12 +3,14 @@ import { Suspense } from "react";
 import { DefaultResults } from "@/components/DefaultResults";
 import { CardGridSkeleton } from "@/components/Skeletons";
 import { NO_PARAMS, PhotographerResults, readFilters } from "@/components/Listing";
-import { PAGE_SIZE, countPhotographers, getCoverage } from "@/lib/public";
+import { PAGE_SIZE, countPhotographers, getCoverage, getPageEdits } from "@/lib/public";
 import { pageInRange, pageMetadata, pagePath, withPage } from "@/lib/seo";
 
 export async function generateMetadata({ searchParams }: PageProps<"/phone-photographers">): Promise<Metadata> {
   const [{ page }, total, cov] = await Promise.all([readFilters(searchParams), countPhotographers(), getCoverage({})]);
   return pageMetadata({
+    edits: await getPageEdits("/phone-photographers"),
+    page,
     path: pagePath("/phone-photographers", page),
     title: withPage("Browse smartphone photographers in India", page),
     description: `Browse ${total} approved smartphone ${total === 1 ? "photographer" : "photographers"} across India. Compare packages, view portfolios and contact them directly.`,
@@ -16,10 +18,11 @@ export async function generateMetadata({ searchParams }: PageProps<"/phone-photo
   });
 }
 
-export default function PhotographersPage({ searchParams }: PageProps<"/phone-photographers">) {
+export default async function PhotographersPage({ searchParams }: PageProps<"/phone-photographers">) {
+  const { h1 } = await getPageEdits("/phone-photographers");
   return (
     <section className="container-page py-8">
-      <h1 className="heading-page">Browse photographers</h1>
+      <h1 className="heading-page">{h1 || "Browse photographers"}</h1>
       <div className="mt-8">
         <Suspense fallback={<DefaultResults skeleton={<CardGridSkeleton />}><PhotographerResults filters={{}} searchParams={NO_PARAMS} basePath="/phone-photographers" /></DefaultResults>}>
           <PhotographerResults filters={{}} searchParams={searchParams} basePath="/phone-photographers" />

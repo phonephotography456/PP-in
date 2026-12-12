@@ -1,8 +1,10 @@
+import { getPageEdits } from "@/lib/public";
 import { ContactForm } from "@/components/ContactForm";
 import { pageMetadata } from "@/lib/seo";
 import { StaticPage } from "@/components/StaticPage";
 
-export const metadata = pageMetadata({
+export const generateMetadata = async () => pageMetadata({
+  edits: await getPageEdits("/contact-us"),
   path: "/contact-us",
   title: "Contact Us",
   description: "Contact PhonePhotography.in about listing as a photographer, your account or finding a photographer.",
@@ -10,7 +12,7 @@ export const metadata = pageMetadata({
 
 export default function ContactPage() {
   return (
-    <StaticPage title="Contact Us" intro="Questions about listing as a photographer, your account or finding a photographer?">
+    <StaticPage path="/contact-us" title="Contact Us" intro="Questions about listing as a photographer, your account or finding a photographer?">
       <section>
         <h2>Send us a message</h2>
         <ContactForm />

@@ -1,8 +1,10 @@
+import { getPageEdits } from "@/lib/public";
 import { StaticPage } from "@/components/StaticPage";
 import { ContactEmail } from "@/components/ContactEmail";
 import { pageMetadata } from "@/lib/seo";
 
-export const metadata = pageMetadata({
+export const generateMetadata = async () => pageMetadata({
+  edits: await getPageEdits("/privacy-policy"),
   path: "/privacy-policy",
   title: "Privacy Policy",
   description: "How PhonePhotography.in collects, uses and displays information about photographers and reviewers.",
@@ -11,7 +13,7 @@ export const metadata = pageMetadata({
 // Placeholder wording. Have it reviewed before launch.
 export default function PrivacyPage() {
   return (
-    <StaticPage title="Privacy Policy" intro="Last updated: November 2026. Draft text for review.">
+    <StaticPage path="/privacy-policy" title="Privacy Policy" intro="Last updated: November 2026. Draft text for review.">
       <section>
         <h2>Information we collect</h2>
         <p>For photographers: name, phone, WhatsApp number, email, location, social links, photos and package details. For reviewers: name, email and the reviews you submit.</p>
