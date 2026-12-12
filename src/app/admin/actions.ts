@@ -6,11 +6,11 @@ import { redirect } from "next/navigation";
 import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packages, photographerPhones, photographers,
-  photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages, services, siteSettings, smartphoneBrands, teamMembers, smartphoneModels, states, photographerCategoryLimits,
+  photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages, services, siteSettings, smartphoneBrands, teamMembers, smartphoneModels, states, photographerCategoryLimits, rankingRules, sponsoredPlacements,
 } from "@/db/schema";
 import { approvePhotographer, asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
 import { IMAGE_STATUSES, PACKAGE_STATUSES, PHOTOGRAPHER_STATUSES, isUuid, oneOf } from "@/lib/admin-data";
-import { CATEGORIES, CATEGORY_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
+import { MIN_PRICE, CATEGORIES, CATEGORY_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isHomeSectionKey } from "@/lib/home-sections";
 import { purgeAdminUrls, purgeUrls } from "@/lib/r2";
 import { RESERVED_SLUGS } from "@/lib/resolve";
@@ -252,7 +252,7 @@ export async function updatePhotographer(_: Result, fd: FormData) {
 const triState = (v: FormDataEntryValue | null) => (v === "yes" ? true : v === "no" ? false : null);
 const money = (fd: FormData, field: string, label: string) => {
   const n = Number(str(fd.get(field), 12).replace(/,/g, ""));
-  return Number.isFinite(n) && n >= 1999 && n < 100_000_000 ? Math.round(n * 100) / 100 : reject(`Enter ${label} of at least ₹1999.`);
+  return Number.isFinite(n) && n >= MIN_PRICE && n < 100_000_000 ? Math.round(n * 100) / 100 : reject(`Enter ${label} of at least ₹${MIN_PRICE}.`);
 };
 const watchUrl = (v: FormDataEntryValue | null) => {
   const raw = str(v, 300);
@@ -840,4 +840,43 @@ export async function logout() {
   const supabase = await createClient();
   await supabase.auth.signOut({ scope: "local" });
   redirect("/login");
+}
+
+// ---------- Ranking engine (docs/RANKING_ENGINE.md). A database trigger recalculates the rank on save. ----------
+export async function saveRankingRules(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    for (const { key } of await tx.select({ key: rankingRules.key }).from(rankingRules)) {
+      const priority = Number(str(fd.get(`priority:${key}`), 3));
+      if (!Number.isInteger(priority) || priority < 1 || priority > 100) reject("Order must be a whole number from 1 to 100.");
+      await tx.update(rankingRules).set({ priority, enabled: fd.get(`enabled:${key}`) === "on" }).where(eq(rankingRules.key, key));
+    }
+    return "Ranking saved.";
+  });
+}
+
+/** Whole days, India time: from the start of the first day to the end of the last. */
+const istDay = (v: FormDataEntryValue | null, end: boolean) => {
+  const d = new Date(`${str(v, 10)}T${end ? "23:59:59" : "00:00:00"}+05:30`);
+  return Number.isNaN(d.getTime()) ? reject("Enter both dates.") : d;
+};
+
+export async function addSponsoredPlacement(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    const photographerId = isUuid(fd.get("photographerId")) ? (fd.get("photographerId") as string) : reject("Choose a photographer.");
+    const serviceId = isUuid(fd.get("serviceId")) ? (fd.get("serviceId") as string) : null;
+    const startsAt = istDay(fd.get("from"), false);
+    const endsAt = istDay(fd.get("to"), true);
+    if (endsAt <= startsAt) reject("The end date must not be before the start date.");
+    const priority = Number(str(fd.get("priority"), 3)) || 0;
+    if (!Number.isInteger(priority)) reject("Priority must be a whole number.");
+    await tx.insert(sponsoredPlacements).values({ photographerId, serviceId, startsAt, endsAt, priority });
+    return "Sponsored placement added.";
+  });
+}
+
+export async function removeSponsoredPlacement(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    await tx.delete(sponsoredPlacements).where(eq(sponsoredPlacements.id, id(fd)));
+    return "Removed.";
+  });
 }

@@ -19,6 +19,7 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
       <div className="relative">
         <Photo src={pkg.image} alt={`${pkg.serviceName} by ${p.name}`} className="aspect-[16/9]" />
         <span className="absolute left-3 top-3 flex items-center gap-1.5 rounded-sm bg-canvas px-2.5 py-1 text-xs font-bold"><LevelIcon level={pkg.level} size={16} />{LEVEL_LABEL[pkg.level]}</span>
+        {pkg.sponsored && <span className="absolute bottom-3 right-3 rounded-sm bg-ink px-2 py-1 text-xs font-bold text-on-brand">Sponsored</span>}
         <CategoryBadge category={p.category} className="absolute right-3 top-3" />
       </div>
       <div className="flex flex-1 flex-col px-5 pb-5">

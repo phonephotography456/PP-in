@@ -134,6 +134,9 @@ export async function proxy(request: NextRequest) {
   const { data } = await supabase.auth.getClaims();
   const claims = data?.claims;
   const role = claims?.app_metadata?.role as Role | undefined;
+  // A server action must not get an HTTP redirect: fetch follows it and the form fails with "An unexpected response was
+  // received from the server". Let it through: every action checks the role itself and redirect()s the browser properly.
+  if (request.method === "POST" && request.headers.has("next-action")) return response;
   if (!claims?.sub) return noStore(NextResponse.redirect(new URL(area.login, request.url)));
   if (role !== area.role) return noStore(NextResponse.redirect(new URL(role ? HOME[role] : area.login, request.url)));
   return response;

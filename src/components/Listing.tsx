@@ -13,10 +13,12 @@ export async function readFilters(searchParams: SP, force: Filters = {}): Promis
   const sp = await searchParams;
   return {
     service: one(sp.service), state: one(sp.state), city: one(sp.city), phone: one(sp.phone),
-    price: one(sp.price), level: one(sp.level), q: one(sp.q),
+    price: one(sp.price), level: one(sp.level), q: one(sp.q), sort: one(sp.sort) === "price" ? "price" : undefined,
     page: Math.max(1, Math.floor(Number(one(sp.page))) || 1), ...force,
   };
 }
+
+const SORTS = [[undefined, "Recommended"], ["price", "Price: low to high"]] as const;
 
 const grid = (inline: boolean) => `mt-4 grid gap-5 sm:grid-cols-2 ${inline ? "xl:grid-cols-3" : "lg:grid-cols-3 xl:grid-cols-4"}`;
 
@@ -62,8 +64,10 @@ export const PAGE_BUDGET = "lp";
  */
 export async function PackageResults({ searchParams, basePath = "/search", force, defaults, inline = false }: { searchParams: SP; basePath?: string; force?: Filters; defaults?: Filters | null; inline?: boolean }) {
   const { page, ...url } = await readFilters(searchParams, force);
-  const custom = defaults === undefined || isFiltered(url);
+  // Sorting alone is not a filter change: a landing page keeps its own filters.
+  const custom = defaults === undefined || isFiltered({ ...url, sort: undefined });
   let f: Filters | null = custom ? url : defaults;
+  if (f && !custom) f = { ...f, sort: url.sort };
   if (f && defaults && f.price === PAGE_BUDGET) f = { ...f, price: undefined, minPrice: defaults.minPrice, maxPrice: defaults.maxPrice };
   const { items, total } = f ? await searchPackages(f, { page }) : { items: [], total: 0 };
   if (!items.length) {
@@ -74,11 +78,19 @@ export async function PackageResults({ searchParams, basePath = "/search", force
     );
   }
   // Pagination keeps the visitor's own URL filters only (a landing page's defaults stay implicit).
-  const query: Record<string, string | undefined> = custom ? Object.fromEntries(Object.entries(url).filter((e): e is [string, string] => typeof e[1] === "string")) : {};
+  const query: Record<string, string | undefined> = custom ? Object.fromEntries(Object.entries(url).filter((e): e is [string, string] => typeof e[1] === "string")) : { sort: url.sort };
   if (force?.service) delete query.service;
   return (
     <section className={inline ? "" : "container-page pt-10"}>
-      <p className="text-sm text-muted">{total} {total === 1 ? "package" : "packages"}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted">{total} {total === 1 ? "package" : "packages"}</p>
+        <nav aria-label="Sort" className="flex gap-3 text-sm">
+          {SORTS.map(([sort, label]) => (
+            <Link key={label} href={pageHref(basePath, { ...query, sort }, 1)} rel="nofollow" scroll={false}
+              aria-current={url.sort === sort ? "true" : undefined} className={url.sort === sort ? "font-bold underline" : "text-muted hover:underline"}>{label}</Link>
+          ))}
+        </nav>
+      </div>
       <div className={grid(inline)}>{items.map((k) => <PackageCard key={k.id} pkg={k} />)}</div>
       <Pagination basePath={basePath} query={query} page={page} total={total} />
     </section>

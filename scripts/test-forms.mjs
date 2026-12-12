@@ -126,8 +126,8 @@ try {
   form = await addDialog("Basic");
   await fillNew(form, "3000", "3500", ["1 hour", "", "20 photos"]);
   check("savePackage: offer > base rejected", /must be less than/i.test(await send(form)) && (await pkgs()).length === 0);
-  await fillNew(form, "1500", "1500", []);
-  check("savePackage: price below ₹1999 rejected", /at least/i.test(await send(form)) && (await pkgs()).length === 0);
+  await fillNew(form, "1498", "1498", []);
+  check("savePackage: price below ₹1499 rejected", /at least/i.test(await send(form)) && (await pkgs()).length === 0);
   await fillNew(form, "6,999", "4,999", []);
   await form.locator("button[type=submit]").click();
   let [basic] = await poll(async () => (await pkgs()).filter((k) => k.imgs === 1));

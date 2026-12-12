@@ -9,6 +9,9 @@ export type Category = (typeof CATEGORIES)[number];
 export const CATEGORY_LABEL: Record<Category, string> = { new: "New", level_1: "Level 1", level_2: "Level 2", level_3: "Level 3", pro: "Pro" };
 
 // Price filters use offer_price. min inclusive, max exclusive.
+/** Lowest base or offer price of any package (also a DB check, migration 0054). */
+export const MIN_PRICE = 1499;
+
 export const PRICE_RANGES = [
   { id: "0-5000", label: "Under ₹5,000", min: 0, max: 5000 },
   { id: "5000-15000", label: "₹5,000 – ₹15,000", min: 5000, max: 15000 },

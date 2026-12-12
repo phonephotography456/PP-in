@@ -63,3 +63,6 @@ next-env.d.ts
 supabase/snippets/
 # Added by code-review-graph
 .code-review-graph/
+
+# editor settings (may hold tokens)
+.vscode/

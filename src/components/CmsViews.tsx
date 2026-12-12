@@ -51,6 +51,7 @@ const landingValues = (lp: LandingPage): Values | undefined =>
 export function LandingPageView({ lp, path, searchParams }: { lp: LandingPage; path: string; searchParams: SP }) {
   const values = landingValues(lp);
   const content = sanitizeDoc(lp.content);
+  const budget = lp.budget ? { label: lp.budget, min: lp.filters?.minPrice, max: lp.filters?.maxPrice } : null;
   return (
     <>
       <section className="relative">
@@ -64,8 +65,8 @@ export function LandingPageView({ lp, path, searchParams }: { lp: LandingPage; p
       </section>
 
       <section className="container-page relative z-10 -mt-8 px-4 sm:px-10">
-        <Suspense fallback={<FiltersFallback action={path} defaults={values} budget={lp.budget} />}>
-          <FiltersBar action={path} searchParams={searchParams} defaults={values} budget={lp.budget} />
+        <Suspense fallback={<FiltersFallback action={path} defaults={values} budget={budget} />}>
+          <FiltersBar action={path} searchParams={searchParams} defaults={values} budget={budget} />
         </Suspense>
       </section>
 

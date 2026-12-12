@@ -496,3 +496,23 @@ export const getPhotographerAnalytics = (photographerId: string, period: LeadPer
   });
 
 export type { PhotographerStatus, PackageStatus, ReviewStatus, ImageStatus };
+
+/** Ranking screen: rules, sponsored placements, choices for a new one, and the current top packages. */
+export async function getRanking() {
+  return asAdmin(async (tx) => {
+    const rules = await tx.execute<{ key: string; priority: number; enabled: boolean }>(sql`select key, priority, enabled from ranking_rules order by priority, key`);
+    const placements = await tx.execute<{ id: string; photographer: string; service: string | null; priority: number; starts_at: string; ends_at: string }>(sql`
+      select sp.id, p.business_name as photographer, s.name as service, sp.priority, sp.starts_at, sp.ends_at
+      from sponsored_placements sp join photographers p on p.id = sp.photographer_id left join services s on s.id = sp.service_id
+      order by sp.ends_at desc limit 100`);
+    const people = await tx.execute<{ id: string; name: string }>(sql`select id, business_name as name from photographers where status = 'approved' order by business_name`);
+    const serviceList = await tx.execute<{ id: string; name: string }>(sql`select id, name from services where status = 'active' order by sort_order, name`);
+    const top = await tx.execute<{ position: number; photographer: string; service: string; level: string; category: string; rating: string; price: string }>(sql`
+      select r.position, p.business_name as photographer, s.name as service, k.level, public.effective_photographer_category(p.category, p.new_until) as category,
+        (select round(value, 2) from package_rank_signals g where g.package_id = k.id and g.key = 'rating') as rating, k.offer_price as price
+      from package_rank r join packages k on k.id = r.package_id join photographers p on p.id = k.photographer_id join services s on s.id = k.service_id
+      where k.status = 'published' and p.status = 'approved' and s.status = 'active'
+      order by r.position limit 20`);
+    return { rules: [...rules], placements: [...placements], people: [...people], services: [...serviceList], top: [...top] };
+  });
+}

@@ -46,14 +46,14 @@ export async function listingMetadata(params: Params, searchParams: SP): Promise
       : service
         ? `Looking for a ${svc} photographer in ${place}? Compare ${plural(total, "approved smartphone photographer")}, their ${svc} packages and portfolios.${from}`
         : `Compare ${plural(total, "approved smartphone photographer")} in ${place}${cov.services.length ? ` for ${andList(cov.services.slice(0, 3).map((x) => x.name.toLowerCase()))}` : ""}.${from} View portfolios and contact them directly.`,
-    index: total > 0 && pageInRange(page, total, PAGE_SIZE),
+    index: cov.photographers > 0 && pageInRange(page, total, PAGE_SIZE),
   });
 }
 
 /** Factual intro built only from live listings: counts, cities, services and the lowest package price. */
 function intro(place: string, cov: Coverage, service: { name: string } | null, inCity: boolean) {
   if (!cov.photographers) {
-    return `No smartphone photographers ${service ? `with ${service.name.toLowerCase()} packages ` : ""}are listed in ${place} yet. Browse other locations or services.`;
+    return `No ${service ? `${service.name.toLowerCase()} ` : ""}packages are listed in ${place} yet. Browse other locations or services.`;
   }
   const one = cov.photographers === 1;
   const where = !inCity && cov.places.length > 1 ? ` across ${andList(cov.places.map((p) => p.cityName))}` : "";

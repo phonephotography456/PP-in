@@ -22,3 +22,4 @@ export * from "./blog_posts";
 export * from "./landing_pages";
 export * from "./contact_messages";
 export * from "./contact_leads";
+export * from "./ranking";

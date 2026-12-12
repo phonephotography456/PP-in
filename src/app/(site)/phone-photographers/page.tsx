@@ -3,16 +3,16 @@ import { Suspense } from "react";
 import { DefaultResults } from "@/components/DefaultResults";
 import { CardGridSkeleton } from "@/components/Skeletons";
 import { NO_PARAMS, PhotographerResults, readFilters } from "@/components/Listing";
-import { PAGE_SIZE, countPhotographers } from "@/lib/public";
+import { PAGE_SIZE, countPhotographers, getCoverage } from "@/lib/public";
 import { pageInRange, pageMetadata, pagePath, withPage } from "@/lib/seo";
 
 export async function generateMetadata({ searchParams }: PageProps<"/phone-photographers">): Promise<Metadata> {
-  const [{ page }, total] = await Promise.all([readFilters(searchParams), countPhotographers()]);
+  const [{ page }, total, cov] = await Promise.all([readFilters(searchParams), countPhotographers(), getCoverage({})]);
   return pageMetadata({
     path: pagePath("/phone-photographers", page),
     title: withPage("Browse smartphone photographers in India", page),
     description: `Browse ${total} approved smartphone ${total === 1 ? "photographer" : "photographers"} across India. Compare packages, view portfolios and contact them directly.`,
-    index: total > 0 && pageInRange(page, total, PAGE_SIZE),
+    index: cov.photographers > 0 && pageInRange(page, total, PAGE_SIZE),
   });
 }
 

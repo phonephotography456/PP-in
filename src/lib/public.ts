@@ -6,13 +6,14 @@ import { CACHE_LIFE, type CacheLifeName } from "@/lib/cache-life";
 import { BLOG_TAG, HOME_TAG, INDEX_TAG, PUBLIC_TAG, blogPostTag, landingTag, locationTags, photographerTag } from "@/lib/cache-tags";
 import {
   blogPosts, cities, homepageBanners, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones, photographers,
-  photographerServices, portfolioImages, portfolioSegments, serviceReviews, services, siteSettings, smartphoneBrands, smartphoneModels, states,
+  photographerServices, packageRank, portfolioImages, portfolioSegments, serviceReviews, services, siteSettings, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { withAnon } from "@/db/with-anon";
 import { DEFAULT_COPYRIGHT, parseSocial } from "@/lib/footer";
 import { LEVELS, PRICE_RANGES, youtubeId, type Category, type Level } from "@/lib/format";
 import { effectiveCategory } from "@/lib/category";
 import { findBlogPost, findLandingPage, publishedBlog, publishedLanding } from "@/lib/cms";
+import { photographerPosition, pickPackageIds, rankPosition } from "@/lib/ranking";
 import { findListing, findLocation, findService, type Tx } from "@/lib/resolve";
 
 /**
@@ -46,9 +47,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const num = (v: string | null) => Number(v ?? 0);
 
 // ---------- Master data (small, cached a few minutes) ----------
-/** Only locations with at least one approved photographer are shown to visitors (filters, homepage, /locations). */
-const stateHasPhotographers = sql`exists (select 1 from ${photographers} p where p.state_id = ${states.id} and p.status = 'approved')`;
-const cityHasPhotographers = sql`exists (select 1 from ${photographers} p where p.city_id = ${cities.id} and p.status = 'approved')`;
+/** The photographer has something to show: a published package of an active service. */
+const hasOffer = (photographerId: SQL) => sql`exists (select 1 from ${packages} pk join ${services} s on s.id = pk.service_id where pk.photographer_id = ${photographerId} and pk.status = 'published' and s.status = 'active')`;
+/** Only locations with such an approved photographer are shown or linked (filters, homepage, /locations, llms.txt). */
+const stateHasPhotographers = sql`exists (select 1 from ${photographers} p where p.state_id = ${states.id} and p.status = 'approved' and ${hasOffer(sql`p.id`)})`;
+const cityHasPhotographers = sql`exists (select 1 from ${photographers} p where p.city_id = ${cities.id} and p.status = 'approved' and ${hasOffer(sql`p.id`)})`;
 
 export type FilterOptions = Awaited<ReturnType<typeof getFilterOptions>>;
 
@@ -56,7 +59,7 @@ export async function getFilterOptions() {
   "use cache";
   pub("public", INDEX_TAG);
   return withAnon(async (tx) => {
-    const [svc, st, ci, models] = await Promise.all([
+    const [svc, st, ci, models, offerRows] = await Promise.all([
       tx.select({ slug: services.slug, name: services.name, description: services.description, showOnHome: services.showOnHome }).from(services).where(eq(services.status, "active")).orderBy(asc(services.sortOrder), asc(services.name)),
       tx.select({ slug: states.slug, name: states.name }).from(states).where(and(eq(states.isActive, true), stateHasPhotographers)).orderBy(asc(states.sortOrder), asc(states.name)),
       tx.select({ slug: cities.slug, name: cities.name, stateSlug: states.slug }).from(cities).innerJoin(states, eq(states.id, cities.stateId)).where(and(eq(cities.isActive, true), eq(states.isActive, true), cityHasPhotographers)).orderBy(asc(cities.sortOrder), asc(cities.name)),
@@ -66,6 +69,16 @@ export async function getFilterOptions() {
         .innerJoin(smartphoneBrands, eq(smartphoneBrands.id, smartphoneModels.brandId))
         .where(and(eq(smartphoneModels.status, "active"), eq(smartphoneBrands.status, "active")))
         .orderBy(asc(smartphoneBrands.sortOrder), asc(smartphoneBrands.name), asc(smartphoneModels.sortOrder), asc(smartphoneModels.name)),
+      // What search can actually return (same rules as packageWhere): the public filters offer only these combinations.
+      tx
+        .selectDistinct({ service: services.slug, state: states.slug, city: cities.slug, level: packages.level, price: packages.offerPrice, model: photographerPhones.modelId })
+        .from(packages)
+        .innerJoin(photographers, eq(photographers.id, packages.photographerId))
+        .innerJoin(services, eq(services.id, packages.serviceId))
+        .innerJoin(cities, eq(cities.id, photographers.cityId))
+        .innerJoin(states, eq(states.id, photographers.stateId))
+        .leftJoin(photographerPhones, eq(photographerPhones.photographerId, photographers.id))
+        .where(packageWhere({})),
     ]);
     const brands: { slug: string; name: string; models: { id: string; name: string }[] }[] = [];
     for (const m of models) {
@@ -73,13 +86,15 @@ export async function getFilterOptions() {
       if (!b) brands.push((b = { slug: m.brandSlug, name: m.brand, models: [] }));
       b.models.push({ id: m.id, name: m.name });
     }
-    return { services: svc, states: st, cities: ci, brands };
+    return { services: svc, states: st, cities: ci, brands, offers: offerRows.map((o) => ({ ...o, price: num(o.price) })) };
   });
 }
 
 // ---------- Package cards (homepage, search, service pages) ----------
 export type Filters = {
   service?: string; state?: string; city?: string; phone?: string; price?: string; level?: string; q?: string;
+  /** "price" = cheapest first; otherwise the recommended order (lib/ranking.ts). */
+  sort?: string;
   /** Exact offer-price bounds (inclusive). Set by CMS landing pages only, never from the URL. */
   minPrice?: number; maxPrice?: number;
 };
@@ -106,6 +121,8 @@ export type PackageCardData = {
   serviceName: string;
   /** Approved reviews of this photographer's service (same scope as the profile's Reviews section); null when none. */
   rating: { average: number; count: number } | null;
+  /** Paid placement: the card must say so. */
+  sponsored?: boolean;
   photographer: PhotographerLite;
 };
 export type PhotographerLite = {
@@ -191,8 +208,9 @@ const toCard = (r: PkgRow): PackageCardData => ({
 
 const searchQuery = (f: Filters, limit: number, page: number) => async (tx: Tx) => {
   const where = packageWhere(f);
-  const [rows, [{ total }]] = await Promise.all([
-    packageFrom(tx).base.where(where).orderBy(asc(packages.offerPrice), desc(packages.createdAt), asc(packages.id)).limit(limit).offset((page - 1) * limit),
+  // Two steps: pick this page's ids (filter + rank), then load card details for those only.
+  const [picked, [{ total }]] = await Promise.all([
+    pickPackageIds(tx, where, f.sort, limit, (page - 1) * limit),
     tx
       .select({ total: count() })
       .from(packages)
@@ -202,7 +220,9 @@ const searchQuery = (f: Filters, limit: number, page: number) => async (tx: Tx) 
       .innerJoin(states, eq(states.id, photographers.stateId))
       .where(where),
   ]);
-  return { items: rows.map(toCard), total };
+  const rows = picked.length ? await packageFrom(tx).base.where(inArray(packages.id, picked.map((x) => x.id))) : [];
+  const cards = new Map(rows.map((r) => [r.id, toCard(r)]));
+  return { items: picked.flatMap((x) => { const card = cards.get(x.id); return card ? [{ ...card, sponsored: x.sponsored }] : []; }), total };
 };
 
 async function searchCached(f: Filters, limit: number, page: number) {
@@ -227,22 +247,23 @@ export async function getServiceShowcase(f: Filters & { service: string }) {
     // The mix needs at most SHOWCASE_SLOTS.length different photographers per level. Rank in SQL: a plain "cheapest N"
     // cut-off lost the dearer levels (premium) once a service had more than N cheaper packages.
     const best = tx
-      .selectDistinctOn([packages.level, packages.photographerId], { id: packages.id, level: packages.level, price: packages.offerPrice, createdAt: packages.createdAt })
+      .selectDistinctOn([packages.level, packages.photographerId], { id: packages.id, level: packages.level, pos: rankPosition.as("pos") })
       .from(packages)
       .innerJoin(photographers, eq(photographers.id, packages.photographerId))
       .innerJoin(services, eq(services.id, packages.serviceId))
       .innerJoin(cities, eq(cities.id, photographers.cityId))
       .innerJoin(states, eq(states.id, photographers.stateId))
+      .leftJoin(packageRank, eq(packageRank.packageId, packages.id))
       .where(packageWhere({ ...f, level: undefined }))
-      .orderBy(packages.level, packages.photographerId, asc(packages.offerPrice), desc(packages.createdAt), asc(packages.id))
+      .orderBy(packages.level, packages.photographerId, asc(rankPosition), asc(packages.offerPrice), asc(packages.id))
       .as("best");
     const ranked = tx
-      .select({ id: best.id, rank: sql<number>`row_number() over (partition by ${best.level} order by ${best.price}, ${best.createdAt} desc, ${best.id})`.as("rank") })
+      .select({ id: best.id, rank: sql<number>`row_number() over (partition by ${best.level} order by ${best.pos}, ${best.id})`.as("rank") })
       .from(best)
       .as("ranked");
     const rows = await packageFrom(tx).base
       .where(inArray(packages.id, tx.select({ id: ranked.id }).from(ranked).where(sql`${ranked.rank} <= ${SHOWCASE_SLOTS.length}`)))
-      .orderBy(asc(packages.offerPrice), desc(packages.createdAt), asc(packages.id));
+      .orderBy(sql`(select position from package_rank where package_id = "packages"."id")`, asc(packages.offerPrice), asc(packages.id));
     const pool = rows.map(toCard);
     const used = new Set<string>();
     const picked: PackageCardData[] = [];
@@ -297,7 +318,7 @@ export async function listPhotographers(f: { state?: string; city?: string; serv
     // Location-filtered pages need an active location; the unfiltered list keeps photographers without one out too.
     const active = and(where, eq(cities.isActive, true), eq(states.isActive, true));
     const [rows, [{ total }]] = await Promise.all([
-      from().where(active).orderBy(desc(photographers.createdAt), asc(photographers.id)).limit(PAGE_SIZE).offset((Math.max(1, page) - 1) * PAGE_SIZE),
+      from().where(active).orderBy(photographerPosition(f.service), desc(photographers.createdAt), asc(photographers.id)).limit(PAGE_SIZE).offset((Math.max(1, page) - 1) * PAGE_SIZE),
       tx.select({ total: count() }).from(photographers).leftJoin(cities, eq(cities.id, photographers.cityId)).leftJoin(states, eq(states.id, photographers.stateId)).where(active),
     ]);
     return { items: await withServices(tx, rows), total };
@@ -324,12 +345,12 @@ export async function getLocationStrip() {
   return withAnon(async (tx) => {
     const [st, ci] = await Promise.all([
       tx.select({ name: states.name, slug: states.slug, imageUrl: states.imageUrl }).from(states)
-        // Admin's choice decides: every active place with an uploaded logo is shown (State & city logos section).
-        .where(and(eq(states.isActive, true), isNotNull(states.imageUrl)))
+        // Active places with an uploaded logo (State & city logos section), and only while their page has packages.
+        .where(and(eq(states.isActive, true), isNotNull(states.imageUrl), stateHasPhotographers))
         .orderBy(asc(states.sortOrder), asc(states.name)),
       tx.select({ name: cities.name, slug: cities.slug, stateSlug: states.slug, imageUrl: cities.imageUrl }).from(cities)
         .innerJoin(states, eq(states.id, cities.stateId))
-        .where(and(eq(cities.isActive, true), eq(states.isActive, true), isNotNull(cities.imageUrl))).orderBy(asc(cities.sortOrder), asc(cities.name)),
+        .where(and(eq(cities.isActive, true), eq(states.isActive, true), isNotNull(cities.imageUrl), cityHasPhotographers)).orderBy(asc(cities.sortOrder), asc(cities.name)),
     ]);
     return [
       ...st.map((s) => ({ key: `s:${s.slug}`, name: s.name, href: `/phone-photographers/${s.slug}`, imageUrl: s.imageUrl! })),
@@ -385,8 +406,8 @@ export async function getStatesWithCounts() {
         slug: states.slug, name: states.name,
         // Same rules as the state page: only active cities that have approved photographers, and photographers in those cities.
         // "states"."id" is written out: drizzle renders ${states.id} unqualified inside a select, which is ambiguous in these subqueries.
-        cities: sql<number>`(select count(*)::int from ${cities} c where c.state_id = "states"."id" and c.is_active and exists (select 1 from ${photographers} p where p.city_id = c.id and p.status = 'approved'))`,
-        photographers: sql<number>`(select count(*)::int from ${photographers} p join ${cities} c on c.id = p.city_id where c.state_id = "states"."id" and c.is_active and p.status = 'approved')`,
+        cities: sql<number>`(select count(*)::int from ${cities} c where c.state_id = "states"."id" and c.is_active and exists (select 1 from ${photographers} p where p.city_id = c.id and p.status = 'approved' and ${hasOffer(sql`p.id`)}))`,
+        photographers: sql<number>`(select count(*)::int from ${photographers} p join ${cities} c on c.id = p.city_id where c.state_id = "states"."id" and c.is_active and p.status = 'approved' and ${hasOffer(sql`p.id`)})`,
       })
       .from(states)
       .where(and(eq(states.isActive, true), stateHasPhotographers))
@@ -402,7 +423,7 @@ export async function getLocations() {
     // Approved photographers per city: one grouped aggregate, inner-joined (so cities without any drop out, which is
     // what the old EXISTS filter did) instead of a counting subquery plus an EXISTS subquery per city.
     const approved = tx.select({ cityId: photographers.cityId, n: sql<number>`count(*)::int`.as("n") }).from(photographers)
-      .where(eq(photographers.status, "approved")).groupBy(photographers.cityId).as("approved_per_city");
+      .where(and(eq(photographers.status, "approved"), hasOffer(sql`"photographers"."id"`))).groupBy(photographers.cityId).as("approved_per_city");
     const rows = await tx
       .select({ state: states.name, stateSlug: states.slug, city: cities.name, citySlug: cities.slug, photographers: approved.n })
       .from(cities)

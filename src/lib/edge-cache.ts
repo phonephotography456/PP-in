@@ -34,7 +34,7 @@ export const EDGE_TTL: Record<EdgeCategory, number> = {
 export const NON_HTML_REQUEST_HEADERS = ["rsc", "next-router-state-tree", "next-router-prefetch", "next-router-segment-prefetch", "next-action", "authorization"] as const;
 
 /** Query keys of Next's RSC fetches and of every search / filter / pagination control (see readFilters in components/Listing.tsx). */
-export const BYPASS_QUERY = ["_rsc", "q", "page", "state", "city", "service", "phone", "price", "level"] as const;
+export const BYPASS_QUERY = ["_rsc", "q", "page", "state", "city", "service", "phone", "price", "level", "sort"] as const;
 
 /** `:state` must not match the literal "p" (profile pages live at /phone-photographers/p/<slug>). */
 const STATE = ":state((?!p(?:/|$))[^/]+)";

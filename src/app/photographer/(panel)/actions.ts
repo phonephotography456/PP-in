@@ -10,7 +10,7 @@ import {
 } from "@/db/schema";
 import { db } from "@/db";
 import { approvePhotographer, dbMessage } from "@/lib/admin";
-import { LEVEL_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
+import { MIN_PRICE, LEVEL_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isUuid } from "@/lib/admin-data";
 import { requirePhotographer, asPhotographer, actingTarget, ACTING_COOKIE, completion, LEVELS, MAX_SMARTPHONES, PORTFOLIO_VIDEO_FIELDS, setupPath, type PanelTx } from "@/lib/photographer";
 import { Invalidation } from "@/lib/cache-tags";
@@ -71,7 +71,10 @@ async function run(work: (tx: PanelTx, me: { id: string; status: string }) => Pr
     if ((e as { digest?: string }).digest?.startsWith("NEXT_REDIRECT")) throw e;
     const code = (e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code;
     if (code === "23505") return { error: "That already exists." };
-    return { error: dbMessage(e) };
+    const error = dbMessage(e);
+    // Unique-number trigger (migration 0053): show the message under the box it is about.
+    const number = /^This (phone|WhatsApp) number is already used/.exec(error)?.[1];
+    return { error, field: number?.toLowerCase() };
   }
 }
 
@@ -321,7 +324,6 @@ export async function removeService(_: Result, fd: FormData) {
 }
 
 // ---------- Packages ----------
-const MIN_PRICE = 1999; // also enforced by DB checks on packages
 const parseMoney = (fd: FormData, name: string, label: string) => {
   const n = Number(str(fd.get(name), 12).replace(/,/g, ""));
   return Number.isFinite(n) && n >= MIN_PRICE && n < 100_000_000 ? Math.round(n * 100) / 100 : reject(`Enter ${label} of at least ₹${MIN_PRICE}.`, name);
