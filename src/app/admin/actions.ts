@@ -9,6 +9,7 @@ import {
   photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages, services, siteSettings, smartphoneBrands, teamMembers, smartphoneModels, states, photographerCategoryLimits, rankingRules, sponsoredPlacements,
 } from "@/db/schema";
 import { approvePhotographer, asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
+import { searchPhotographers } from "@/lib/admin-data";
 import { IMAGE_STATUSES, PACKAGE_STATUSES, PHOTOGRAPHER_STATUSES, isUuid, oneOf } from "@/lib/admin-data";
 import { MIN_PRICE, CATEGORIES, CATEGORY_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isHomeSectionKey } from "@/lib/home-sections";
@@ -854,6 +855,11 @@ export async function deleteLandingPage(_: Result, fd: FormData) {
     stale.push(...(await unused(tx, cmsImages(rows[0].img, rows[0].content))));
     return "Landing page deleted.";
   });
+}
+
+/** Options for the photographer pickers (searchPhotographers checks the admin itself). */
+export async function findPhotographers(q: string, approvedOnly: boolean) {
+  return searchPhotographers(String(q), approvedOnly === true);
 }
 
 export async function logout() {

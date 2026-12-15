@@ -1,5 +1,6 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -12,6 +13,7 @@ import { db } from "@/db";
 import { approvePhotographer, dbMessage } from "@/lib/admin";
 import { MIN_PRICE, LEVEL_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isUuid } from "@/lib/admin-data";
+import { log } from "@/lib/log";
 import { requirePhotographer, asPhotographer, actingTarget, ACTING_COOKIE, completion, LEVELS, MAX_SMARTPHONES, PORTFOLIO_VIDEO_FIELDS, setupPath, type PanelTx } from "@/lib/photographer";
 import { Invalidation } from "@/lib/cache-tags";
 import { flush, footprintOf } from "@/lib/invalidate";
@@ -355,6 +357,32 @@ const triState = (v: FormDataEntryValue | null) => (v === "yes" ? true : v === "
 export async function savePackage(_: Result, fd: FormData) {
   const copied: string[] = []; // R2 keys written for a copy; removed again if the work fails before it finishes
   let finished = false;
+  // A copy's banner files are duplicated before the write transaction, which would otherwise stay open (holding a pooled
+  // connection and row locks) for as long as storage takes. The new package's id is chosen here for the file keys.
+  const newId = randomUUID();
+  const staged = new Map<string, string>(); // source image URL -> new key
+  const source = fd.get("copyFrom");
+  if (!fd.get("id") && isUuid(source) && r2Configured()) {
+    const found = await asPhotographer(async (tx, me) => ({
+      me: me.id,
+      urls: (await tx.select({ url: packageImages.imageUrl }).from(packageImages).innerJoin(packages, eq(packages.id, packageImages.packageId))
+        .where(and(eq(packages.id, source), eq(packages.photographerId, me.id), eq(packages.status, "published")))).map((r) => r.url),
+    }), true);
+    try {
+      for (const url of found.urls) {
+        const from = keyFromUrl(url);
+        if (!from || from.split("/")[1] !== found.me) return { error: "The banner image could not be copied. Use Add package instead." };
+        const to = objectKey("packages", found.me, newId);
+        copied.push(to); // before the copy: a half-finished one is removed too
+        await copyKey(from, to);
+        staged.set(url, to);
+      }
+    } catch (e) {
+      await Promise.all(copied.map((k) => deleteKey(k).catch(() => {})));
+      log.error("banner copy failed", e);
+      return { error: "The banner image could not be copied. Try again." };
+    }
+  }
   const r = await run(async (tx, me) => {
     const level = fd.get("level");
     if (!LEVELS.includes(level as (typeof LEVELS)[number])) reject("Invalid package level.");
@@ -400,17 +428,14 @@ export async function savePackage(_: Result, fd: FormData) {
       if (!srcImages.length) reject("The package you copied has no banner image. Use Add package instead.");
       if (!r2Configured()) reject("Image storage is not configured.");
     }
-    const [created] = await tx.insert(packages).values({ ...values, price: values.offerPrice, photographerId: me.id, serviceId, level: level as (typeof LEVELS)[number], status: "draft" }).returning({ id: packages.id });
+    const [created] = await tx.insert(packages).values({ ...values, ...(copyFrom ? { id: newId } : {}), price: values.offerPrice, photographerId: me.id, serviceId, level: level as (typeof LEVELS)[number], status: "draft" }).returning({ id: packages.id });
     // First package of a service opens that service's portfolio (slug = service slug, as the public page expects).
     await tx.insert(portfolioSegments).values({ photographerId: me.id, name: svc.name, slug: svc.slug }).onConflictDoNothing();
     if (!copyFrom) return { ok: "Package created as a draft.", id: created.id };
 
     for (const img of srcImages) {
-      const from = keyFromUrl(img.imageUrl);
-      if (!from || from.split("/")[1] !== me.id) reject("The banner image could not be copied. Use Add package instead.");
-      const to = objectKey("packages", me.id, created.id);
-      copied.push(to); // before the copy: a half-finished one is removed too
-      await copyKey(from!, to);
+      // Staged above; missing only if the banner was replaced in between.
+      const to = staged.get(img.imageUrl) ?? reject("The banner of the copied package just changed. Try again.");
       await tx.insert(packageImages).values({ packageId: created.id, imageUrl: publicUrl(to), altText: img.altText, sortOrder: img.sortOrder });
     }
     // The banner is in place (the DB requires one), so the copy goes to admin review right away, or live when an admin made it.

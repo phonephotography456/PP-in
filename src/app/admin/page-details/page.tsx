@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { AdminForm } from "@/components/AdminForm";
 import { Field, PageTitle } from "@/components/PanelUI";
-import { getBlogList, getLandingList, getPageDetails } from "@/lib/admin-data";
+import { Pager } from "@/components/Pager";
+import { getBlogList, getLandingList, getPageDetails, pageOf } from "@/lib/admin-data";
 import { EDITABLE_PAGES, type PageEdits } from "@/lib/page-seo";
 import { savePageDetails } from "../actions";
 
@@ -49,8 +50,11 @@ function LinkList({ title, items }: { title: string; items: { key: string; label
   );
 }
 
-export default async function PageDetailsAdmin() {
-  const [{ edits, serviceList }, posts, landing] = await Promise.all([getPageDetails(), getBlogList(), getLandingList()]);
+export default async function PageDetailsAdmin({ searchParams }: PageProps<"/admin/page-details">) {
+  const sp = await searchParams;
+  const bp = pageOf(sp.bpage);
+  const lp = pageOf(sp.lpage);
+  const [{ edits, serviceList }, { rows: posts, hasNext: morePosts }, { rows: landing, hasNext: moreLanding }] = await Promise.all([getPageDetails(), getBlogList(bp), getLandingList(lp)]);
   return (
     <>
       <PageTitle title="Page Details" sub="H1 heading, title and meta description of the public pages." />
@@ -64,7 +68,9 @@ export default async function PageDetailsAdmin() {
         </ul>
       </section>
       <LinkList title="Blog posts" items={posts.map((p) => ({ key: p.id, label: p.title, path: `/blog/${p.slug}`, href: `/admin/blog/${p.id}` }))} />
+      <Pager path="/admin/page-details" sp={sp} page={bp} hasNext={morePosts} param="bpage" />
       <LinkList title="Landing pages" items={landing.map((p) => ({ key: p.id, label: p.name, path: `/${p.slug}`, href: `/admin/landing-pages/${p.id}` }))} />
+      <Pager path="/admin/page-details" sp={sp} page={lp} hasNext={moreLanding} param="lpage" />
       <LinkList title="State and city pages" items={[{ key: "locations", label: "State and city headings (title and description are automatic)", path: "/phone-photographers/…", href: "/admin/locations" }]} />
     </>
   );

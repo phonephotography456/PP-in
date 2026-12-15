@@ -35,7 +35,8 @@ try {
     const uB = await user("rls-b@test.invalid", "photographer");
     const [svc] = await tx`insert into services (name, slug) values ('RLS Svc', 'rls-svc-zz') returning id`;
     const [off] = await tx`insert into services (name, slug, status) values ('RLS Off', 'rls-off-zz', 'inactive') returning id`;
-    const ph = async (u, slug, status) => (await tx`insert into photographers (user_id, business_name, slug, status, email, phone) values (${u}, ${slug}, ${slug}, ${status}, ${slug + "@test.invalid"}, '+910000000000') returning id`)[0].id;
+    let phones = 0;
+    const ph = async (u, slug, status) => (await tx`insert into photographers (user_id, business_name, slug, status, email, phone) values (${u}, ${slug}, ${slug}, ${status}, ${slug + "@test.invalid"}, ${"+91" + String(++phones).padStart(10, "0")}) returning id`)[0].id;
     const A = await ph(uA, "rls-a-zz", "approved");
     const B = await ph(uB, "rls-b-zz", "approved");
     const uP = await user("rls-p@test.invalid", "photographer");
@@ -131,10 +132,10 @@ try {
 
     // ---- customer ----
     await as(cust);
-    await denied("customer: insert approved review", () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${cust}, ${A}, ${svc.id}, ${aPub}, 5, 'approved')`);
+    await denied("customer: insert pending review (0049: publishes straight away)", () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${cust}, ${A}, ${svc.id}, ${aPub}, 5, 'pending')`);
     await denied("customer: insert review as someone else", () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${uA}, ${A}, ${svc.id}, ${aPub}, 5, 'pending')`);
     await denied("customer: review a draft package", () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${cust}, ${A}, ${svc.id}, ${aDraft}, 5, 'pending')`);
-    await allowed("customer: insert own pending review", () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${cust}, ${A}, ${svc.id}, ${aPub}, 5, 'pending')`);
+    await allowed("customer: insert own approved review", () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status) values (${cust}, ${A}, ${svc.id}, ${aPub}, 5, 'approved')`);
     await denied("customer: approve own review", () => tx`update service_reviews set status = 'approved' where reviewer_user_id = ${cust}`);
     await denied("customer: delete own review", () => tx`delete from service_reviews where reviewer_user_id = ${cust}`);
     await denied("customer: create photographer profile", () => tx`insert into photographers (user_id, business_name, slug, status) values (${cust}, 'x', 'rls-cust-zz', 'approved')`);
@@ -192,7 +193,27 @@ try {
     await denied("photographer: update landing page", () => tx`update landing_pages set name = 'pwn' where id = ${lpPub.id}`);
     await denied("photographer: delete blog post", () => tx`delete from blog_posts where id = ${blogPub.id}`);
 
+    // ---- owner reads / writes of own rows, and nobody else's unpublished rows (0056 policies) ----
+    await as(uA);
+    check("owner: own draft + inactive packages readable", (await tx`select 1 from packages where id in (${aDraft}, ${aInactive})`).length === 2);
+    check("owner: own pending portfolio image readable", (await tx`select 1 from portfolio_images where id = ${imgA.id}`).length === 1);
+    check("owner: own package images readable", (await tx`select 1 from package_images where package_id = ${aDraft}`).length === 1);
+    await allowed("owner: edit own draft package", () => tx`update packages set inclusions = 'y' where id = ${aDraft}`);
+    await allowed("owner: add portfolio image to own segment", () => tx`insert into portfolio_images (segment_id, image_url, status) values (${segA.id}, 'https://x.invalid/own.webp', 'pending_review')`);
+    await as(uB);
+    check("other photographer: A's draft package hidden", (await tx`select 1 from packages where id = ${aDraft}`).length === 0);
+    check("other photographer: A's pending image and draft package image hidden", (await tx`select 1 from portfolio_images where id = ${imgA.id} union all select 1 from package_images where package_id = ${aDraft}`).length === 0);
+    // Category service limit (0050) still applies to visitors when one is set.
+    await tx`reset role`;
+    await tx`update photographer_category_limits set max_services = 1`;
+    await as(null);
+    check("anon: service limit hides packages beyond it", (await tx`select distinct service_id from packages where photographer_id = ${A}`).length === 1);
+    check("anon: service limit hides services beyond it", (await tx`select 1 from photographer_services where photographer_id = ${A}`).length === 1);
+    await tx`reset role`;
+    await tx`update photographer_category_limits set max_services = null`;
+
     await as(uP);
+    check("pending photographer: own profile readable", (await tx`select 1 from photographers where id = ${P}`).length === 1);
     await denied("pending photographer: approve self", () => tx`update photographers set status = 'approved' where id = ${P}`);
 
     // ---- admin ----
@@ -214,6 +235,101 @@ try {
     await as(null);
     check("anon: approved review of B still public", (await tx`select 1 from service_reviews where id = ${revApprovedB.id}`).length === 1);
     check("anon: approved photographers still public", (await tx`select 1 from photographers where id in (${A}, ${B})`).length === 2);
+
+    // ---- locked (rejected / inactive) photographers, and a photographer account without a profile ----
+    await tx`reset role`;
+    const uRej = await user("rls-rej@test.invalid", "photographer");
+    const uOff = await user("rls-off@test.invalid", "photographer");
+    const uNone = await user("rls-none@test.invalid", "photographer");
+    const REJ = await ph(uRej, "rls-rej-zz", "rejected");
+    const OFF = await ph(uOff, "rls-inactive-zz", "inactive");
+    const [model] = await tx`select id from smartphone_models where status = 'active' limit 1`;
+    for (const [label, uid, id] of [["rejected", uRej, REJ], ["inactive", uOff, OFF]]) {
+      await as(uid);
+      check(`${label}: own profile readable`, (await tx`select 1 from photographers where id = ${id}`).length === 1);
+      await denied(`${label}: cannot reactivate self`, () => tx`update photographers set status = 'approved' where id = ${id}`);
+      await denied(`${label}: cannot add a service`, () => tx`insert into photographer_services (photographer_id, service_id) values (${id}, ${svc.id})`);
+      await denied(`${label}: cannot add a phone`, () => tx`insert into photographer_phones (photographer_id, model_id) values (${id}, ${model.id})`);
+      await denied(`${label}: cannot add a portfolio segment`, () => tx`insert into portfolio_segments (photographer_id, name, slug) values (${id}, 'x', 'x')`);
+      check(`${label}: sees no unpublished rows of others`, (await tx`select 1 from packages where id = ${aDraft}`).length === 0);
+      await as(null);
+      check(`anon: ${label} photographer hidden`, (await tx`select 1 from photographers where id = ${id}`).length === 0);
+    }
+    await as(uNone);
+    check("no profile: no unpublished rows visible", (await tx`select 1 from packages where id = ${aDraft} union all select 1 from portfolio_images where id = ${imgA.id}`).length === 0);
+    await denied("no profile: add package for another", () => tx`insert into packages (photographer_id, service_id, level, name, price, base_price, offer_price) values (${B}, ${svc.id}, 'premium', 'x', 2500, 3000, 2500)`);
+    await denied("no profile: add segment for another", () => tx`insert into portfolio_segments (photographer_id, name, slug) values (${A}, 'x', 'x2')`);
+    await denied("no profile: my reviews page is empty", () => tx`select * from my_photographer_reviews_page(10, 0)`);
+
+    // ---- another photographer's child rows ----
+    await as(uB);
+    await denied("cross: add phone to A", () => tx`insert into photographer_phones (photographer_id, model_id) values (${A}, ${model.id})`);
+    await denied("cross: add segment to A", () => tx`insert into portfolio_segments (photographer_id, name, slug) values (${A}, 'x', 'x3')`);
+    await denied("cross: add service to A", () => tx`insert into photographer_services (photographer_id, service_id) values (${A}, ${off.id})`);
+    await denied("cross: delete A's portfolio image", () => tx`delete from portfolio_images where id = ${imgA.id}`);
+    await denied("cross: delete A's portfolio segment", () => tx`delete from portfolio_segments where id = ${segA.id}`);
+    await denied("cross: delete A's package image", () => tx`delete from package_images where package_id = ${aDraft}`);
+    await denied("cross: delete A's service", () => tx`delete from photographer_services where photographer_id = ${A}`);
+    await denied("cross: edit A's package image", () => tx`update package_images set image_url = 'https://x.invalid/pwn' where package_id = ${aDraft}`);
+
+    // ---- owner deletes clean up their child rows ----
+    await as(uA);
+    await allowed("owner: delete own draft package", () => tx`delete from packages where id = ${aDraft}`);
+    await tx`reset role`;
+    check("owner delete: package images removed with it", (await tx`select 1 from package_images where package_id = ${aDraft}`).length === 0);
+    await as(uB);
+    await tx`reset role`;
+    const [bImgs] = await tx`select count(*)::int n from packages where photographer_id = ${B}`;
+    check("fixture: B still has its package", bImgs.n === 1);
+
+    // ---- contact leads / messages, site settings, team, sponsored, ranking, category limits ----
+    await tx`insert into contact_leads (photographer_id, channel, dedup_key) values (${A}, 'call', ${"a".repeat(64)})`;
+    await tx`insert into site_settings (key, value) values ('rls-zz', 'v')`;
+    await tx`insert into team_members (name, role, is_active) values ('RLS on', 'editor', true), ('RLS off', 'editor', false)`;
+    await tx`insert into sponsored_placements (photographer_id, starts_at, ends_at) values (${A}, now() - interval '1 day', now() + interval '1 day'), (${B}, now() + interval '2 day', now() + interval '3 day')`;
+    await as(null);
+    await denied("anon: read contact leads", () => tx`select 1 from contact_leads`);
+    await denied("anon: insert contact lead", () => tx`insert into contact_leads (photographer_id, channel, dedup_key) values (${A}, 'call', ${"b".repeat(64)})`);
+    check("anon: may send a contact message", !(await attempt(() => tx`insert into contact_messages (name, email, subject, message) values ('n', 'n@test.invalid', 's', 'm')`)).err);
+    await denied("anon: send a message already marked read", () => tx`insert into contact_messages (name, email, subject, message, is_read) values ('n', 'n@test.invalid', 's', 'm', true)`);
+    await denied("anon: read contact messages", () => tx`select 1 from contact_messages`);
+    check("anon: site settings readable", (await tx`select 1 from site_settings where key = 'rls-zz'`).length === 1);
+    check("anon: only active team members", (await tx`select 1 from team_members where name like 'RLS %'`).length === 1);
+    check("anon: only running sponsored placements", (await tx`select 1 from sponsored_placements where photographer_id in (${A}, ${B})`).length === 1);
+    await denied("anon: read ranking rules", () => tx`select 1 from ranking_rules`);
+    await denied("anon: write package rank", () => tx`update package_rank set position = 1`);
+    await denied("anon: run the rank job", () => tx`select process_package_rank()`, /permission denied/);
+    await denied("anon: read the rank queue", () => tx`select 1 from app_private.rank_queue`, /permission denied/);
+    await denied("anon: my reviews page", () => tx`select * from my_photographer_reviews_page(10, 0)`, /permission denied/);
+    for (const [who, uid] of [["customer", cust], ["photographer", uA]]) {
+      await as(uid);
+      await denied(`${who}: read contact leads`, () => tx`select 1 from contact_leads`);
+      await denied(`${who}: read contact messages`, () => tx`select 1 from contact_messages`);
+      await denied(`${who}: edit contact message`, () => tx`update contact_messages set is_read = true`);
+      await denied(`${who}: edit site settings`, () => tx`update site_settings set value = 'pwn' where key = 'rls-zz'`);
+      await denied(`${who}: add site setting`, () => tx`insert into site_settings (key, value) values ('rls-pwn', 'x')`);
+      await denied(`${who}: add team member`, () => tx`insert into team_members (name, role) values ('pwn', 'editor')`);
+      await denied(`${who}: delete team member`, () => tx`delete from team_members where name like 'RLS %'`);
+      await denied(`${who}: add sponsored placement`, () => tx`insert into sponsored_placements (photographer_id, starts_at, ends_at) values (${A}, now(), now() + interval '1 day')`);
+      await denied(`${who}: delete sponsored placement`, () => tx`delete from sponsored_placements`);
+      await denied(`${who}: edit ranking rules`, () => tx`update ranking_rules set priority = 9`);
+      await denied(`${who}: write package rank`, () => tx`update package_rank set position = 1`);
+      await denied(`${who}: edit category limits`, () => tx`update photographer_category_limits set max_services = 1`);
+      await denied(`${who}: run the rank job`, () => tx`select process_package_rank()`, /permission denied/);
+    }
+    await as(cust);
+    await denied("customer: change own review's rating", () => tx`update service_reviews set rating = 5 where reviewer_user_id = ${cust}`);
+    await denied("customer: my photographer reviews page", () => tx`select * from my_photographer_reviews_page(10, 0)`, /Not authorized/);
+    await as(uB);
+    check("photographer: reviews page lists own approved reviews only", (await tx`select id from my_photographer_reviews_page(100, 0)`).length === (await tx`select id from my_photographer_reviews()`).length);
+    check("photographer: reviews page honours limit and offset", (await tx`select id from my_photographer_reviews_page(1, 0)`).length === 1 && (await tx`select id from my_photographer_reviews_page(10, 1000)`).length === 0);
+    await as(admin);
+    check("admin: reads contact leads and messages", (await tx`select 1 from contact_leads where photographer_id = ${A}`).length === 1 && (await tx`select 1 from contact_messages`).length > 0);
+    await allowed("admin: edit site settings", () => tx`update site_settings set value = 'x' where key = 'rls-zz'`);
+    await allowed("admin: edit team", () => tx`update team_members set name = 'RLS on 2' where name = 'RLS on'`);
+    await allowed("admin: edit ranking rules", () => tx`update ranking_rules set priority = priority`);
+    await allowed("admin: edit category limits", () => tx`update photographer_category_limits set max_services = max_services`);
+    check("admin: sees every sponsored placement", (await tx`select 1 from sponsored_placements where photographer_id in (${A}, ${B})`).length === 2);
     throw new Rollback();
   });
 } catch (e) {

@@ -11,11 +11,13 @@
  *   home                 homepage-only content: banner, sections, featured, location strip, service showcase
  *   blog / blog:<slug>   blog list / one article
  *   landing:<slug>       one CMS landing page
+ *   sitemap              sitemap.xml (also carries index and blog, so photographer and article changes reach it)
  */
 export const PUBLIC_TAG = "public";
 export const INDEX_TAG = "index";
 export const HOME_TAG = "home";
 export const BLOG_TAG = "blog";
+export const SITEMAP_TAG = "sitemap";
 export const photographerTag = (slug: string) => `photographer:${slug}`;
 export const stateTag = (slug: string) => `state:${slug}`;
 export const cityTag = (slug: string) => `city:${slug}`;
@@ -47,7 +49,7 @@ export function photographerPlan(f: PhotographerFootprint) {
 }
 
 export const blogPlan = (slugs: string[]) => ({ tags: [BLOG_TAG, ...slugs.map(blogPostTag)], paths: slugs.map((s) => `/blog/${s}`) });
-export const landingPlan = (slugs: string[]) => ({ tags: slugs.map(landingTag), paths: slugs.map((s) => `/${s}`) });
+export const landingPlan = (slugs: string[]) => ({ tags: [...slugs.map(landingTag), SITEMAP_TAG], paths: slugs.map((s) => `/${s}`) });
 export const homePlan = () => ({ tags: [HOME_TAG], paths: ["/"] });
 
 /**

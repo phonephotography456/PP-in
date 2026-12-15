@@ -3,6 +3,7 @@ import { PackageCard } from "./PackageCard";
 import { PhotographerCard } from "./PhotographerCard";
 import { PAGE_SIZE, listPhotographers, searchPackages, type Filters } from "@/lib/public";
 import { isFiltered } from "@/lib/seo";
+import { pageWindow } from "@/lib/page-window";
 
 export type SP = Promise<Record<string, string | string[] | undefined>>;
 /** No URL filters: lets a Suspense fallback render the default (unfiltered) results from the cache, ahead of the request-time render. */
@@ -47,9 +48,10 @@ export function Pagination({ basePath, query, page, total }: { basePath: string;
   return (
     <nav aria-label="Pagination" className="mt-8 flex flex-wrap items-center justify-center gap-2">
       {page > 1 && <Link href={pageHref(basePath, query, page - 1)} className={cls(false)}>Previous</Link>}
-      {Array.from({ length: pages }, (_, i) => i + 1).map((n) => (
-        <Link key={n} href={pageHref(basePath, query, n)} aria-current={n === page ? "page" : undefined} className={cls(n === page)}>{n}</Link>
-      ))}
+      {pageWindow(page, pages).map((n, i) => n === null
+        ? <span key={`gap${i}`} aria-hidden className="px-1 text-muted">…</span>
+        : <Link key={n} href={pageHref(basePath, query, n)} aria-label={`Page ${n}`} aria-current={n === page ? "page" : undefined} className={cls(n === page)}>{n}</Link>
+      )}
       {page < pages && <Link href={pageHref(basePath, query, page + 1)} className={cls(false)}>Next</Link>}
     </nav>
   );

@@ -5,6 +5,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { getHomepage } from "@/lib/admin-data";
 import { HOME_SECTIONS } from "@/lib/home-sections";
 import { SocialLinksField } from "@/components/SocialLinksField";
+import { PhotographerPicker } from "@/components/PhotographerPicker";
 import { LocationLogoPicker } from "@/components/LocationLogoPicker";
 import { addFeatured, deleteBanner, deleteFeatured, moveFeatured, saveBanner, saveBranding, saveFooter, setFeaturedActive, setSectionActive, setServiceOnHome } from "../actions";
 
@@ -27,8 +28,7 @@ function BannerForm({ b }: { b?: Banner }) {
 }
 
 export default async function HomepageAdmin() {
-  const { banners, featured, options, sections, serviceList, locations, branding } = await getHomepage();
-  const available = options.filter((o) => !featured.some((f) => f.photographerId === o.id));
+  const { banners, featured, sections, serviceList, locations, branding } = await getHomepage();
   return (
     <>
       <PageTitle title="Homepage Management" />
@@ -135,10 +135,7 @@ export default async function HomepageAdmin() {
             ))}
           </ul>
           <AdminForm action={addFeatured} submit="Add photographer" className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-start" submitClass="btn-outline">
-            <select name="photographerId" required defaultValue="" className="input sm:max-w-xs" aria-label="Photographer to feature">
-              <option value="" disabled>Select approved photographer</option>
-              {available.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-            </select>
+            <div className="sm:max-w-xs"><PhotographerPicker name="photographerId" approvedOnly required any="Select approved photographer" /></div>
           </AdminForm>
         </section>
       </div>

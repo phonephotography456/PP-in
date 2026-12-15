@@ -39,13 +39,13 @@ try {
       await tx.unsafe(`set local role ${uid ? "authenticated" : "anon"}`);
     };
     const reset = () => tx`reset role`;
-    const ins = (uid, f, status = "pending") => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, title, review_text, status)
+    const ins = (uid, f, status = "approved") => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, title, review_text, status)
       values (${uid}, ${f.ph ?? ph.id}, ${f.svc ?? svc.id}, ${f.pk === undefined ? pk.id : f.pk}, ${f.rating}, ${f.title ?? null}, ${f.text ?? null}, ${status}) returning id, status, reviewer_name`;
 
-    // --- customer submission, optional fields, pending default ---
+    // --- customer submission (published straight away since 0049), optional fields ---
     await as(cust.id);
     const [r1] = await ins(cust.id, { rating: 5, title: "Great", text: "Loved it" });
-    check("customer submits review -> pending", r1.status === "pending");
+    check("customer submits review -> live at once", r1.status === "approved");
     check("reviewer_name snapshot filled", !!r1.reviewer_name);
     check("duplicate live review rejected (23505)", (await throws(tx, () => ins(cust.id, { rating: 4 })))?.code === "23505");
     await reset(); await as(cust2.id);
@@ -62,7 +62,8 @@ try {
     check("text over 2000 chars rejected", !!(await throws(tx, () => ins(cust.id, { rating: 5, svc: svc2.id, text: "x".repeat(2001) }))));
 
     // --- permission tampering ---
-    check("customer cannot insert as approved", !!(await throws(tx, () => ins(cust.id, { rating: 5 }, "approved"))));
+    check("customer cannot insert a pending review", !!(await throws(tx, () => ins(cust.id, { rating: 5, svc: svc2.id }, "pending"))));
+    check("customer cannot insert with a reply", !!(await throws(tx, () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, package_id, rating, status, reply_text) values (${cust.id}, ${ph.id}, ${svc.id}, ${pk.id}, 5, 'approved', 'x')`)));
     check("customer cannot insert for another user", !!(await throws(tx, () => ins(cust2.id, { rating: 5 }))));
     check("customer cannot review unpublished service", !!(await throws(tx, () => ins(cust.id, { rating: 5, svc: svc2.id }))));
     check("customer cannot review without a package", !!(await throws(tx, () => ins(cust.id, { rating: 5, pk: null }))));
@@ -72,34 +73,45 @@ try {
     check("customer cannot review non-approved photographer", !!(await throws(tx, () => ins(cust.id, { rating: 5, ph: ph2.id }))));
     check("customer cannot set reviewed_by", !!(await throws(tx, () => tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, rating, reviewed_by) values (${cust.id}, ${ph.id}, ${svc.id}, 5, ${cust.id})`)));
     const up = await tx`update service_reviews set status = 'approved' where id = ${r1.id} returning id`.catch(() => []);
-    check("customer cannot approve own review", up.length === 0);
+    check("customer cannot change own review's status", up.length === 0);
     const up2 = await tx`update service_reviews set status = 'approved' where id = ${r2.id} returning id`.catch(() => []);
-    check("customer cannot approve another's review", up2.length === 0);
+    check("customer cannot change another's review status", up2.length === 0);
     const up3 = await tx`update service_reviews set rating = 1, review_text = 'x' where id = ${r2.id} returning id`.catch(() => []);
     check("customer cannot edit another's review", up3.length === 0);
     const del = await tx`delete from service_reviews where id = ${r2.id} returning id`.catch(() => []);
     check("customer cannot delete another's review", del.length === 0);
     const own = await tx`select id from service_reviews where photographer_id = ${ph.id}`;
-    check("customer sees only own pending reviews", own.length === 1 && own[0].id === r1.id);
+    check("customer reads only own reviews from the table", own.length === 1 && own[0].id === r1.id);
     await reset();
 
     await as(phUser.id);
     check("photographer account cannot submit review", !!(await throws(tx, () => ins(phUser.id, { rating: 5 }))));
     await reset();
 
-    // --- public visibility: pending hidden; anon cannot write ---
+    // --- public visibility: live reviews only; anon cannot write ---
     await as(null);
-    check("anon sees no pending reviews", (await tx`select id from service_reviews where photographer_id = ${ph.id}`).length === 0);
+    check("anon sees the live reviews", (await tx`select id from service_reviews where photographer_id = ${ph.id}`).length === 2);
     check("anon cannot insert", !!(await throws(tx, () => ins(cust.id, { rating: 5 }))));
     check("anon cannot call admin_reviewer_emails", !!(await throws(tx, () => tx`select * from public.admin_reviewer_emails(array[${cust.id}::uuid])`)));
     await reset();
 
-    // --- admin moderation ---
+    // --- photographer reply (0049): own reviews only, through the function ---
+    await as(phUser.id);
+    check("photographer replies to own review", !(await throws(tx, () => tx`select public.reply_to_review(${r1.id}::uuid, 'Thank you')`)));
+    check("photographer cannot reply to an unknown review", !!(await throws(tx, () => tx`select public.reply_to_review(${ph.id}::uuid, 'x')`)));
+    await reset();
+    await as(cust.id);
+    check("customer cannot reply", !!(await throws(tx, () => tx`select public.reply_to_review(${r1.id}::uuid, 'x')`)));
+    await reset();
+    const [replied] = await tx`select rating, review_text, reply_text from service_reviews where id = ${r1.id}`;
+    check("reply stored without touching rating or text", replied.reply_text === "Thank you" && replied.rating === 5 && replied.review_text === "Loved it");
+
+    // --- admin ---
     await as(admin.id);
-    check("admin sees both pending reviews", (await tx`select id from service_reviews where photographer_id = ${ph.id} and status = 'pending'`).length === 2);
+    check("admin sees both reviews", (await tx`select id from service_reviews where photographer_id = ${ph.id} and status = 'approved'`).length === 2);
     check("admin reads reviewer email", (await tx`select * from public.admin_reviewer_emails(array[${cust.id}::uuid])`).length === 1);
     const [a] = await tx`update service_reviews set status = 'approved', reviewed_by = ${admin.id}, reviewed_at = now() where id = ${r1.id} returning status`;
-    check("admin approves", a.status === "approved");
+    check("admin can set approved", a.status === "approved");
     const [b] = await tx`update service_reviews set status = 'rejected', reviewed_by = ${admin.id}, reviewed_at = now() where id = ${r2.id} returning status`;
     check("admin rejects", b.status === "rejected");
     check("admin lists approved + rejected", (await tx`select id from service_reviews where photographer_id = ${ph.id} and status in ('approved','rejected')`).length === 2);
@@ -112,7 +124,7 @@ try {
     // --- public: approved only; aggregate from approved only ---
     await as(null);
     const pub = await tx`select id from service_reviews where photographer_id = ${ph.id} and service_id = ${svc.id}`;
-    check("anon sees only the approved review (not pending/rejected)", pub.length === 1 && pub[0].id === r1.id);
+    check("anon sees only the live review (not the rejected one)", pub.length === 1 && pub[0].id === r1.id);
     await reset();
     await tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, rating, status) values (${cust3.id}, ${ph.id}, ${svc.id}, 2, 'approved')`;
     await tx`insert into service_reviews (reviewer_user_id, photographer_id, service_id, rating, status) values (${admin.id}, ${ph.id}, ${svc.id}, 1, 'pending')`;
@@ -124,7 +136,7 @@ try {
     // --- rejected review does not block a resubmission ---
     await as(cust2.id);
     const [r3] = await ins(cust2.id, { rating: 4 });
-    check("resubmission allowed after rejection", r3.status === "pending");
+    check("resubmission allowed after rejection", r3.status === "approved");
     await reset();
 
     throw new Rollback();

@@ -2,6 +2,7 @@
 import Form from "next/form";
 import { useState, type ChangeEvent } from "react";
 import { LEVELS, PRICE_RANGES } from "@/lib/format";
+import { priceMatches, type Offer } from "@/lib/offers";
 import type { FilterOptions } from "@/lib/public";
 
 export type Values = Partial<Record<"service" | "state" | "city" | "phone" | "price" | "level", string>>;
@@ -14,21 +15,17 @@ export type Budget = { label: string; min?: number; max?: number };
 export function SearchFilters({ action, options, values = {}, vertical = false, fixedService, budget }: { action: string; options: FilterOptions; values?: Values; vertical?: boolean; fixedService?: string; budget?: Budget | null }) {
   const [sel, setSel] = useState({ service: values.service ?? "", state: values.state ?? "", city: values.city ?? "", phone: values.phone ?? "", price: values.price ?? "", level: values.level ?? "" });
   type Key = keyof typeof sel;
-  type Offer = FilterOptions["offers"][number];
   const gi = vertical ? "" : " glass-input"; // glossy controls in the horizontal (hero) variant
 
-  const brandModels = new Map(options.brands.map((b) => [b.slug, new Set(b.models.map((m) => m.id))]));
+  // Offers name services, cities and models by their position in these lists (lib/offers.ts).
+  const models = options.brands.flatMap((b) => b.models.map((m) => ({ id: m.id, brand: b.slug })));
   const matches: Record<Key, (o: Offer, v: string) => boolean> = {
-    service: (o, v) => o.service === v,
-    state: (o, v) => o.state === v,
-    city: (o, v) => o.city === v,
-    level: (o, v) => o.level === v,
-    phone: (o, v) => !!o.model && (v.startsWith("b:") ? !!brandModels.get(v.slice(2))?.has(o.model) : o.model === v),
-    price: (o, v) => {
-      if (v === "lp") return (budget?.min === undefined || o.price >= budget.min) && (budget?.max === undefined || o.price <= budget.max);
-      const r = PRICE_RANGES.find((x) => x.id === v);
-      return !r || (o.price >= r.min && o.price < r.max);
-    },
+    service: (o, v) => options.services[o[0]]?.slug === v,
+    state: (o, v) => options.cities[o[1]]?.stateSlug === v,
+    city: (o, v) => options.cities[o[1]]?.slug === v,
+    level: (o, v) => LEVELS[o[2]] === v,
+    phone: (o, v) => o[4].some((i) => (v.startsWith("b:") ? models[i]?.brand === v.slice(2) : models[i]?.id === v)),
+    price: (o, v) => priceMatches(o[3], v, !!budget),
   };
   const current = { ...sel, service: fixedService ?? sel.service };
   /** Offers left after applying every selection except the skipped ones. */

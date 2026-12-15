@@ -7,21 +7,12 @@ import { getUser, roleOf } from "@/lib/auth";
 import { LEVEL_LABEL } from "@/lib/format";
 import type { PublicReview, ReviewTarget } from "@/lib/public";
 import { Modal } from "./Modal";
+import { ReviewItem } from "./ReviewItem";
+import { ReviewList } from "./ReviewList";
 import { ReviewForm } from "./ReviewForm";
 import { RatingStars } from "./VerifiedRating";
 
-export const date = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-
-
-/** The photographer's reply under a review (public page, customer's and photographer's review lists). */
-export function ReviewReply({ text, date: at }: { text: string; date: Date | null }) {
-  return (
-    <div className="mt-3 border-l-2 border-brand bg-surface px-3 py-2">
-      <p className="text-xs font-semibold">Reply from the photographer{at && <span className="font-normal text-muted"> · {date(at)}</span>}</p>
-      <p className="mt-1 whitespace-pre-line break-words text-sm">{text}</p>
-    </div>
-  );
-}
+export { ReviewReply, date } from "./ReviewItem";
 
 /** Customer-specific part: sign-in prompt, own review status, or the form. Needs the session, so it streams separately. */
 async function WriteReview({ photographerId, serviceId, targets, path }: { photographerId: string; serviceId: string; targets: ReviewTarget[]; path: string }) {
@@ -88,20 +79,11 @@ export function Reviews({ photographerId, serviceId, targets, path, reviews }: {
       {reviews.items.length === 0 ? (
         <p className="mt-4 text-sm text-muted">No reviews yet. Be the first to review this service.</p>
       ) : (
-        <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-          {reviews.items.map((r) => (
-            <li key={r.id} className="card min-w-0 p-5 [overflow-wrap:anywhere]">
-              <div className="flex items-center justify-between gap-2">
-                <RatingStars rating={r.rating} />
-                {r.level && <span className="badge">{LEVEL_LABEL[r.level]} package</span>}
-              </div>
-              {r.title && <p className="mt-1 font-semibold">{r.title}</p>}
-              {r.text && <p className="mt-1 whitespace-pre-line break-words text-sm">{r.text}</p>}
-              <p className="mt-2 text-xs text-muted">{r.name ?? "Customer"} · {date(r.date)}</p>
-              {r.reply && <ReviewReply text={r.reply} date={r.repliedAt} />}
-            </li>
-          ))}
-        </ul>
+        /* Keyed: a new review re-renders the server items, and the older pages loaded so far start again. */
+        <ReviewList key={`${reviews.count}:${reviews.items[0].id}`} photographerId={photographerId} serviceId={serviceId}
+          total={reviews.count} shown={reviews.items.length} last={reviews.items[reviews.items.length - 1]}>
+          {reviews.items.map((r) => <ReviewItem key={r.id} r={r} />)}
+        </ReviewList>
       )}
 
       <div className="mt-6">

@@ -1,6 +1,5 @@
 import "server-only";
 import { sql } from "drizzle-orm";
-import { connection } from "next/server";
 import { withAnon } from "@/db/with-anon";
 
 /**
@@ -8,7 +7,6 @@ import { withAnon } from "@/db/with-anon";
  * so a URL is listed exactly when its page would be indexable (>= 1 real approved photographer / published package).
  */
 export async function getSitemapData() {
-  await connection();
   return readSitemapData();
 }
 

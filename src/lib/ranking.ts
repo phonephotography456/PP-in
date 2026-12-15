@@ -1,5 +1,5 @@
 import "server-only";
-import { asc, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, sql, type SQL } from "drizzle-orm";
 import { cities, packageRank, packages, photographers, services, sponsoredPlacements, states } from "@/db/schema";
 import type { Tx } from "@/lib/resolve";
 
@@ -14,13 +14,20 @@ export const SPONSORED_SLOTS = 2;
 export const rankPosition = sql<number>`coalesce(${packageRank.position}, 2147483647)`;
 
 /** A photographer's best ranked published package (of one service, when given): orders the photographer lists. */
-export const photographerPosition = (service?: string) =>
-  sql`(select min(r.position) from package_rank r join packages k on k.id = r.package_id join services s on s.id = k.service_id
-    where k.photographer_id = "photographers"."id" and k.status = 'published' and s.status = 'active'${service ? sql` and s.slug = ${service}` : sql``}) asc nulls last`;
+export const photographerPositions = (tx: Tx, service?: string) =>
+  // One grouped pass joined to the list, not a correlated subquery run once per photographer before the LIMIT.
+  tx.select({ photographerId: sql<string>`${packages.photographerId}`.as("ranked_photographer_id"), best: sql<number>`min(${packageRank.position})`.as("best") })
+    .from(packageRank)
+    .innerJoin(packages, eq(packages.id, packageRank.packageId))
+    .innerJoin(services, eq(services.id, packages.serviceId))
+    .where(and(eq(packages.status, "published"), eq(services.status, "active"), service ? eq(services.slug, service) : undefined))
+    .groupBy(packages.photographerId)
+    .as("positions");
 
 /**
  * Step 1 of a result page: only the ids, filtered and ordered. Card details are loaded afterwards for these ids alone.
  * sort "price" = plain cheapest first; anything else = recommended (sponsored, then stored rank).
+ * total = all matches, counted in the same pass (window before LIMIT). A page past the end has no rows: total 0.
  */
 export async function pickPackageIds(tx: Tx, where: SQL, sort: string | undefined, limit: number, offset: number) {
   const byPrice = sort === "price";
@@ -54,7 +61,7 @@ export async function pickPackageIds(tx: Tx, where: SQL, sort: string | undefine
 
   const sponsored = sql<boolean>`coalesce(${slotted.slot} <= ${SPONSORED_SLOTS}, false)`;
   const rows = await tx
-    .select({ id: slotted.id, sponsored })
+    .select({ id: slotted.id, sponsored, total: sql<number>`count(*) over ()::int` })
     .from(slotted)
     .orderBy(
       ...(byPrice
@@ -63,5 +70,5 @@ export async function pickPackageIds(tx: Tx, where: SQL, sort: string | undefine
     )
     .limit(limit)
     .offset(offset);
-  return byPrice ? rows.map((r) => ({ ...r, sponsored: false })) : rows;
+  return { picked: rows.map((r) => ({ id: r.id, sponsored: !byPrice && r.sponsored })), total: rows[0]?.total ?? 0 };
 }

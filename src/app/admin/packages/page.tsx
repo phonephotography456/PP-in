@@ -1,9 +1,10 @@
 import { Act } from "@/components/AdminForm";
 import { DataTable, PageTitle } from "@/components/PanelUI";
 import { Pager } from "@/components/Pager";
+import { PhotographerPicker } from "@/components/PhotographerPicker";
 import { PanelPrice } from "@/components/PanelPrice";
 import { StatusBadge } from "@/components/StatusBadge";
-import { LEVELS, PACKAGE_STATUSES, PRICE_BUCKETS, getPackages, getPhotographerOptions, getServiceOptions, pageOf } from "@/lib/admin-data";
+import { LEVELS, PACKAGE_STATUSES, PRICE_BUCKETS, getPackages, getPhotographerName, getServiceOptions, pageOf } from "@/lib/admin-data";
 import { setPackageStatus } from "../actions";
 
 export const metadata = { title: "Admin Packages" };
@@ -14,15 +15,12 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace("_", "
 export default async function AdminPackages({ searchParams }: PageProps<"/admin/packages">) {
   const sp = await searchParams;
   const f = { photographerId: first(sp.photographer), serviceId: first(sp.service), level: first(sp.level), price: first(sp.price), status: first(sp.status), page: pageOf(sp.page) };
-  const [{ rows, hasNext }, photographers, services] = await Promise.all([getPackages(f), getPhotographerOptions(), getServiceOptions()]);
+  const [{ rows, hasNext }, chosen, services] = await Promise.all([getPackages(f), getPhotographerName(f.photographerId), getServiceOptions()]);
   return (
     <>
       <PageTitle title="Packages" sub="Filter and moderate package publication. Publishing needs a banner image." />
       <form className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-        <select name="photographer" defaultValue={f.photographerId} className="input">
-          <option value="">All photographers</option>
-          {photographers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
+        <PhotographerPicker key={f.photographerId} name="photographer" selected={chosen} any="All photographers" />
         <select name="service" defaultValue={f.serviceId} className="input">
           <option value="">All services</option>
           {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}

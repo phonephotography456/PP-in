@@ -65,6 +65,9 @@ try {
   const html = async (path) => (await anonCtx.request.get(APP + path)).text();
   const robots = (h) => h.match(/<meta name="robots" content="([^"]+)"/)?.[1] ?? "";
   const sitemap = () => html("/sitemap.xml");
+  // A production server keeps "does this route exist" for 60 s (proxy.ts), so a publish / unpublish shows as a real
+  // 200 / 404 only after that. Set MEMO_MS=0 against `next dev`, which does not keep it.
+  const memo = (ms = 61_000) => page.waitForTimeout(Number(process.env.MEMO_MS ?? ms));
   const STUDIO = `CMS E2E Studio ${tag}`;
   /** "N packages" counter above a package grid (React splits the text with <!-- --> markers). */
   const shown = (h) => Number(h.match(/>(\d+)(?:<!-- -->)?\s?(?:<!-- -->)?packages?<\/p>/)?.[1] ?? 0);
@@ -158,6 +161,7 @@ try {
   await page.goto(`${APP}/admin/blog/${post.id}`, { waitUntil: "load" });
   await page.selectOption("select[name=status]", "published");
   await save();
+  await memo(10_500); // a remembered 404 (the draft probe above) lasts at most 10 s
   check("published post is public", (await status(`/blog/${POST_SLUG}`)) === 200);
   const pubHtml = await html(`/blog/${POST_SLUG}`);
   check("public post renders structure", /<h2[^>]*>Why a smartphone photographer<\/h2>/.test(pubHtml) && pubHtml.includes("<strong>light</strong>") && pubHtml.includes("<th>") && pubHtml.includes('href="https://example.com/x"'));
@@ -187,6 +191,7 @@ try {
   const row = page.locator("tr", { hasText: `CMS E2E Post ${tag}` });
   await row.getByRole("button", { name: "Unpublish" }).click();
   await row.getByRole("button", { name: "Publish", exact: true }).waitFor({ timeout: 10_000 }).catch(() => {});
+  await memo();
   check("unpublished post is 404 again", (await status(`/blog/${POST_SLUG}`)) === 404);
   page.once("dialog", (d) => d.accept());
   await row.getByRole("button", { name: "Delete" }).click();
@@ -239,9 +244,13 @@ try {
   await anon.waitForURL(new RegExp(`/${LP_SLUG}\\?`), { timeout: 10_000 }).catch(() => {});
   const adjusted = await anon.content();
   check("visitor can adjust filters on the same URL", anon.url().startsWith(`${APP}/${LP_SLUG}?`) && shown(adjusted) === 2, anon.url());
-  check("adjusted view is noindex, canonical stays the landing URL", robots(adjusted).startsWith("noindex") && new RegExp(`rel="canonical" href="[^"]*/${LP_SLUG}"`).test(adjusted));
+  // Asked of the server: after an in-browser navigation the DOM still holds the old meta until the streamed one arrives.
+  const served = await html(anon.url().slice(APP.length));
+  check("adjusted view is noindex, canonical stays the landing URL", robots(served).startsWith("noindex") && new RegExp(`rel="canonical" href="[^"]*/${LP_SLUG}"`).test(served), `served=${robots(served)} dom=${robots(adjusted)}`);
 
-  const flush = async () => { await page.goto(lpEditUrl, { waitUntil: "load" }); await save(); }; // any admin save refreshes public pages
+  // Saving one page expires only that page. These edits go straight to the database, so use the one admin save that
+  // expires every public page (category limits, saved unchanged).
+  const flush = async () => { await page.goto(APP + "/admin/categorisation", { waitUntil: "load" }); await page.getByRole("button", { name: "Save limits" }).click(); await page.waitForTimeout(1500); };
   // price change: package 2 now above the page's max price
   await sql`update packages set offer_price = 25000, base_price = 26000, price = 25000 where id = ${fx.p2}`;
   await flush();
@@ -286,6 +295,7 @@ try {
   const lpRow = page.locator("tr", { hasText: `CMS LP ${tag}` });
   await lpRow.getByRole("button", { name: "Unpublish" }).click();
   await lpRow.getByRole("button", { name: "Publish", exact: true }).waitFor({ timeout: 10_000 }).catch(() => {});
+  await memo();
   check("draft landing page is 404 for visitors", (await status(`/${LP_SLUG}`)) === 404);
   await page.goto(`${APP}/admin/landing-pages/${lp.id}/preview`, { waitUntil: "load" });
   // The preview content streams in after "load"; isVisible() does not wait, so wait for it explicitly.

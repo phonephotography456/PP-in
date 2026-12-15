@@ -43,6 +43,7 @@ export const serviceReviews = pgTable(
   (table) => [
     index("service_reviews_reviewer_user_id_idx").on(table.reviewerUserId),
     index("service_reviews_service_id_idx").on(table.serviceId),
+    index("service_reviews_submitted_idx").on(table.submittedAt.desc(), table.id.desc()),
     index("service_reviews_photographer_service_idx").on(table.photographerId, table.serviceId),
     check("service_reviews_rating_range", sql`rating >= 1 AND rating <= 5`),
   ]

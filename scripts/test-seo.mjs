@@ -42,10 +42,12 @@ async function seed() {
   const [v1] = await sql`insert into services (name, slug, description, status) values (${"ZZS Wedding " + T}, ${T + "-wedding"}, 'Wedding stories.', 'active') returning id`;
   const [v2] = await sql`insert into services (name, slug, status) values (${"ZZS Draft Only " + T}, ${T + "-draftonly"}, 'active') returning id`;
   const [v3] = await sql`insert into services (name, slug, status) values (${"ZZS Hidden " + T}, ${T + "-hidden"}, 'inactive') returning id`;
+  let numbers = 0;
+  const nextNumber = () => `+91 9${String(Date.now() % 1e6).padStart(6, "0")}${String(++numbers).padStart(3, "0")}`;
   const ph = async (key, status, cityId, stateId, o = {}) => {
     const bare = !!o.bare; // no about / images / social links: tests incomplete data
     const [p] = await sql`insert into photographers (user_id, business_name, slug, status, about, phone, whatsapp, banner_url, profile_photo_url, instagram_url, state_id, city_id)
-      values (${randomUUID()}, ${o.name ?? `ZZS ${key} ${T}`}, ${`${T}-${key.toLowerCase()}`}, ${status}, ${bare ? null : `About ${key} ${T}`}, '9876543210', '9876543210', ${bare ? null : img(key + "-banner")}, ${bare ? null : img(key + "-dp")}, ${key === "A" ? "https://instagram.com/zzs" + T : null}, ${stateId}, ${cityId}) returning id, slug`;
+      values (${randomUUID()}, ${o.name ?? `ZZS ${key} ${T}`}, ${`${T}-${key.toLowerCase()}`}, ${status}, ${bare ? null : `About ${key} ${T}`}, ${nextNumber()}, ${nextNumber()}, ${bare ? null : img(key + "-banner")}, ${bare ? null : img(key + "-dp")}, ${key === "A" ? "https://instagram.com/zzs" + T : null}, ${stateId}, ${cityId}) returning id, slug`;
     ids[key] = p.slug;
     return p;
   };
@@ -70,7 +72,12 @@ async function seed() {
   await pkg(G, v1.id, "basic", "published", `pkgG${T}`);
   const rv = (n, status) => sql`insert into service_reviews (reviewer_user_id, photographer_id, service_id, rating, title, reviewer_name, status) values (${randomUUID()}, ${A.id}, ${v1.id}, ${n}, ${"Review " + status}, 'Tester', ${status})`;
   await rv(4, "approved"); await rv(1, "pending"); await rv(1, "rejected"); // only the approved one may count
-  for (let i = 0; i < 13; i++) await ph(`P${i}`, "approved", c4.id, s2.id);
+  // A location page is indexable only while something is on offer there: the bulk photographers each publish a package.
+  for (let i = 0; i < 13; i++) {
+    const p = await ph(`P${i}`, "approved", c4.id, s2.id);
+    await sql`insert into photographer_services (photographer_id, service_id) values (${p.id}, ${v1.id})`;
+    await pkg(p, v1.id, "basic", "published", `bulk${i}${T}`);
+  }
 }
 
 const PREFIX = process.argv.includes("--purge") ? "zzs" : T;
@@ -101,7 +108,7 @@ async function httpTests() {
     for (const path of paths) {
       const r = await get(path);
       check(`HTTP ${code} ${short(path)}`, r.status === Number(code), `got ${r.status}`);
-      if (code === "404") check(`  404 keeps the not-found design + noindex: ${short(path)}`, r.html.includes("This page could not be found") && /name="robots" content="noindex"/.test(r.html));
+      if (code === "404") check(`  404 keeps the not-found design + noindex: ${short(path)}`, r.html.includes("out of focus") && /name="robots" content="noindex/.test(r.html));
     }
   }
 
@@ -120,8 +127,9 @@ async function httpTests() {
   check("all titles unique", new Set(titles).size === titles.length, titles.join(" | "));
   check("all descriptions unique", new Set(descs).size === descs.length);
   check("descriptions <= 160 chars", descs.every((d) => d.length <= 160));
-  check("dynamic metadata uses DB content", m.profile.title.includes(`ZZS A ${T}`) && m.state.title.includes(`ZZS State ${T}`) && m.cityService.title.includes(`ZZS Wedding ${T}`) && /Compare 3 .* packages shot/.test(m.service.desc), JSON.stringify([m.profile.title, m.service.desc]));
-  check("OG image: profile uses the uploaded banner", m.profile.ogImage === img("A-banner") && m.profile.twCard === "summary_large_image", String(m.profile.ogImage));
+  check("dynamic metadata uses DB content", m.profile.title.includes(`ZZS A ${T}`) && m.state.title.includes(`ZZS State ${T}`) && m.cityService.title.includes(`ZZS Wedding ${T}`) && /Compare 16 .* packages shot/.test(m.service.desc) /* A, F, G + 13 bulk */, JSON.stringify([m.profile.title, m.service.desc]));
+  // Profiles share a generated card (app/og/p/[slug]) built from the photographer's images.
+  check("OG image: profile uses its generated share card", m.profile.ogImage === `${ORIGIN}/og/p/${ids.A}` && m.profile.twCard === "summary_large_image", String(m.profile.ogImage));
   check("OG image: brand card for pages without a real image", m.about.ogImage === ORIGIN + "/og-default.png" && m.about.twCard === "summary_large_image", JSON.stringify(m.about));
   const og = await fetch(APP + "/og-default.png");
   check("OG brand card: 200 image/png", og.status === 200 && og.headers.get("content-type") === "image/png", `${og.status} ${og.headers.get("content-type")}`);
@@ -236,7 +244,9 @@ async function jsonLdTests() {
   check("JSON-LD profile: one block, single LocalBusiness with DB values", r.blocks.length === 1 && ofType(r, "LocalBusiness").length === 1 && b["@id"] === url + "#business" && b.url === url && b.name === `ZZS A ${T}` && b.description === `About A ${T}` && b.areaServed?.name === `ZZS City ${T}`, JSON.stringify(b));
   check("JSON-LD profile: real https image, sameAs from visible social link", b.image === img("A-banner") && b.sameAs?.join() === `https://instagram.com/zzs${T}`, JSON.stringify(b));
   check("JSON-LD profile: address is only the visible city/state", JSON.stringify(b.address) === JSON.stringify({ "@type": "PostalAddress", addressLocality: `ZZS City ${T}`, addressRegion: `ZZS State ${T}`, addressCountry: "IN" }), JSON.stringify(b.address));
-  check("JSON-LD profile: no phone, street address, rating or review data", !/telephone|streetAddress|postalCode|aggregateRating|review|9876543210/i.test(JSON.stringify(b)));
+  check("JSON-LD profile: no phone, street address or review text", !/telephone|streetAddress|postalCode|reviewBody|Tester|Review (pending|rejected|approved)/i.test(JSON.stringify(b)));
+  // The rating sits on the business (Google shows stars there, not on a Service) and counts approved reviews only.
+  check("JSON-LD profile: aggregateRating counts approved reviews only (4 / 1)", b.aggregateRating?.ratingValue === 4 && b.aggregateRating.reviewCount === 1 && b.aggregateRating.bestRating === 5, JSON.stringify(b.aggregateRating));
   const crumb = ofType(r, "BreadcrumbList")[0];
   check("JSON-LD profile: breadcrumb Photographers > state > city > name", crumb?.itemListElement.map((i) => i.item).join() === [ORIGIN + "/phone-photographers", ORIGIN + st, ORIGIN + ci, url].join() && crumb.itemListElement[3].name === `ZZS A ${T}`, JSON.stringify(crumb));
   check("profile links to its city+service and city listing pages", r.html.includes(`href="${ci}/${wed}"`) && r.html.includes(`href="${ci}"`));
@@ -260,7 +270,7 @@ async function jsonLdTests() {
   b = ofType(r, "Service")[0];
   check("JSON-LD service: profile LocalBusiness + one Service, url selects the service, provider references the profile", ofType(r, "LocalBusiness").length === 1 && ofType(r, "Service").length === 1 && b.url === url + "?service=" + wed && b.provider?.["@id"] === url + "#business" && b.provider.name === `ZZS A ${T}` && b.serviceType === `ZZS Wedding ${T}` && b.name === `ZZS Wedding ${T} by ZZS A ${T}`, JSON.stringify(b));
   check("JSON-LD service: offers from the published package only (4500 INR)", b.offers?.length === 1 && b.offers[0].price === 4500 && b.offers[0].priceCurrency === "INR" && !JSON.stringify(b).includes("draftA") && !JSON.stringify(b).includes("hiddenA"), JSON.stringify(b.offers));
-  check("JSON-LD service: aggregateRating counts approved reviews only (4 / 1)", b.aggregateRating?.ratingValue === 4 && b.aggregateRating.reviewCount === 1 && b.aggregateRating.bestRating === 5, JSON.stringify(b.aggregateRating));
+  check("JSON-LD service: carries no rating of its own", !("aggregateRating" in b), JSON.stringify(b.aggregateRating));
   const text = r.html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   check("JSON-LD service: rating and count match the visible page", text.includes("4.0 (1 review)") && text.includes("₹4,500"), text.slice(text.indexOf("Reviews"), text.indexOf("Reviews") + 120));
   check("JSON-LD service: no private data or review bodies", !/9876543210|Tester|Review (pending|rejected|approved)/.test(JSON.stringify(b)));
@@ -303,12 +313,15 @@ async function jsonLdTests() {
 // Sitemap reacts to real edits: package/profile changes move <lastmod>; unpublished or pending content drops out.
 async function sitemapFreshnessTests() {
   const ci = `/phone-photographers/${T}-state/${T}-city`, wed = `${T}-wedding`, p = (k) => `/phone-photographers/p/${ids[k]}`;
-  const read = async () => {
+  // The sitemap is cached until a write made through the app expires it. These edits go straight to the database, so
+  // the server is restarted before each read to see what a fresh build of the sitemap contains.
+  const read = async (fresh = true) => {
+    if (fresh) await restartServer();
     const xml = (await get("/sitemap.xml")).html;
     const urls = new Map(xml.split("<url>").slice(1).map((u) => [u.match(/<loc>([^<]*)<\/loc>/)?.[1].slice(ORIGIN.length) || "/", Date.parse(u.match(/<lastmod>([^<]*)<\/lastmod>/)?.[1] ?? "")]));
     return urls;
   };
-  const before = await read();
+  const before = await read(false);
   await new Promise((r) => setTimeout(r, 1100)); // timestamps must be able to move forward
   await sql`update packages set short_description = ${"Edited " + T} where name = ${`pkgA${T}`}`;
   let after = await read();
@@ -343,10 +356,10 @@ async function browserTests() {
       }
       if (w === 375) {
         const resp = await page.goto(APP + "/phone-photographers/p/zzs-nope", { waitUntil: "load" });
-        check("browser: invalid slug shows 404 page with HTTP 404", resp.status() === 404 && (await page.locator("body").innerText()).includes("This page could not be found"), `status ${resp.status()}`);
+        check("browser: invalid slug shows 404 page with HTTP 404", resp.status() === 404 && (await page.locator("body").innerText()).includes("out of focus"), `status ${resp.status()}`);
         await page.goto(APP + "/contact-us", { waitUntil: "load" });
         const txt = await page.locator("body").innerText();
-        check("contact page: no fake contact form, placeholders clearly marked", !(await page.locator("article form").count()) && txt.includes("to be added before launch") && !txt.includes("00000"));
+        check("contact page: real contact form, no placeholder numbers", (await page.locator("form textarea").count()) >= 1 && !txt.includes("00000"));
       }
       await page.context().close();
     }
@@ -358,10 +371,22 @@ async function browserTests() {
 // ---------------------------------------------------------------- run
 if (process.argv.includes("--purge")) { await cleanup(); await sql.end(); console.log("purged"); process.exit(0); }
 let server;
+const up = () => fetch(APP).then(() => true, () => false);
+const wait = () => new Promise((r) => setTimeout(r, 500));
+async function startServer() {
+  server = spawn("npx", ["next", "start", "-p", PORT], { shell: true, stdio: "ignore" });
+  for (let i = 0; i < 120 && !(await up()); i++) await wait();
+}
+async function stopServer() {
+  if (!server) return;
+  await new Promise((done) => spawn("taskkill", ["/pid", String(server.pid), "/T", "/F"], { shell: true, stdio: "ignore" }).on("exit", done));
+  for (let i = 0; i < 40 && (await up()); i++) await wait();
+  server = undefined;
+}
+async function restartServer() { await stopServer(); await startServer(); }
 try {
   await seed();
-  server = spawn("npx", ["next", "start", "-p", PORT], { shell: true, stdio: "ignore" });
-  for (let i = 0; i < 60; i++) { try { await fetch(APP); break; } catch { await new Promise((r) => setTimeout(r, 1000)); } }
+  await startServer();
   await httpTests();
   await jsonLdTests();
   await sitemapFreshnessTests(); // mutates fixtures: keep after the read-only checks
@@ -370,7 +395,7 @@ try {
   console.error("ERROR", e);
   failed++;
 } finally {
-  if (server) spawn("taskkill", ["/pid", String(server.pid), "/T", "/F"], { shell: true, stdio: "ignore" });
+  await stopServer();
   await cleanup().catch((e) => { console.error("CLEANUP FAILED", e); failed++; });
   await sql.end();
 }

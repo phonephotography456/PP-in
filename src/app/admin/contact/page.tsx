@@ -1,17 +1,19 @@
 import { Act } from "@/components/AdminForm";
 import { PageTitle } from "@/components/PanelUI";
-import { getContactMessages } from "@/lib/admin-data";
+import { Pager } from "@/components/Pager";
+import { getContactMessages, getNewContactCount, pageOf } from "@/lib/admin-data";
 import { deleteContactMessage, markContactRead } from "../actions";
 
 export const metadata = { title: "Contact" };
 
-export default async function ContactAdmin() {
-  const messages = await getContactMessages();
-  const fresh = messages.filter((m) => !m.isRead).length;
+export default async function ContactAdmin({ searchParams }: PageProps<"/admin/contact">) {
+  const sp = await searchParams;
+  const page = pageOf(sp.page);
+  const [{ rows: messages, hasNext }, fresh] = await Promise.all([getContactMessages(page), getNewContactCount()]);
   return (
     <>
       <PageTitle title="Contact" sub={`Messages from the Contact Us form. ${fresh} new.`} />
-      {messages.length === 0 ? <p className="card p-5 text-sm text-muted">No messages yet.</p> : (
+      {messages.length === 0 ? <p className="card p-5 text-sm text-muted">{page > 1 ? "No more messages." : "No messages yet."}</p> : (
         <ul className="space-y-4">
           {messages.map((m) => (
             <li key={m.id} className="card p-5">
@@ -37,6 +39,7 @@ export default async function ContactAdmin() {
           ))}
         </ul>
       )}
+      <Pager path="/admin/contact" sp={sp} page={page} hasNext={hasNext} />
     </>
   );
 }

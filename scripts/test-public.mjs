@@ -46,9 +46,11 @@ async function seed() {
   const [c4] = await sql`insert into cities (state_id, name, slug, is_active) values (${s3.id}, ${"ZZT Bulk City " + T}, ${T + "-bulkcity"}, true) returning id`;
   Object.assign(ids, { s3: s3.id, c4: c4.id, s1: s1.id, s2: s2.id, c1: c1.id, c2: c2.id, c3: c3.id, v1: v1.id, v2: v2.id, v3: v3.id, b: b.id, m1: m1.id, m2: m2.id });
 
+  let numbers = 0;
+  const nextNumber = () => `+91 9${String(Date.now() % 1e6).padStart(6, "0")}${String(++numbers).padStart(3, "0")}`;
   const photographer = async (key, status, cityId, stateId = s1.id) => {
     const [p] = await sql`insert into photographers (user_id, business_name, slug, status, about, phone, whatsapp, instagram_url, banner_url, profile_photo_url, logo_url, state_id, city_id)
-      values (${randomUUID()}, ${`ZZT ${key} ${T}`}, ${`${T}-${key.toLowerCase()}`}, ${status}, ${`About ${key} ${T}`}, '9876543210', '+91 98765 43211', 'https://instagram.com/zzt', ${img(key + "-banner")}, ${img(key + "-dp")}, ${img(key + "-logo")}, ${stateId}, ${cityId}) returning id, slug`;
+      values (${randomUUID()}, ${`ZZT ${key} ${T}`}, ${`${T}-${key.toLowerCase()}`}, ${status}, ${`About ${key} ${T}`}, ${key === "A" ? "9876543210" : nextNumber()}, ${key === "A" ? "+91 98765 43211" : nextNumber()}, 'https://instagram.com/zzt', ${img(key + "-banner")}, ${img(key + "-dp")}, ${img(key + "-logo")}, ${stateId}, ${cityId}) returning id, slug`;
     ids[key] = p.id; ids[key + "Slug"] = p.slug;
     return p;
   };
@@ -336,7 +338,8 @@ async function httpTests() {
   // The round avatar is the profile photo; the logo is only its fallback when there is no photo.
   check("profile: banner and profile photo images (logo only as the avatar fallback)", [img("A-banner"), img("A-dp")].every((u) => has(html, u) || has(html, encodeURIComponent(u))) && !has(html, img("A-logo")));
   check("profile: active smartphone models only", has(html, `ZZT Phone ${T}`) && !has(html, `ZZT Old Phone ${T}`) && has(html, `ZZT Brand ${T}`));
-  check("profile: phone, WhatsApp and Instagram links", has(html, 'href="tel:+919876543210"') && has(html, "https://wa.me/919876543211") && has(html, "https://instagram.com/zzt"));
+  // Phone links exist only inside the contact notice (checked in the browser tests); the page offers the buttons.
+  check("profile: contact buttons and Instagram link, no bare phone links in the page", has(html, "Call") && has(html, "WhatsApp") && !has(html, 'href="tel:') && !has(html, 'href="https://wa.me/') && has(html, "https://instagram.com/zzt"));
   check("profile: no email / user id leaked", !/@example|user_id/.test(html));
   check("profile: services with published packages only (no inactive service, no empty one)", has(html, `ZZT Wedding ${T}`) && has(html, `ZZT Birthday ${T}`) && !has(html, `ZZT Hidden ${T}`));
   check("profile: 'Other services' tabs link to the same page with ?service= (no separate pages)", has(html, "Other services") && (has(html, `href="${pa}?service=${T}-wedding"`) || has(html, `href="${pa}?service=${T}-birthday"`)) && !has(html, `href="${pa}/`));
@@ -409,10 +412,16 @@ async function browserTests() {
         check("browser: home section order (header, banner, 5 filters, service packages, Featured, States, Become, Services, FAQs, footer)", miss === null, `missing/misordered "${miss}" in ${JSON.stringify(seq)}`);
       }
       if (w === 1280) {
+        await page.goto(`${APP}/phone-photographers/p/${ids.ASlug}`, { waitUntil: "load" });
+        await page.getByRole("button", { name: /call/i }).first().click();
+        const notice = page.locator("dialog[open]");
+        await notice.waitFor({ timeout: 10000 }).catch(() => {});
+        const links = await notice.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+        check("browser: contact notice has the phone and WhatsApp links", links.includes("tel:+919876543210") && links.some((h) => h?.startsWith("https://wa.me/919876543211")), JSON.stringify(links));
         for (const path of ["/zzt-nope", `/phone-photographers/${T}-state/zzt-nope`, `/services/${T}-hidden`, "/phone-photographers/p/zzt-nope", `/phone-photographers/p/${ids.BSlug}`]) {
           await page.goto(APP + (path.startsWith("/zzt") || path.startsWith("/phone-photographers") || path.startsWith("/services") ? path : path), { waitUntil: "load" });
-          await page.waitForFunction(() => document.body.innerText.includes("could not be found"), null, { timeout: 15000 }).catch(() => {});
-          check(`browser: invalid slug shows the 404 page: ${path.replace(T, "…")}`, (await page.locator("body").innerText()).includes("This page could not be found"));
+          await page.waitForFunction(() => document.body.innerText.includes("out of focus"), null, { timeout: 15000 }).catch(() => {});
+          check(`browser: invalid slug shows the 404 page: ${path.replace(T, "…")}`, (await page.locator("body").innerText()).includes("out of focus"));
         }
       }
       if (w < 1024) {
@@ -463,7 +472,7 @@ try {
   failed++;
 } finally {
   if (!process.argv.includes("--keep")) await cleanup().catch((e) => { console.error("CLEANUP FAILED", e); failed++; });
-  if (server) { spawn("taskkill", ["/pid", String(server.pid), "/T", "/F"], { shell: true, stdio: "ignore" }); }
+  if (server) await new Promise((done) => spawn("taskkill", ["/pid", String(server.pid), "/T", "/F"], { shell: true, stdio: "ignore" }).on("exit", done));
   await sql.end();
 }
 console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");

@@ -29,6 +29,8 @@ export const portfolioImages = pgTable(
   },
   (table) => [
     index("portfolio_images_sort_order_idx").on(table.segmentId, table.sortOrder),
+    index("portfolio_images_updated_idx").on(table.updatedAt.desc(), table.id.desc()),
+    index("portfolio_images_status_updated_id_idx").on(table.status, table.updatedAt.desc(), table.id.desc()),
     check("portfolio_images_sort_order_non_negative", sql`sort_order >= 0`),
   ]
 );

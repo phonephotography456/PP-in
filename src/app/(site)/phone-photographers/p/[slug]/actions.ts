@@ -10,6 +10,7 @@ import { isUuid } from "@/lib/admin-data";
 import { getUser, roleOf } from "@/lib/auth";
 import { userLimit } from "@/lib/rate-limit";
 import { str } from "@/lib/validate";
+import { getOlderReviews } from "@/lib/public";
 
 export type ReviewResult = { ok?: string; error?: string } | null;
 
@@ -57,4 +58,12 @@ export async function submitReview(_: ReviewResult, fd: FormData): Promise<Revie
     if (code === "42501") return { error: "You can't review this service." };
     return { error: dbMessage(e) };
   }
+}
+
+const CURSOR_AT = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{1,6})?[+-]\d\d(:\d\d)?$/;
+
+/** "Load more" on a public profile: anonymous and read-only (RLS decides what is visible), 20 rows per call. */
+export async function moreReviews(photographerId: string, serviceId: string, at: string, id: string) {
+  if (!isUuid(photographerId) || !isUuid(serviceId) || !isUuid(id) || !CURSOR_AT.test(at)) return null;
+  return getOlderReviews(photographerId, serviceId, at, id);
 }

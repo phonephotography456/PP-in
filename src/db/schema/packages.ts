@@ -57,6 +57,7 @@ export const packages = pgTable(
     index("packages_service_id_idx").on(table.serviceId),
     index("packages_level_idx").on(table.level),
     index("packages_offer_price_idx").on(table.offerPrice),
+    index("packages_admin_list_idx").on(sql`(${table.status} = 'pending_review') desc`, table.updatedAt.desc(), table.id.desc()),
     check("packages_price_positive", sql`price > 0`),
     check("packages_offer_price_positive", sql`offer_price > 0`),
     check("packages_base_gte_offer", sql`base_price >= offer_price`),

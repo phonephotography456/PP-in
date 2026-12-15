@@ -1,9 +1,9 @@
 import "server-only";
 import { revalidateTag, updateTag } from "next/cache";
 import { after } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { cities, packages, photographers, services, states } from "@/db/schema";
-import type { db } from "@/db";
+import { db } from "@/db";
 import type { Invalidation, PhotographerFootprint } from "@/lib/cache-tags";
 import { log } from "@/lib/log";
 import { SITE_URL } from "@/lib/site";
@@ -49,6 +49,26 @@ async function purgeEdge(target: { everything: true } | { paths: string[] }) {
   }
 }
 
+/** Longer than the database job takes (30 s tick + 30 s interval), which retries what the app could not. */
+const RANK_RETRY_MS = 65_000;
+/** Each wait is at most the 30 s interval, so after three a run has covered this request's write. */
+const RANK_WAITS = 3;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Recomputes the package ranks if a committed write queued it (migrations 0058, 0059). Returns 0 when nothing is queued
+ * any more, else the seconds until the next run may start. Null if it failed; the database job then does it.
+ */
+async function processRank() {
+  try {
+    const [row] = await db.execute<{ wait: number }>(sql`select public.process_package_rank() as wait`);
+    return Number(row?.wait ?? 0);
+  } catch (e) {
+    log.error("rank processing failed", e);
+    return null;
+  }
+}
+
 /**
  * Applies a committed write: expires the Next cache tags, then schedules the Cloudflare purge with after() (tags
  * first, so a request that follows the purge renders fresh data). "action" = inside a Server Action (read-your-own-writes);
@@ -64,7 +84,23 @@ export async function flush(inv: Invalidation, mode: "action" | "route") {
   } catch (e) {
     log.error("cache tag invalidation failed", e);
   }
-  // The Cloudflare call runs after the response is sent, so the user never waits on it. Next tags are already expired above.
-  if (everything) after(() => purgeEdge({ everything: true }));
-  else if (paths.length) after(() => purgeEdge({ paths }));
+  // After the response, so the user never waits: recompute ranks, then purge Cloudflare. A page rendered between the
+  // expiry above and the recompute (ours, or a later or the database job's run) holds the old order, so the tags are
+  // expired again once the ranks are current.
+  after(async () => {
+    const refresh = async () => {
+      for (const tag of tags) revalidateTag(tag, { expire: 0 });
+      if (everything) await purgeEdge({ everything: true });
+      else if (paths.length) await purgeEdge({ paths });
+    };
+    let wait = await processRank();
+    await refresh();
+    if (wait === 0) return;
+    for (let n = 0; wait !== null && wait > 0 && n < RANK_WAITS; n++) {
+      await sleep(wait * 1000);
+      wait = await processRank();
+    }
+    if (wait === null) await sleep(RANK_RETRY_MS);
+    await refresh();
+  });
 }

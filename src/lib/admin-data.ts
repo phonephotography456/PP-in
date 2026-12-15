@@ -1,6 +1,6 @@
 import "server-only";
 import { DEFAULT_COPYRIGHT, parseSocial } from "@/lib/footer";
-import { and, asc, count, desc, eq, gte, ilike, like, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, like, lt, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones,
@@ -130,8 +130,7 @@ export const getPhotographerDetail = (id: string) =>
         .from(portfolioSegments)
         .leftJoin(portfolioImages, eq(portfolioImages.segmentId, portfolioSegments.id))
         .where(eq(portfolioSegments.photographerId, id))
-        .orderBy(asc(portfolioSegments.sortOrder), asc(portfolioSegments.name), asc(portfolioImages.sortOrder))
-        .limit(300),
+        .orderBy(asc(portfolioSegments.sortOrder), asc(portfolioSegments.name), asc(portfolioImages.sortOrder)),
       tx.select({ status: portfolioImages.status, n: count() }).from(portfolioImages)
         .innerJoin(portfolioSegments, eq(portfolioSegments.id, portfolioImages.segmentId))
         .where(eq(portfolioSegments.photographerId, id)).groupBy(portfolioImages.status),
@@ -187,8 +186,23 @@ export const getReviews = (f: { photographerId?: string; serviceId?: string; sta
     return { rows: rows.map((r) => ({ ...r, reviewerEmail: emailOf.get(r.reviewerUserId) ?? null })), hasNext };
   });
 
-export const getPhotographerOptions = () =>
-  asAdmin((tx) => tx.select({ id: photographers.id, name: photographers.businessName }).from(photographers).orderBy(asc(photographers.businessName)));
+/** Matches shown by a photographer picker at once; typing narrows them. */
+const PICKER_SIZE = 20;
+/** Text for ILIKE: wildcards typed by the user are literal. */
+const contains = (q: string) => `%${q.trim().slice(0, 100).replace(/[%_\\]/g, "\\$&")}%`;
+
+/** Name search behind the photographer pickers: every photographer is reachable, none are loaded in bulk. */
+export const searchPhotographers = (q: string, approvedOnly: boolean) =>
+  asAdmin(async (tx) => {
+    const rows = await tx.select({ id: photographers.id, name: photographers.businessName }).from(photographers)
+      .where(and(q.trim() ? ilike(photographers.businessName, contains(q)) : undefined, approvedOnly ? eq(photographers.status, "approved") : undefined))
+      .orderBy(asc(photographers.businessName), asc(photographers.id)).limit(PICKER_SIZE + 1);
+    return { options: rows.slice(0, PICKER_SIZE), more: rows.length > PICKER_SIZE };
+  });
+
+/** The currently chosen photographer of a picker (its name, for the first render). */
+export const getPhotographerName = async (id: string | undefined) =>
+  isUuid(id) ? asAdmin(async (tx) => (await tx.select({ id: photographers.id, name: photographers.businessName }).from(photographers).where(eq(photographers.id, id)))[0] ?? null) : null;
 
 export const getServiceOptions = () =>
   asAdmin((tx) => tx.select({ id: services.id, name: services.name }).from(services).orderBy(asc(services.sortOrder), asc(services.name)));
@@ -264,17 +278,16 @@ export const getPackages = (f: { photographerId?: string; serviceId?: string; le
     if (f.price === "under5k") conds.push(lt(packages.offerPrice, "5000"));
     if (f.price === "mid") conds.push(and(gte(packages.offerPrice, "5000"), lt(packages.offerPrice, "15000"))!);
     if (f.price === "over15k") conds.push(gte(packages.offerPrice, "15000"));
-    const imageCount = countBy(tx, packageImages.packageId, "image_count");
     const rows = await tx
       .select({
         id: packages.id, name: packages.name, level: packages.level, basePrice: packages.basePrice, offerPrice: packages.offerPrice, status: packages.status,
         photographer: photographers.businessName, service: services.name,
-        images: sql<number>`coalesce(${imageCount.n}, 0)::int`,
+        // Counted for the listed rows only, not aggregated over every package image in the table.
+        images: sql<number>`(select count(*)::int from ${packageImages} where ${packageImages.packageId} = "packages"."id")`,
       })
       .from(packages)
       .innerJoin(photographers, eq(photographers.id, packages.photographerId))
       .innerJoin(services, eq(services.id, packages.serviceId))
-      .leftJoin(imageCount, eq(imageCount.key, packages.id))
       .where(and(...conds))
       // pending first so moderation work is on top
       .orderBy(sql`(${packages.status} = 'pending_review') desc`, desc(packages.updatedAt), desc(packages.id))
@@ -303,7 +316,7 @@ export const getPortfolioImages = (f: { status?: string; page?: number }) =>
 // ---------- Homepage ----------
 export const getHomepage = () =>
   asAdmin(async (tx) => {
-    const [banners, featured, options, sections, serviceList, stateRows, cityRows, settings] = await Promise.all([
+    const [banners, featured, sections, serviceList, stateRows, cityRows, settings] = await Promise.all([
       tx.select().from(homepageBanners).orderBy(asc(homepageBanners.sortOrder), desc(homepageBanners.createdAt)),
       tx
         .select({
@@ -313,8 +326,6 @@ export const getHomepage = () =>
         .from(homepageFeaturedItems)
         .leftJoin(photographers, eq(photographers.id, homepageFeaturedItems.photographerId))
         .orderBy(asc(homepageFeaturedItems.sortOrder), asc(homepageFeaturedItems.createdAt)),
-      tx.select({ id: photographers.id, name: photographers.businessName }).from(photographers)
-        .where(eq(photographers.status, "approved")).orderBy(asc(photographers.businessName)),
       tx.select().from(homepageSections),
       tx.select({ id: services.id, name: services.name, status: services.status, showOnHome: services.showOnHome })
         .from(services).orderBy(asc(services.sortOrder), asc(services.name)),
@@ -328,7 +339,7 @@ export const getHomepage = () =>
     const locations = { states: stateRows, cities: cityRows };
     const setting = (k: string) => settings.find((r) => r.key === k)?.value ?? "";
     const branding = { logoUrl: setting("logo_url"), faviconUrl: setting("favicon_url"), copyright: setting("footer_copyright") || DEFAULT_COPYRIGHT, social: parseSocial(setting("footer_social") || null) };
-    return { banners, featured, options, sections, serviceList, locations, branding };
+    return { banners, featured, sections, serviceList, locations, branding };
   });
 
 // ---------- Page Details ----------
@@ -342,11 +353,12 @@ export const getPageDetails = () =>
   });
 
 // ---------- Content (CMS) ----------
-export const getBlogList = () =>
-  asAdmin((tx) => tx
+export const getBlogList = (page = 1) =>
+  asAdmin(async (tx) => paged(await tx
     .select({ id: blogPosts.id, title: blogPosts.title, slug: blogPosts.slug, status: blogPosts.status, isIndexable: blogPosts.isIndexable, updatedAt: blogPosts.updatedAt })
     .from(blogPosts)
-    .orderBy(desc(blogPosts.updatedAt)));
+    .orderBy(desc(blogPosts.updatedAt), desc(blogPosts.id))
+    .limit(win(page).limit).offset(win(page).offset)));
 
 /** All team members (active or not) for the admin Team page. */
 export const getTeam = () =>
@@ -358,8 +370,9 @@ export const getTeamOptions = () =>
     .where(eq(teamMembers.isActive, true)).orderBy(asc(teamMembers.sortOrder), asc(teamMembers.name)));
 
 // ---------- Contact messages ----------
-export const getContactMessages = () =>
-  asAdmin((tx) => tx.select().from(contactMessages).orderBy(desc(contactMessages.createdAt)).limit(500));
+export const getContactMessages = (page = 1) =>
+  asAdmin(async (tx) => paged(await tx.select().from(contactMessages).orderBy(desc(contactMessages.createdAt), desc(contactMessages.id))
+    .limit(win(page).limit).offset(win(page).offset)));
 
 /** Unread contact messages, for the admin nav badge and the page header. */
 export const getNewContactCount = () =>
@@ -374,19 +387,27 @@ const needsAction = sql`(${photographers.status} = 'pending' and ${photographers
 /** Work waiting for an admin, per nav item (one query). Photographers = how many photographers need action (everything of theirs is on their page). */
 export const getAdminBadges = () =>
   asAdmin(async (tx) => {
+    // Runs on every admin page. Same set as needsAction, built from the pending rows (status indexes) instead of
+    // testing every photographer for them.
     const [row] = await tx.execute<{ photographers: number; contact: number }>(sql`select
-      (select count(*) from ${photographers} where ${needsAction})::int as photographers,
+      (select count(*) from (
+        select ${photographers.id} from ${photographers} where ${photographers.status} = 'pending' and ${photographers.onboardingCompleted}
+        union select ${packages.photographerId} from ${packages} where ${packages.status} = 'pending_review'
+        union select ${portfolioSegments.photographerId} from ${portfolioSegments} join ${portfolioImages} on ${portfolioImages.segmentId} = ${portfolioSegments.id}
+          where ${portfolioImages.status} = 'pending_review'
+      ) waiting)::int as photographers,
       (select count(*) from ${contactMessages} where not ${contactMessages.isRead})::int as contact`);
     return row;
   });
 
 export const getBlogForEdit =(id: string) => asAdmin((tx) => findBlogPost(tx, eq(blogPosts.id, id)));
 
-export const getLandingList = () =>
-  asAdmin((tx) => tx
+export const getLandingList = (page = 1) =>
+  asAdmin(async (tx) => paged(await tx
     .select({ id: landingPages.id, name: landingPages.name, slug: landingPages.slug, status: landingPages.status, isIndexable: landingPages.isIndexable, updatedAt: landingPages.updatedAt })
     .from(landingPages)
-    .orderBy(desc(landingPages.updatedAt)));
+    .orderBy(desc(landingPages.updatedAt), desc(landingPages.id))
+    .limit(win(page).limit).offset(win(page).offset)));
 
 export const getLandingForEdit = (id: string) => asAdmin((tx) => findLandingPage(tx, eq(landingPages.id, id)));
 
@@ -405,18 +426,19 @@ export const getLandingOptions = () =>
 export type LandingOptions = Awaited<ReturnType<typeof getLandingOptions>>;
 
 /** Categorisation page: the service limit per category and every photographer with their category and service count. */
-export const getCategorisation = () =>
+export const getCategorisation = (f: { q?: string; page?: number } = {}) =>
   asAdmin(async (tx) => {
-    const [limits, rows] = await Promise.all([
+    const [limits, found] = await Promise.all([
       tx.select().from(photographerCategoryLimits),
       tx.select({
         id: photographers.id, name: photographers.businessName, slug: photographers.slug, status: photographers.status,
         category: effectiveCategory, newUntil: photographers.newUntil, stored: photographers.category,
-        services: sql<number>`(select count(*)::int from ${photographerServices} where ${photographerServices.photographerId} = ${photographers.id})`,
-      }).from(photographers).orderBy(asc(photographers.businessName)).limit(1000),
+        services: sql<number>`(select count(*)::int from ${photographerServices} where ${photographerServices.photographerId} = "photographers"."id")`,
+      }).from(photographers).where(f.q?.trim() ? ilike(photographers.businessName, contains(f.q)) : undefined)
+        .orderBy(asc(photographers.businessName), asc(photographers.id)).limit(win(f.page ?? 1).limit).offset(win(f.page ?? 1).offset),
     ]);
     const limitOf = Object.fromEntries(CATEGORIES.map((c) => [c, limits.find((l) => l.category === c)?.maxServices ?? null]));
-    return { limitOf, rows };
+    return { limitOf, ...paged(found) };
   });
 
 /** Lead count periods (Service count page and the photographer Analytics tab). Unknown values mean all time. */
@@ -428,7 +450,7 @@ const leadsSince = (period: LeadPeriod) =>
 type LeadCounts = { whatsapp: number; call: number };
 const noLeads = (): LeadCounts => ({ whatsapp: 0, call: 0 });
 
-export type ServiceCountFilters = { q?: string; category?: string; serviceId?: string; stateId?: string; cityId?: string; period: LeadPeriod };
+export type ServiceCountFilters = { q?: string; category?: string; serviceId?: string; stateId?: string; cityId?: string; period: LeadPeriod; page?: number };
 
 /**
  * Service count page: approved photographers with each service that has published packages (and how many of the three
@@ -439,7 +461,7 @@ export const getServiceCounts = (f: ServiceCountFilters) =>
   asAdmin(async (tx) => {
     const where = and(
       eq(photographers.status, "approved"),
-      f.q ? ilike(photographers.businessName, `%${f.q}%`) : undefined,
+      f.q ? ilike(photographers.businessName, contains(f.q)) : undefined,
       f.category && (CATEGORIES as readonly string[]).includes(f.category) ? sql`${effectiveCategory} = ${f.category}` : undefined,
       isUuid(f.stateId) ? eq(photographers.stateId, f.stateId as string) : undefined,
       isUuid(f.cityId) ? eq(photographers.cityId, f.cityId as string) : undefined,
@@ -447,18 +469,24 @@ export const getServiceCounts = (f: ServiceCountFilters) =>
         ? sql`exists (select 1 from ${packages} where ${packages.photographerId} = ${photographers.id} and ${packages.serviceId} = ${f.serviceId} and ${packages.status} = 'published')`
         : undefined,
     );
-    const [limits, rows, published, leads] = await Promise.all([
+    const [limits, found] = await Promise.all([
       tx.select().from(photographerCategoryLimits),
       tx.select({
         id: photographers.id, name: photographers.businessName, category: effectiveCategory, joined: photographers.createdAt,
-        updated: sql<Date>`greatest(${photographers.updatedAt}, (select max(${packages.updatedAt}) from ${packages} where ${packages.photographerId} = ${photographers.id}))`.mapWith(photographers.updatedAt),
-      }).from(photographers).where(where).orderBy(asc(photographers.businessName)).limit(1000),
+        updated: sql<Date>`greatest(${photographers.updatedAt}, (select max(${packages.updatedAt}) from ${packages} where ${packages.photographerId} = "photographers"."id"))`.mapWith(photographers.updatedAt),
+      }).from(photographers).where(where).orderBy(asc(photographers.businessName), asc(photographers.id))
+        .limit(win(f.page ?? 1).limit).offset(win(f.page ?? 1).offset),
+    ]);
+    const { rows, hasNext } = paged(found);
+    // Packages and leads of the listed photographers only.
+    const ids = rows.map((r) => r.id);
+    const [published, leads] = ids.length ? await Promise.all([
       tx.select({ photographerId: packages.photographerId, service: services.name, n: count() })
         .from(packages).innerJoin(services, eq(services.id, packages.serviceId))
-        .where(eq(packages.status, "published")).groupBy(packages.photographerId, services.name).orderBy(asc(services.name)),
+        .where(and(eq(packages.status, "published"), inArray(packages.photographerId, ids))).groupBy(packages.photographerId, services.name).orderBy(asc(services.name)),
       tx.select({ photographerId: contactLeads.photographerId, channel: contactLeads.channel, n: count() })
-        .from(contactLeads).where(leadsSince(f.period)).groupBy(contactLeads.photographerId, contactLeads.channel),
-    ]);
+        .from(contactLeads).where(and(inArray(contactLeads.photographerId, ids), leadsSince(f.period))).groupBy(contactLeads.photographerId, contactLeads.channel),
+    ]) : [[], []];
     const limitOf = Object.fromEntries(CATEGORIES.map((c) => [c, limits.find((l) => l.category === c)?.maxServices ?? null]));
     const byPhotographer = Map.groupBy(published, (s) => s.photographerId);
     const leadsOf = new Map<string, LeadCounts>();
@@ -467,7 +495,7 @@ export const getServiceCounts = (f: ServiceCountFilters) =>
       c[l.channel] = l.n;
       leadsOf.set(l.photographerId, c);
     }
-    return rows.map((p) => ({ ...p, limit: limitOf[p.category], services: byPhotographer.get(p.id) ?? [], leads: leadsOf.get(p.id) ?? noLeads() }));
+    return { rows: rows.map((p) => ({ ...p, limit: limitOf[p.category], services: byPhotographer.get(p.id) ?? [], leads: leadsOf.get(p.id) ?? noLeads() })), hasNext };
   });
 
 /**
@@ -509,21 +537,27 @@ export const getPhotographerAnalytics = (photographerId: string, period: LeadPer
 export type { PhotographerStatus, PackageStatus, ReviewStatus, ImageStatus };
 
 /** Ranking screen: rules, sponsored placements, choices for a new one, and the current top packages. */
-export async function getRanking() {
+export async function getRanking(page = 1) {
   return asAdmin(async (tx) => {
     const rules = await tx.execute<{ key: string; priority: number; enabled: boolean }>(sql`select key, priority, enabled from ranking_rules order by priority, key`);
     const placements = await tx.execute<{ id: string; photographer: string; service: string | null; priority: number; starts_at: string; ends_at: string }>(sql`
       select sp.id, p.business_name as photographer, s.name as service, sp.priority, sp.starts_at, sp.ends_at
       from sponsored_placements sp join photographers p on p.id = sp.photographer_id left join services s on s.id = sp.service_id
-      order by sp.ends_at desc limit 100`);
-    const people = await tx.execute<{ id: string; name: string }>(sql`select id, business_name as name from photographers where status = 'approved' order by business_name`);
+      order by sp.ends_at desc, sp.id limit ${win(page).limit} offset ${win(page).offset}`);
     const serviceList = await tx.execute<{ id: string; name: string }>(sql`select id, name from services where status = 'active' order by sort_order, name`);
-    const top = await tx.execute<{ position: number; photographer: string; service: string; level: string; category: string; rating: string; price: string }>(sql`
-      select r.position, p.business_name as photographer, s.name as service, k.level, public.effective_photographer_category(p.category, p.new_until) as category,
-        (select round(value, 2) from package_rank_signals g where g.package_id = k.id and g.key = 'rating') as rating, k.offer_price as price
+    const picked = await tx.execute<{ id: string; position: number; photographer: string; service: string; level: string; category: string; price: string }>(sql`
+      select k.id, r.position, p.business_name as photographer, s.name as service, k.level, public.effective_photographer_category(p.category, p.new_until) as category, k.offer_price as price
       from package_rank r join packages k on k.id = r.package_id join photographers p on p.id = k.photographer_id join services s on s.id = k.service_id
       where k.status = 'published' and p.status = 'approved' and s.status = 'active'
       order by r.position limit 20`);
-    return { rules: [...rules], placements: [...placements], people: [...people], services: [...serviceList], top: [...top] };
+    // The rating of these 20 from the signals view in one query: asked row by row, it re-aggregated every review each time.
+    const ratings = picked.length
+      ? await tx.execute<{ id: string; rating: string }>(sql`select package_id as id, round(value, 2) as rating from package_rank_signals
+          where key = 'rating' and package_id in (${sql.join(picked.map((t) => sql`${t.id}::uuid`), sql`, `)})`)
+      : [];
+    const ratingOf = new Map(Array.from(ratings, (r) => [r.id, r.rating]));
+    const top = Array.from(picked, (t) => ({ ...t, rating: ratingOf.get(t.id) ?? "" }));
+    const { rows: listed, hasNext } = paged([...placements]);
+    return { rules: [...rules], placements: listed, hasNext, services: [...serviceList], top };
   });
 }

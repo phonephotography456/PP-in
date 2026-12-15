@@ -14,7 +14,7 @@ const API = process.env.NEXT_PUBLIC_SUPABASE_URL, SR = process.env.SUPABASE_SERV
 const SHOTS = process.env.SHOTS_DIR;
 const sql = postgres(process.env.DATABASE_URL, { max: 1, prepare: false });
 const hdr = { apikey: SR, Authorization: `Bearer ${SR}`, "Content-Type": "application/json" };
-const CONFIRMATION = "Your review has been submitted successfully and is awaiting admin approval. It will appear publicly once approved.";
+const CONFIRMATION = "Thank you! Your review is now live. You can see it, and any reply from the photographer, under My reviews.";
 let failed = 0;
 const check = (name, ok, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok || !extra ? "" : "  -> " + extra}`); if (!ok) failed++; };
 
@@ -49,7 +49,7 @@ try {
   const anon = await newCtx(1);
   const ap = await anon.newPage();
   await ap.goto(APP + PAGE, { waitUntil: "load" });
-  check("empty state shown with no approved reviews", await shows(ap.getByText("No reviews yet. Be the first to review this service.")));
+  check("empty state shown with no reviews", await shows(ap.getByText("No reviews yet. Be the first to review this service.")));
   await ap.getByRole("button", { name: "Write a review" }).click();
   check("anonymous visitor is asked to sign in", await shows(ap.getByRole("dialog", { name: "Sign in to write a review" })));
 
@@ -72,15 +72,20 @@ try {
   await dlg.getByRole("status").waitFor();
   check("confirmation message shown (title + text left empty)", (await dlg.getByRole("status").textContent()) === CONFIRMATION);
   const [rowA] = await sql`select status, title, review_text, rating, reviewer_name from service_reviews where reviewer_user_id = ${custA.id}`;
-  check("stored as pending with null title/text", rowA?.status === "pending" && rowA.title === null && rowA.review_text === null && rowA.rating === 4, JSON.stringify(rowA));
+  check("published straight away (0049), title/text null", rowA?.status === "approved" && rowA.title === null && rowA.review_text === null && rowA.rating === 4, JSON.stringify(rowA));
+
+  // The app recomputes ranks right after the response (0058); runs start at most 30 s apart (0059), so the app waits and
+  // retries itself, and the database job is the fallback. Waiting behaviour is covered by scripts/test-rank-app.mjs.
+  let queued = -1;
+  for (let i = 0; i < 160 && queued !== 0; i++) { await new Promise((r) => setTimeout(r, 250)); queued = (await sql`select count(*)::int n from app_private.rank_queue`)[0].n; }
+  check("rank queue drained within the 30 s interval after the review was submitted", queued === 0, String(queued));
 
   await pa.goto(APP + PAGE, { waitUntil: "load" });
-  check("customer does not see own pending review as published", await shows(pa.getByText("No reviews yet. Be the first to review this service.")));
+  check("customer sees own review on the public page", await shows(pa.getByText("Alice Reviewer")));
   await pa.getByRole("button", { name: "Write a review" }).click();
-  check("customer sees own review marked Pending", await shows(pa.getByRole("dialog", { name: "Write a review" }).getByText(/Pending/i).first()));
-  await pa.screenshot({ path: SHOTS ? `${SHOTS}/customer-pending.png` : undefined });
+  check("customer is told which package they reviewed", await shows(pa.getByRole("dialog", { name: "Write a review" }).getByText(/You reviewed/)));
 
-  // ---- customer B: review with title + text (to be rejected) ----
+  // ---- customer B: review with title + text ----
   const cb = await newCtx(3);
   check("customer B logs in", await login(cb, custB, "customer"));
   const pb = await cb.newPage();
@@ -89,55 +94,43 @@ try {
   const dlgB = pb.getByRole("dialog", { name: "Write a review" });
   await dlgB.locator("select[name=packageId]").selectOption({ index: 2 });
   await dlgB.locator("label", { hasText: "2 stars" }).click();
-  await dlgB.locator("input[name=title]").fill(`Rejected title ${tag}`);
-  await dlgB.locator("textarea[name=text]").fill("Rejected body text");
+  await dlgB.locator("input[name=title]").fill(`Removed title ${tag}`);
+  await dlgB.locator("textarea[name=text]").fill("Removed body text");
   await dlgB.getByRole("button", { name: "Submit review" }).click();
   await dlgB.getByRole("status").waitFor();
   check("customer B submission confirmed", (await dlgB.getByRole("status").textContent()) === CONFIRMATION);
+  await ap.goto(APP + PAGE, { waitUntil: "load" });
+  let body = (await ap.locator("body").textContent()) ?? "";
+  check("public page shows both, average 3.0 of 2", body.includes("Alice Reviewer") && body.includes("Bob Reviewer") && body.includes("3.0") && body.includes("(2 reviews)"));
 
-  // ---- non-admins cannot reach moderation ----
+  // ---- non-admins cannot reach the admin review list ----
   const anonAdmin = await ap.goto(APP + "/admin/photographers?tab=reviews", { waitUntil: "load" });
   check("anonymous visitor cannot open admin reviews", !ap.url().includes("/admin/photographers"), ap.url() + " " + anonAdmin?.status());
-  await pa.goto(APP + "/admin/photographers?tab=reviews", { waitUntil: "load" });
-  check("customer cannot open admin reviews", !pa.url().includes("/admin/photographers") || !(await pa.getByRole("button", { name: "Approve" }).count()), pa.url());
+  await pa.goto(APP + "/admin/photographers?tab=reviews&rstatus=all", { waitUntil: "load" });
+  check("customer cannot open admin reviews", !pa.url().includes("/admin/photographers"), pa.url());
 
-  // ---- admin: moderation queue shows details; approve A, reject B ----
+  // ---- admin: sees the details, deletes a review ----
   const cad = await newCtx(4);
   check("admin logs in", await login(cad, admin, "admin"));
   const pd = await cad.newPage();
-  await pd.goto(APP + "/admin/photographers?tab=reviews&rstatus=pending", { waitUntil: "load" });
+  pd.on("dialog", (x) => x.accept());
+  await pd.goto(APP + "/admin/photographers?tab=reviews&rstatus=all", { waitUntil: "load" });
   const cardA = pd.locator(".card", { hasText: custA.email });
   const cardB = pd.locator(".card", { hasText: custB.email });
   const textA = (await cardA.textContent()) ?? "";
-  check("pending queue shows customer A review with photographer, service, package", textA.includes("Alice Reviewer") && textA.includes(target.name) && textA.includes("Basic package") && textA.includes("No written review."), textA);
-  check("pending queue shows rating", (await cardA.locator("[aria-label='4 out of 5']").count()) === 1);
+  check("admin card shows customer, photographer, package", textA.includes("Alice Reviewer") && textA.includes(target.name) && textA.includes("Basic package") && textA.includes("No written review."), textA);
+  check("admin card shows rating", (await cardA.locator("[aria-label='4 out of 5']").count()) === 1);
   const textB = (await cardB.textContent()) ?? "";
-  check("pending queue shows customer B title + description", textB.includes(`Rejected title ${tag}`) && textB.includes("Rejected body text"), textB);
-  check("status badge shows Pending", /pending/i.test(textA));
-  await pd.screenshot({ path: SHOTS ? `${SHOTS}/admin-pending.png` : undefined, fullPage: true });
-
-  await cardA.getByRole("button", { name: "Approve" }).click();
-  await pd.waitForLoadState("load");
-  await pd.waitForFunction((e) => ![...document.querySelectorAll(".card")].some((c) => c.textContent.includes(e)), custA.email);
-  await cardB.getByRole("button", { name: "Reject" }).click();
+  check("admin card shows title + description", textB.includes(`Removed title ${tag}`) && textB.includes("Removed body text"), textB);
+  await cardB.getByRole("button", { name: "Delete" }).click();
   await pd.waitForFunction((e) => ![...document.querySelectorAll(".card")].some((c) => c.textContent.includes(e)), custB.email);
-  const st = await sql`select reviewer_user_id, status, reviewed_by from service_reviews where reviewer_user_id in (${custA.id}, ${custB.id})`;
-  const by = Object.fromEntries(st.map((r) => [r.reviewer_user_id, r]));
-  check("DB: A approved, B rejected, reviewed_by = admin", by[custA.id]?.status === "approved" && by[custB.id]?.status === "rejected" && by[custA.id].reviewed_by === admin.id, JSON.stringify(st));
+  check("DB: deleted review is gone", (await sql`select 1 from service_reviews where reviewer_user_id = ${custB.id}`).length === 0);
 
-  await pd.goto(APP + "/admin/photographers?tab=reviews&rstatus=approved", { waitUntil: "load" });
-  check("approved filter lists A, not B", (await pd.locator(".card", { hasText: custA.email }).count()) === 1 && (await pd.locator(".card", { hasText: custB.email }).count()) === 0);
-  await pd.goto(APP + "/admin/photographers?tab=reviews&rstatus=rejected", { waitUntil: "load" });
-  check("rejected filter lists B, not A", (await pd.locator(".card", { hasText: custB.email }).count()) === 1 && (await pd.locator(".card", { hasText: custA.email }).count()) === 0);
-  check("rejected card offers Approve, not Reject", (await pd.locator(".card", { hasText: custB.email }).getByRole("button", { name: "Reject" }).count()) === 0);
-
-  // ---- public page: approved only, count + average from approved only ----
+  // ---- public page: what is left ----
   await ap.goto(APP + PAGE, { waitUntil: "load" });
-  const body = (await ap.locator("body").textContent()) ?? "";
-  check("public shows approved review by name", body.includes("Alice Reviewer"));
-  check("public hides rejected review", !body.includes(`Rejected title ${tag}`) && !body.includes("Bob Reviewer"));
-  check("average 4.0 from approved only", body.includes("4.0"));
-  check("count shows (1 review)", body.includes("(1 review)"));
+  body = (await ap.locator("body").textContent()) ?? "";
+  check("public shows the remaining review only", body.includes("Alice Reviewer") && !body.includes("Bob Reviewer") && !body.includes(`Removed title ${tag}`));
+  check("average 4.0 (1 review)", body.includes("4.0") && body.includes("(1 review)"));
 
   // ---- responsive: no horizontal overflow ----
   for (const [w, h] of [[375, 812], [768, 1024], [1280, 900]]) {
@@ -160,12 +153,43 @@ try {
   check("review dialog fits 375px viewport", !!dlgBox && dlgBox.x >= 0 && dlgBox.x + dlgBox.width <= 375, JSON.stringify(dlgBox));
   if (SHOTS) await pa.screenshot({ path: `${SHOTS}/dialog-375.png` });
 
-  // ---- admin un-publishes the approved review through the UI: public page drops it at once (cache invalidated) ----
-  await pd.goto(APP + "/admin/photographers?tab=reviews&rstatus=approved", { waitUntil: "load" });
-  await pd.locator(".card", { hasText: custA.email }).getByRole("button", { name: "Reject" }).click();
+  // ---- admin Reviews opens on All ----
+  await pd.goto(APP + "/admin/photographers?tab=reviews", { waitUntil: "load" });
+  check("admin Reviews defaults to All and lists published reviews", (await pd.locator("select[name=rstatus]").inputValue()) === "all" && (await pd.locator(".card", { hasText: custA.email }).count()) === 1);
+
+  // ---- load more: 50 newest first, then 20 per request, every review once ----
+  const [ids] = await sql`select ph.id ph, s.id svc, c.id extra from photographers ph, services s, lateral (select gen_random_uuid() id) c where ph.slug = ${target.slug} and s.slug = ${target.svc}`;
+  // Equal timestamps in blocks of 7 put ties on the page boundaries: the id tiebreak must neither skip nor repeat.
+  const bulk = await sql`insert into service_reviews (photographer_id, service_id, reviewer_user_id, rating, review_text, status, submitted_at)
+    select ${ids.ph}, ${ids.svc}, gen_random_uuid(), 5, 'bulk-' || ${String(tag)} || '-' || i, 'approved', now() - interval '1 day' - (i / 7) * interval '1 minute' from generate_series(1, 75) i returning id`;
+  try {
+    // Any app write on this photographer expires the cached page, so the directly inserted rows become visible.
+    await pd.goto(APP + "/admin/photographers?tab=reviews&rstatus=all", { waitUntil: "load" });
+    await pd.locator(".card", { hasText: `bulk-${tag}-1` }).first().getByRole("button", { name: "Delete" }).click();
+    for (let i = 0; i < 20 && (await sql`select count(*)::int n from service_reviews where id in ${sql(bulk.map((r) => r.id))}`)[0].n !== 74; i++) await pd.waitForTimeout(250);
+    await ap.goto(APP + PAGE, { waitUntil: "load" });
+    const section = ap.locator("section[aria-labelledby^=reviews-]");
+    const items = section.locator("ul > li");
+    await shows(items);
+    check("first view shows the 50 newest of 75", (await items.count()) === 50 && (await section.textContent()).includes("Showing 50 of 75 reviews."), String(await items.count()));
+    const more = section.getByRole("button", { name: "Load more reviews" });
+    await more.click();
+    await items.nth(69).waitFor();
+    check("one click adds 20", (await items.count()) === 70);
+    await more.click();
+    await items.nth(74).waitFor();
+    const texts = await items.allTextContents();
+    check("all 75 reachable, each once, button gone", texts.length === 75 && new Set(texts.map((t) => t.match(new RegExp(`bulk-${tag}-\\d+`))?.[0] ?? t)).size === 75 && (await more.count()) === 0, String(texts.length));
+  } finally {
+    await sql`delete from service_reviews where id in ${sql(bulk.map((r) => r.id))}`;
+  }
+
+  // ---- admin deletes the last review: public page drops it at once (cache invalidated) ----
+  await pd.goto(APP + "/admin/photographers?tab=reviews&rstatus=all", { waitUntil: "load" });
+  await pd.locator(".card", { hasText: custA.email }).getByRole("button", { name: "Delete" }).click();
   await pd.waitForFunction((e) => ![...document.querySelectorAll(".card")].some((c) => c.textContent.includes(e)), custA.email);
   await ap.goto(APP + PAGE, { waitUntil: "load" });
-  check("rejecting an approved review removes it publicly; empty state returns", await shows(ap.getByText("No reviews yet. Be the first to review this service.")));
+  check("deleting the review removes it publicly; empty state returns", await shows(ap.getByText("No reviews yet. Be the first to review this service.")));
 } catch (e) {
   console.error(e);
   failed++;

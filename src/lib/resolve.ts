@@ -62,7 +62,7 @@ export async function profileServices(tx: Tx, slug: string) {
  * the page could never be reached. scripts/test-cms.mjs checks this list against the folders in src/app.
  */
 export const RESERVED_SLUGS = new Set([
-  "about-us", "admin", "api", "apple-icon", "auth", "blog", "contact-us", "earn", "favicon", "llms", "locations", "login", "og-default",
+  "about-us", "admin", "api", "apple-icon", "auth", "blog", "contact-us", "earn", "favicon", "llms", "locations", "login", "og", "og-default",
   "photographer", "photographers", "phone-photographers", "privacy-policy", "reviewer", "robots", "search", "services", "sitemap", "terms-and-conditions",
 ]);
 

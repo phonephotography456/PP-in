@@ -3,17 +3,20 @@ import { Act } from "@/components/AdminForm";
 import { formatDate } from "@/components/CmsViews";
 import { DataTable, PageTitle } from "@/components/PanelUI";
 import { StatusBadge } from "@/components/StatusBadge";
-import { getBlogList } from "@/lib/admin-data";
+import { Pager } from "@/components/Pager";
+import { getBlogList, pageOf } from "@/lib/admin-data";
 import { deleteBlogPost, setBlogStatus } from "../actions";
 
 export const metadata = { title: "Admin Blog Posts" };
 
-export default async function AdminBlog() {
-  const rows = await getBlogList();
+export default async function AdminBlog({ searchParams }: PageProps<"/admin/blog">) {
+  const sp = await searchParams;
+  const page = pageOf(sp.page);
+  const { rows, hasNext } = await getBlogList(page);
   return (
     <>
       <PageTitle title="Blog posts" sub="Content management. Only published posts appear on /blog." action={<Link href="/admin/blog/new" className="btn-primary">New post</Link>} />
-      {rows.length === 0 ? <p className="card p-6 text-sm text-muted">No posts yet.</p> : (
+      {rows.length === 0 ? <p className="card p-6 text-sm text-muted">{page > 1 ? "No more posts." : "No posts yet."}</p> : (
         <DataTable head={["Title", "Status", "Updated", "Actions"]}>
           {rows.map((r) => (
             <tr key={r.id}>
@@ -35,6 +38,7 @@ export default async function AdminBlog() {
           ))}
         </DataTable>
       )}
+      <Pager path="/admin/blog" sp={sp} page={page} hasNext={hasNext} />
     </>
   );
 }

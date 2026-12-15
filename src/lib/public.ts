@@ -13,8 +13,9 @@ import { withAnon } from "@/db/with-anon";
 import { DEFAULT_COPYRIGHT, parseSocial } from "@/lib/footer";
 import { LEVELS, PRICE_RANGES, youtubeId, type Category, type Level } from "@/lib/format";
 import { effectiveCategory } from "@/lib/category";
+import { BUDGET_BIT, type Offer } from "@/lib/offers";
 import { findBlogPost, findLandingPage, publishedBlog, publishedLanding } from "@/lib/cms";
-import { photographerPosition, pickPackageIds, rankPosition } from "@/lib/ranking";
+import { photographerPositions, pickPackageIds, rankPosition } from "@/lib/ranking";
 import { findListing, findLocation, findService, type Tx } from "@/lib/resolve";
 
 /**
@@ -56,7 +57,8 @@ const cityHasPhotographers = sql`exists (select 1 from ${photographers} p where 
 
 export type FilterOptions = Awaited<ReturnType<typeof getFilterOptions>>;
 
-export async function getFilterOptions() {
+/** `budget` = a landing page's own price bounds, offered as price "lp". */
+export async function getFilterOptions(budget?: { min?: number; max?: number }) {
   "use cache";
   pub("public", INDEX_TAG);
   return withAnon(async (tx) => {
@@ -71,15 +73,21 @@ export async function getFilterOptions() {
         .where(and(eq(smartphoneModels.status, "active"), eq(smartphoneBrands.status, "active")))
         .orderBy(asc(smartphoneBrands.sortOrder), asc(smartphoneBrands.name), asc(smartphoneModels.sortOrder), asc(smartphoneModels.name)),
       // What search can actually return (same rules as packageWhere): the public filters offer only these combinations.
+      // Grouped to (service, city, level, price class) with the phone models as a list: one row per package and model
+      // was megabytes in the browser. See lib/offers.ts.
       tx
-        .selectDistinct({ service: services.slug, state: states.slug, city: cities.slug, level: packages.level, price: packages.offerPrice, model: photographerPhones.modelId })
+        .select({
+          service: services.slug, state: states.slug, city: cities.slug, level: packages.level, price: priceClass(budget),
+          models: sql<string[]>`array_remove(array_agg(distinct ${photographerPhones.modelId}), null)`,
+        })
         .from(packages)
         .innerJoin(photographers, eq(photographers.id, packages.photographerId))
         .innerJoin(services, eq(services.id, packages.serviceId))
         .innerJoin(cities, eq(cities.id, photographers.cityId))
         .innerJoin(states, eq(states.id, photographers.stateId))
         .leftJoin(photographerPhones, eq(photographerPhones.photographerId, photographers.id))
-        .where(packageWhere({})),
+        .where(packageWhere({}))
+        .groupBy(sql`1, 2, 3, 4, 5`),
     ]);
     const brands: { slug: string; name: string; models: { id: string; name: string }[] }[] = [];
     for (const m of models) {
@@ -87,8 +95,30 @@ export async function getFilterOptions() {
       if (!b) brands.push((b = { slug: m.brandSlug, name: m.brand, models: [] }));
       b.models.push({ id: m.id, name: m.name });
     }
-    return { services: svc, states: st, cities: ci, brands, offers: offerRows.map((o) => ({ ...o, price: num(o.price) })) };
+    const serviceAt = new Map(svc.map((s, i) => [s.slug, i]));
+    const cityAt = new Map(ci.map((c, i) => [`${c.stateSlug}/${c.slug}`, i]));
+    const modelAt = new Map(brands.flatMap((b) => b.models).map((m, i) => [m.id, i]));
+    const offers = offerRows.flatMap((o): Offer[] => {
+      const s = serviceAt.get(o.service);
+      const c = cityAt.get(`${o.state}/${o.city}`);
+      // An inactive model is not in the list and so can never be chosen.
+      return s === undefined || c === undefined ? [] : [[s, c, LEVELS.indexOf(o.level), o.price, o.models.flatMap((m) => modelAt.get(m) ?? [])]];
+    });
+    return { services: svc, states: st, cities: ci, brands, offers };
   });
+}
+
+/** Which price ranges (and the page budget) an offer price falls in, as the bits of lib/offers.ts. */
+function priceClass(budget?: { min?: number; max?: number }) {
+  const bits = PRICE_RANGES.map((r, i) => sql`case when ${packages.offerPrice} >= ${r.min} and ${packages.offerPrice} < ${r.max} then ${sql.raw(String(1 << i))} else 0 end`);
+  if (budget) {
+    const inside = and(
+      budget.min !== undefined ? gte(packages.offerPrice, String(budget.min)) : undefined,
+      budget.max !== undefined ? lte(packages.offerPrice, String(budget.max)) : undefined,
+    );
+    bits.push(sql`case when ${inside ?? sql`true`} then ${sql.raw(String(BUDGET_BIT))} else 0 end`);
+  }
+  return sql<number>`(${sql.join(bits, sql` + `)})::int`;
 }
 
 // ---------- Package cards (homepage, search, service pages) ----------
@@ -208,19 +238,8 @@ const toCard = (r: PkgRow): PackageCardData => ({
 });
 
 const searchQuery = (f: Filters, limit: number, page: number) => async (tx: Tx) => {
-  const where = packageWhere(f);
-  // Two steps: pick this page's ids (filter + rank), then load card details for those only.
-  const [picked, [{ total }]] = await Promise.all([
-    pickPackageIds(tx, where, f.sort, limit, (page - 1) * limit),
-    tx
-      .select({ total: count() })
-      .from(packages)
-      .innerJoin(photographers, eq(photographers.id, packages.photographerId))
-      .innerJoin(services, eq(services.id, packages.serviceId))
-      .innerJoin(cities, eq(cities.id, photographers.cityId))
-      .innerJoin(states, eq(states.id, photographers.stateId))
-      .where(where),
-  ]);
+  // Two steps: pick this page's ids (filter + rank + total), then load card details for those only.
+  const { picked, total } = await pickPackageIds(tx, packageWhere(f), f.sort, limit, (page - 1) * limit);
   const rows = picked.length ? await packageFrom(tx).base.where(inArray(packages.id, picked.map((x) => x.id))) : [];
   const cards = new Map(rows.map((r) => [r.id, toCard(r)]));
   return { items: picked.flatMap((x) => { const card = cards.get(x.id); return card ? [{ ...card, sponsored: x.sponsored }] : []; }), total };
@@ -262,8 +281,11 @@ export async function getServiceShowcase(f: Filters & { service: string }) {
       .select({ id: best.id, rank: sql<number>`row_number() over (partition by ${best.level} order by ${best.pos}, ${best.id})`.as("rank") })
       .from(best)
       .as("ranked");
+    // Ids first, cards second: as one query the card joins and their lateral lookups ran for every matching package.
+    const ids = await tx.select({ id: ranked.id }).from(ranked).where(sql`${ranked.rank} <= ${SHOWCASE_SLOTS.length}`);
+    if (!ids.length) return [];
     const rows = await packageFrom(tx).base
-      .where(inArray(packages.id, tx.select({ id: ranked.id }).from(ranked).where(sql`${ranked.rank} <= ${SHOWCASE_SLOTS.length}`)))
+      .where(inArray(packages.id, ids.map((x) => x.id)))
       .orderBy(sql`(select position from package_rank where package_id = "packages"."id")`, asc(packages.offerPrice), asc(packages.id));
     const pool = rows.map(toCard);
     const used = new Set<string>();
@@ -315,14 +337,19 @@ export async function listPhotographers(f: { state?: string; city?: string; serv
   pub(lifeOf(f), ...locationTags(f));
   return withAnon(async (tx) => {
     const where = photographerWhere(f);
-    const from = () => tx.select(photographerCols).from(photographers).leftJoin(cities, eq(cities.id, photographers.cityId)).leftJoin(states, eq(states.id, photographers.stateId));
+    const from = () => tx.select({ ...photographerCols, total: sql<number>`count(*) over ()::int` }).from(photographers).leftJoin(cities, eq(cities.id, photographers.cityId)).leftJoin(states, eq(states.id, photographers.stateId));
     // Location-filtered pages need an active location; the unfiltered list keeps photographers without one out too.
     const active = and(where, eq(cities.isActive, true), eq(states.isActive, true));
-    const [rows, [{ total }]] = await Promise.all([
-      from().where(active).orderBy(photographerPosition(f.service), desc(photographers.createdAt), asc(photographers.id)).limit(PAGE_SIZE).offset((Math.max(1, page) - 1) * PAGE_SIZE),
-      tx.select({ total: count() }).from(photographers).leftJoin(cities, eq(cities.id, photographers.cityId)).leftJoin(states, eq(states.id, photographers.stateId)).where(active),
-    ]);
-    return { items: await withServices(tx, rows), total };
+    const positions = photographerPositions(tx, f.service);
+    const rows = await from()
+      .leftJoin(positions, eq(positions.photographerId, photographers.id))
+      .where(active)
+      .orderBy(sql`${positions.best} asc nulls last`, desc(photographers.createdAt), asc(photographers.id))
+      .limit(PAGE_SIZE)
+      .offset((Math.max(1, page) - 1) * PAGE_SIZE);
+    // count(*) over () = all matches before the LIMIT; a page past the end has no rows (the page then shows "none").
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- total is split off the card rows
+    return { items: await withServices(tx, rows.map(({ total: _total, ...r }) => r)), total: rows[0]?.total ?? 0 };
   });
 }
 
@@ -496,11 +523,12 @@ export async function getCoverage(f: { state?: string; city?: string; service?: 
   "use cache";
   pub(lifeOf(f), ...locationTags(f));
   return withAnon(async (tx) => {
-    const rows = await tx
+    const base = tx
       .select({
-        photographer: photographers.id, serviceSlug: services.slug, serviceName: services.name,
-        stateSlug: states.slug, stateName: states.name, citySlug: cities.slug, cityName: cities.name,
-        from: sql<string>`min(${packages.offerPrice})`,
+        photographer: sql<string>`${photographers.id}`.as("photographer_id"), serviceSlug: sql<string>`${services.slug}`.as("service_slug"), serviceName: sql<string>`${services.name}`.as("service_name"),
+        stateSlug: sql<string>`${states.slug}`.as("state_slug"), stateName: sql<string>`${states.name}`.as("state_name"), citySlug: sql<string>`${cities.slug}`.as("city_slug"), cityName: sql<string>`${cities.name}`.as("city_name"),
+        price: sql<string>`${packages.offerPrice}`.as("price"),
+        serviceSort: sql<number>`${services.sortOrder}`.as("service_sort"), stateSort: sql<number>`${states.sortOrder}`.as("state_sort"), citySort: sql<number>`${cities.sortOrder}`.as("city_sort"),
       })
       .from(packages)
       .innerJoin(photographers, eq(photographers.id, packages.photographerId))
@@ -508,25 +536,28 @@ export async function getCoverage(f: { state?: string; city?: string; service?: 
       .innerJoin(cities, eq(cities.id, photographers.cityId))
       .innerJoin(states, eq(states.id, photographers.stateId))
       .where(packageWhere(f))
-      .groupBy(photographers.id, services.id, states.id, cities.id)
-      .orderBy(asc(services.sortOrder), asc(services.name), asc(states.sortOrder), asc(states.name), asc(cities.sortOrder), asc(cities.name));
-
-    // Group rows by key; per group: distinct photographers and the lowest price.
-    const group = <T,>(keyOf: (r: (typeof rows)[number]) => string, pick: (r: (typeof rows)[number]) => T) => {
-      const m = new Map<string, { item: T; ids: Set<string>; from: number }>();
-      for (const r of rows) {
-        const g = m.get(keyOf(r)) ?? { item: pick(r), ids: new Set<string>(), from: Infinity };
-        g.ids.add(r.photographer);
-        g.from = Math.min(g.from, num(r.from));
-        m.set(keyOf(r), g);
-      }
-      return [...m.values()].map((g) => ({ ...g.item, photographers: g.ids.size, from: g.from }));
-    };
+      .as("base");
+    // One scan, three groupings (per service, per city, everything): a handful of rows instead of thousands.
+    const rows = await tx
+      .select({
+        serviceSlug: base.serviceSlug, serviceName: base.serviceName, stateSlug: base.stateSlug, stateName: base.stateName, citySlug: base.citySlug, cityName: base.cityName,
+        photographers: sql<number>`count(distinct ${base.photographer})::int`, from: sql<string | null>`min(${base.price})`,
+      })
+      .from(base)
+      .groupBy(sql`grouping sets ((${base.serviceSlug}, ${base.serviceName}), (${base.stateSlug}, ${base.stateName}, ${base.citySlug}, ${base.cityName}), ())`)
+      // Services in admin order; a place where it first appears going through the services, then by state and city.
+      // Arrays compare element by element, so min() is the first (sort order, name) pair. The offset keeps the text sortable.
+      .orderBy(
+        sql`min(array[(${base.serviceSort}::bigint + 3000000000)::text, ${base.serviceName}])`,
+        sql`min(${base.stateSort})`, sql`min(${base.stateName})`, sql`min(${base.citySort})`, sql`min(${base.cityName})`,
+      );
+    const price = (r: (typeof rows)[number]) => num(r.from);
+    const total = rows.find((r) => r.serviceSlug === null && r.citySlug === null);
     return {
-      services: group((r) => r.serviceSlug, (r) => ({ slug: r.serviceSlug, name: r.serviceName })),
-      places: group((r) => `${r.stateSlug}/${r.citySlug}`, (r) => ({ stateSlug: r.stateSlug, stateName: r.stateName, citySlug: r.citySlug, cityName: r.cityName })),
-      photographers: new Set(rows.map((r) => r.photographer)).size,
-      from: rows.length ? Math.min(...rows.map((r) => num(r.from))) : null,
+      services: rows.filter((r) => r.serviceSlug !== null).map((r) => ({ slug: r.serviceSlug, name: r.serviceName, photographers: r.photographers, from: price(r) })),
+      places: rows.filter((r) => r.citySlug !== null).map((r) => ({ stateSlug: r.stateSlug, stateName: r.stateName, citySlug: r.citySlug, cityName: r.cityName, photographers: r.photographers, from: price(r) })),
+      photographers: total?.photographers ?? 0,
+      from: total?.from ? price(total) : null,
     };
   });
 }
@@ -616,23 +647,40 @@ async function portfolioFor(tx: Tx, photographerId: string, segmentSlug: string)
   return rows;
 }
 
-export type PublicReview = { id: string; rating: number; title: string | null; text: string | null; name: string | null; date: Date; level: Level | null; reply: string | null; repliedAt: Date | null };
+export type PublicReview = { id: string; rating: number; title: string | null; text: string | null; name: string | null; date: Date; level: Level | null; reply: string | null; repliedAt: Date | null; /** Full-precision timestamp, with id the "load more" cursor. */ at: string };
 /** Published packages a customer can review for this photographer, grouped by service. */
 export type ReviewTarget = { serviceId: string; serviceName: string; packages: { id: string; level: Level }[] };
+
+export const REVIEWS_FIRST = 50;
+export const REVIEWS_MORE = 20;
+
+/** Newest first; id breaks ties so a cursor never skips or repeats a review. */
+const reviewRows = (tx: Tx, where: SQL | undefined, limit: number) =>
+  tx
+    .select({ id: serviceReviews.id, rating: serviceReviews.rating, title: serviceReviews.title, text: serviceReviews.reviewText, name: serviceReviews.reviewerName, date: serviceReviews.submittedAt, level: packages.level, reply: serviceReviews.replyText, repliedAt: serviceReviews.repliedAt, at: sql<string>`${serviceReviews.submittedAt}::text` })
+    .from(serviceReviews)
+    .leftJoin(packages, eq(packages.id, serviceReviews.packageId))
+    .where(where)
+    .orderBy(desc(serviceReviews.submittedAt), desc(serviceReviews.id))
+    .limit(limit)
+    .then((r): PublicReview[] => r);
+
+/** The next page of older reviews. Not cached: every cursor would be a new entry. Only for approved photographers. */
+export async function getOlderReviews(photographerId: string, serviceId: string, at: string, id: string) {
+  const rows = await withAnon((tx) => reviewRows(tx, and(
+    eq(serviceReviews.photographerId, photographerId), eq(serviceReviews.serviceId, serviceId), eq(serviceReviews.status, "approved"),
+    sql`(${serviceReviews.submittedAt}, ${serviceReviews.id}) < (${at}::timestamptz, ${id}::uuid)`,
+    sql`exists (select 1 from ${photographers} p where p.id = ${photographerId} and p.status = 'approved')`,
+  ), REVIEWS_MORE + 1));
+  return { items: rows.slice(0, REVIEWS_MORE), hasMore: rows.length > REVIEWS_MORE };
+}
 
 /** Approved reviews for one photographer + service. The count and average come from approved rows only. */
 async function approvedReviews(tx: Tx, photographerId: string, serviceId: string) {
   const approved = and(eq(serviceReviews.photographerId, photographerId), eq(serviceReviews.serviceId, serviceId), eq(serviceReviews.status, "approved"));
   const [[agg], items] = await Promise.all([
     tx.select({ count: count(), avg: sql<string | null>`avg(${serviceReviews.rating})` }).from(serviceReviews).where(approved),
-    tx
-      .select({ id: serviceReviews.id, rating: serviceReviews.rating, title: serviceReviews.title, text: serviceReviews.reviewText, name: serviceReviews.reviewerName, date: serviceReviews.submittedAt, level: packages.level, reply: serviceReviews.replyText, repliedAt: serviceReviews.repliedAt })
-      .from(serviceReviews)
-      .leftJoin(packages, eq(packages.id, serviceReviews.packageId))
-      .where(approved)
-      .orderBy(desc(serviceReviews.submittedAt))
-      .limit(50)
-      .then((r): PublicReview[] => r),
+    reviewRows(tx, approved, REVIEWS_FIRST),
   ]);
   return { count: agg.count, average: agg.avg === null ? null : Number(agg.avg), items };
 }

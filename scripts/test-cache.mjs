@@ -9,7 +9,8 @@ import postgres from "postgres";
 import pathToRegexp from "next/dist/compiled/path-to-regexp/index.js";
 const { match } = pathToRegexp;
 import { BYPASS_QUERY, EDGE_SOURCES, EDGE_TTL, NON_HTML_REQUEST_HEADERS, PRIVATE_SOURCES, edgeHeaderRules } from "../src/lib/edge-cache.ts";
-import { Invalidation, photographerPlan } from "../src/lib/cache-tags.ts";
+import { FOUND_MS, MISSING_MS, routeMemo } from "../src/lib/route-memo.ts";
+import { BLOG_TAG, INDEX_TAG, PUBLIC_TAG, SITEMAP_TAG, blogPlan, landingPlan, Invalidation, photographerPlan } from "../src/lib/cache-tags.ts";
 
 let failed = 0;
 const check = (name, ok, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : extra ? "  -> " + extra : ""}`); if (!ok) failed++; };
@@ -37,6 +38,29 @@ check("edge rules only ever send Cloudflare-CDN-Cache-Control (browsers and Verc
 check("private sources cover admin, photographer, reviewer, login and auth routes", ["/admin/:path*", "/photographer/:path*", "/reviewer/:path*", "/login", "/api/auth/:path*"].every((p) => PRIVATE_SOURCES.includes(p)));
 check("no private path matches an edge source", ["/admin/x", "/photographer/dashboard", "/reviewer/login", "/login", "/api/auth/me"].every((p) => Object.values(EDGE_SOURCES).flat().every((src) => !match(src)(p))));
 
+// ---------------- Part A: the Proxy's route memo ----------------
+{
+  let clock = 0, loads = 0, exists = false;
+  const memo = routeMemo(true, () => clock);
+  const ask = () => memo("k", async () => (loads++, exists), Boolean);
+  await ask(); exists = true;
+  clock = MISSING_MS - 1;
+  check("route memo: a 404 answer is reused below the negative lifetime", (await ask()) === false && loads === 1);
+  clock = MISSING_MS;
+  check("route memo: a newly published page is found after at most 10 s", MISSING_MS <= 10_000 && (await ask()) === true && loads === 2);
+  clock += FOUND_MS - 1;
+  check("route memo: an existing page is reused for 60 s", (await ask()) === true && loads === 2);
+}
+
+// ---------------- Part A: sitemap (app/sitemap.ts is tagged public, index, blog, sitemap) ----------------
+{
+  const sitemap = new Set([PUBLIC_TAG, INDEX_TAG, BLOG_TAG, SITEMAP_TAG]);
+  const reaches = (tags) => tags.some((t) => sitemap.has(t));
+  check("sitemap: photographer, article, landing page and site-wide writes all expire it",
+    reaches(photographerPlan({ slug: "a", state: null, city: null, services: [] }).tags) && reaches(blogPlan(["x"]).tags) && reaches(landingPlan(["y"]).tags)
+    && reaches(new Invalidation().all().effective.tags) && reaches(new Invalidation().effective.tags));
+}
+
 // ---------------- Part A: invalidation plans ----------------
 const fp = { slug: "studio-a", state: "delhi", city: "new-delhi", services: ["wedding", "portrait"] };
 const plan = photographerPlan(fp);
@@ -53,7 +77,8 @@ check("photographer without a location: no state/city tags", !noLoc.tags.some((t
 const blog = new Invalidation().blog(["old-slug", "new-slug"]).effective;
 check("blog edit: article tags + URLs only", !blog.everything && has(blog.tags, "blog:old-slug") && has(blog.tags, "blog:new-slug") && has(blog.tags, "blog") && has(blog.paths, "/blog/new-slug") && !has(blog.tags, "home"));
 const landing = new Invalidation().landing(["best-wedding"]).effective;
-check("landing page edit: its tag and URL only", has(landing.tags, "landing:best-wedding") && has(landing.paths, "/best-wedding") && landing.tags.length === 1);
+// The sitemap lists landing pages, so the edit also expires its cache entry.
+check("landing page edit: its tag, the sitemap and its URL only", has(landing.tags, "landing:best-wedding") && has(landing.tags, "sitemap") && has(landing.paths, "/best-wedding") && landing.tags.length === 2);
 const home = new Invalidation().home().effective;
 check("homepage content edit: homepage only", !home.everything && home.tags.join() === "home" && home.paths.join() === "/");
 const unknown = new Invalidation().effective;

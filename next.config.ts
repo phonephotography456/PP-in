@@ -78,7 +78,9 @@ const nextConfig: NextConfig = {
   // staleTimes: the browser reuses a visited page for 10 min (public pages 30 min), so going back and forth is instant
   // with no skeleton and no request. Server data is already cached up to an hour.
   // Saving anything calls revalidatePath, which drops this client cache at once, so edits never show stale.
-  experimental: { staleTimes: { dynamic: 600, static: 1800 } },
+  // The build renders every public page against the live database: render fewer at once (default 8 per worker) so it
+  // does not starve the running site, and retry a page whose query timed out instead of failing the build.
+  experimental: { staleTimes: { dynamic: 600, static: 1800 }, staticGenerationMaxConcurrency: 2, staticGenerationRetryCount: 2 },
   // Drop Sentry's debug logging and (browser-unused) tracing code from the bundles where the bundler can.
   compiler: { define: { __SENTRY_DEBUG__: "false" } },
   cacheComponents: true,

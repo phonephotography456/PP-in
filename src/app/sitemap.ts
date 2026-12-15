@@ -1,4 +1,8 @@
 import type { MetadataRoute } from "next";
+import { cacheLife, cacheTag } from "next/cache";
+import { connection } from "next/server";
+import { CACHE_LIFE } from "@/lib/cache-life";
+import { BLOG_TAG, INDEX_TAG, PUBLIC_TAG, SITEMAP_TAG } from "@/lib/cache-tags";
 import { countLandingResults, getLandingPage } from "@/lib/public";
 import { getSitemapData } from "@/lib/sitemap-data";
 import { canonicalUrl } from "@/lib/site";
@@ -10,6 +14,15 @@ const STATIC = ["/earn", "/about-us", "/contact-us", "/privacy-policy", "/terms-
 const HUBS = ["/phone-photographers", "/services", "/locations"];
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  await connection(); // never baked into the build
+  return entries();
+}
+
+/** Built once and reused until a public write expires one of these tags (lib/invalidate.ts), at most an hour. */
+async function entries(): Promise<MetadataRoute.Sitemap> {
+  "use cache";
+  cacheLife(CACHE_LIFE.public);
+  cacheTag(PUBLIC_TAG, INDEX_TAG, BLOG_TAG, SITEMAP_TAG);
   const d = await getSitemapData();
   const entries: MetadataRoute.Sitemap = [
     { url: canonicalUrl("/"), lastModified: d.latest },

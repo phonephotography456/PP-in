@@ -5,9 +5,10 @@ import { PanelPrice } from "@/components/PanelPrice";
 import { Photo } from "@/components/Photo";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Pager } from "@/components/Pager";
+import { PhotographerPicker } from "@/components/PhotographerPicker";
 import { LinkTabs } from "@/components/Tabs";
 import {
-  PHOTOGRAPHER_SORTS, PHOTOGRAPHER_STATUSES, REVIEW_STATUSES, getPhotographerDetail, getPhotographerOptions, getPhotographers, getReviews,
+  PHOTOGRAPHER_SORTS, PHOTOGRAPHER_STATUSES, REVIEW_STATUSES, getPhotographerDetail, getPhotographerName, getPhotographers, getReviews,
   getServiceOptions, isUuid, pageOf, getPhotographerAnalytics, leadPeriod, LEAD_PERIODS, type LeadPeriod,
 } from "@/lib/admin-data";
 import { StateCity } from "@/components/StateCity";
@@ -373,24 +374,21 @@ async function PhotographersTab({ sp }: { sp: Params }) {
 }
 
 async function ReviewsTab({ sp }: { sp: Params }) {
-  // Default to the moderation queue; "all" is an explicit choice.
-  const status = first(sp.rstatus) ?? "pending";
+  // Reviews publish at once (0049), so there is no queue to default to.
+  const status = first(sp.rstatus) ?? "all";
   const photographerId = first(sp.rphotographer) ?? "";
   const serviceId = first(sp.rservice) ?? "";
   const page = pageOf(sp.rpage);
-  const [{ rows: reviews, hasNext }, photographers, services] = await Promise.all([
+  const [{ rows: reviews, hasNext }, chosen, services] = await Promise.all([
     getReviews({ photographerId, serviceId, status: status === "all" ? undefined : status, page }),
-    getPhotographerOptions(),
+    getPhotographerName(photographerId),
     getServiceOptions(),
   ]);
   return (
     <>
       <form className="mb-4 grid gap-3 sm:grid-cols-4">
         <input type="hidden" name="tab" value="reviews" />
-        <select name="rphotographer" defaultValue={photographerId} className="input">
-          <option value="">All photographers</option>
-          {photographers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
+        <PhotographerPicker key={photographerId} name="rphotographer" selected={chosen} any="All photographers" />
         <select name="rservice" defaultValue={serviceId} className="input">
           <option value="">All services</option>
           {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}

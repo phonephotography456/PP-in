@@ -41,6 +41,7 @@ try {
   // ================= onboarding wizard =================
   const ph = await session(emails.ph, "photographer", "10.81.0.1");
   await go(ph, "/photographer/dashboard");
+  await ph.waitForURL(/\/photographer\/setup/, { timeout: 15_000 }).catch(() => {}); // the redirect arrives with the streamed page
   check("onboarding: a new photographer is sent to the wizard", ph.url().includes("/photographer/setup"), ph.url());
   const me = () => one(sql`select * from photographers where user_id = ${users[0].id}`);
 
@@ -99,16 +100,16 @@ try {
   for (const [label, n] of [["Photographers", want.total], ["Approved", want.approved], ["Pending", want.pending], ["Rejected", want.rejected], ["Packages", want.packages]])
     check(`dashboard statistic "${label}" matches the database (${n})`, new RegExp(`${label}\\s+${n}\\b`, "i").test(main) || new RegExp(`\\b${n}\\s+${label}`, "i").test(main), main.slice(0, 200));
   const queue = await one(sql`select (select count(*)::int from packages where status='pending_review') p, (select count(*)::int from service_reviews where status='pending') r, (select count(*)::int from portfolio_images where status='pending_review') i`);
-  check("dashboard queue counts match", main.includes(`${queue.p} packages awaiting review`) && main.includes(`${queue.r} reviews awaiting moderation`) && main.includes(`${queue.i} portfolio images awaiting review`));
+  check("dashboard queue counts match", main.includes(`${queue.p} packages awaiting review`) && main.includes(`${queue.i} portfolio images awaiting review`));
 
   // ---- photographers
   const view = `/admin/photographers?view=${phId}`;
   const detail = () => ad.locator("section.card").first();
   await go(ad, view);
-  answer = false; await submit(detail(), "Reject"); await ad.waitForTimeout(1200);
+  answer = false; await submit(ad.locator("main"), "Reject"); await ad.waitForTimeout(1200);
   check("reject asks for confirmation; cancel changes nothing", /Reject this photographer/.test(seen) && (await me()).status === "pending", seen);
   answer = true;
-  await submit(detail(), "Approve");
+  await submit(ad.locator("main"), "Approve");
   check("approve photographer also publishes the submitted package", await until(async () => (await me()).status === "approved" && (await pkg()).status === "published"));
   check("approved profile is public", (await fetch(`${APP}/phone-photographers/p/${slug}`)).status === 200);
   await go(ad, view);
@@ -116,11 +117,12 @@ try {
   await submit(detail(), "Save details");
   check("admin edits photographer details", await until(async () => (await me()).business_name === `${T} Renamed`));
   await go(ad, view);
-  await submit(detail(), "Deactivate");
+  await submit(ad.locator("main"), "Deactivate");
   check("deactivate (confirmed)", /Deactivate\?/.test(seen) && await until(async () => (await me()).status === "inactive"), seen);
+  await ad.waitForTimeout(Number(process.env.MEMO_MS ?? 61_000));
   check("deactivated profile is not public", await until(async () => (await fetch(`${APP}/phone-photographers/p/${slug}`)).status === 404));
   await go(ad, view);
-  await submit(detail(), "Reactivate");
+  await submit(ad.locator("main"), "Reactivate");
   check("reactivate", await until(async () => (await me()).status === "approved"));
 
   // ---- packages

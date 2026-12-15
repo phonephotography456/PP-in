@@ -3,17 +3,20 @@ import { Act } from "@/components/AdminForm";
 import { formatDate } from "@/components/CmsViews";
 import { DataTable, PageTitle } from "@/components/PanelUI";
 import { StatusBadge } from "@/components/StatusBadge";
-import { getLandingList } from "@/lib/admin-data";
+import { Pager } from "@/components/Pager";
+import { getLandingList, pageOf } from "@/lib/admin-data";
 import { deleteLandingPage, setLandingStatus } from "../actions";
 
 export const metadata = { title: "Admin Landing Pages" };
 
-export default async function AdminLandingPages() {
-  const rows = await getLandingList();
+export default async function AdminLandingPages({ searchParams }: PageProps<"/admin/landing-pages">) {
+  const sp = await searchParams;
+  const page = pageOf(sp.page);
+  const { rows, hasNext } = await getLandingList(page);
   return (
     <>
       <PageTitle title="Landing pages" sub="Content management. SEO pages whose photographer listings come from their filters." action={<Link href="/admin/landing-pages/new" className="btn-primary">New landing page</Link>} />
-      {rows.length === 0 ? <p className="card p-6 text-sm text-muted">No landing pages yet.</p> : (
+      {rows.length === 0 ? <p className="card p-6 text-sm text-muted">{page > 1 ? "No more pages." : "No landing pages yet."}</p> : (
         <DataTable head={["Page", "Status", "Updated", "Actions"]}>
           {rows.map((r) => (
             <tr key={r.id}>
@@ -35,6 +38,7 @@ export default async function AdminLandingPages() {
           ))}
         </DataTable>
       )}
+      <Pager path="/admin/landing-pages" sp={sp} page={page} hasNext={hasNext} />
     </>
   );
 }

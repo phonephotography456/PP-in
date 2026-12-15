@@ -1,6 +1,8 @@
 import { Act, AdminForm } from "@/components/AdminForm";
 import { DataTable, Field, PageTitle } from "@/components/PanelUI";
-import { getRanking } from "@/lib/admin-data";
+import { Pager } from "@/components/Pager";
+import { PhotographerPicker } from "@/components/PhotographerPicker";
+import { getRanking, pageOf } from "@/lib/admin-data";
 import { CATEGORY_LABEL, LEVEL_LABEL, inr, type Category, type Level } from "@/lib/format";
 import { MAX_PER_PHOTOGRAPHER, SPONSORED_SLOTS } from "@/lib/ranking";
 import { addSponsoredPlacement, removeSponsoredPlacement, saveRankingRules } from "../actions";
@@ -15,8 +17,10 @@ const RULE_LABEL: Record<string, string> = {
 };
 const day = (d: string) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
-export default async function RankingPage() {
-  const { rules, placements, people, services, top } = await getRanking();
+export default async function RankingPage({ searchParams }: PageProps<"/admin/ranking">) {
+  const sp = await searchParams;
+  const page = pageOf(sp.page);
+  const { rules, placements, hasNext, services, top } = await getRanking(page);
   return (
     <>
       <PageTitle title="Ranking" sub={`Order of packages in the "Recommended" view. A photographer's next package after ${MAX_PER_PHOTOGRAPHER} waits for the others.`} />
@@ -33,9 +37,10 @@ export default async function RankingPage() {
 
       <h2 className="mb-3 mt-8 font-bold">Sponsored placements (up to {SPONSORED_SLOTS} at the top, labelled &quot;Sponsored&quot;)</h2>
       <AdminForm action={addSponsoredPlacement} submit="Add placement" className="card grid gap-4 p-6 sm:grid-cols-5">
-        <Field label="Photographer">
-          <select name="photographerId" required defaultValue="" className="input"><option value="" disabled>Choose</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-        </Field>
+        <div>
+          <p className="label">Photographer</p>
+          <PhotographerPicker name="photographerId" approvedOnly required any="Choose" />
+        </div>
         <Field label="Service">
           <select name="serviceId" defaultValue="" className="input"><option value="">All services</option>{services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
         </Field>
@@ -57,6 +62,7 @@ export default async function RankingPage() {
             </tr>
           ))}
         </DataTable>
+        <Pager path="/admin/ranking" sp={sp} page={page} hasNext={hasNext} />
       </div>
 
       <h2 className="mb-3 mt-8 font-bold">Current top 20 packages</h2>

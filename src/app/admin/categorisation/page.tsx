@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { AdminForm } from "@/components/AdminForm";
 import { DataTable, Field, PageTitle } from "@/components/PanelUI";
+import { Pager } from "@/components/Pager";
 import { StatusBadge } from "@/components/StatusBadge";
 import { CategoryBadge } from "@/components/VerifiedRating";
-import { getCategorisation } from "@/lib/admin-data";
+import { getCategorisation, pageOf } from "@/lib/admin-data";
 import { CATEGORIES, CATEGORY_LABEL } from "@/lib/format";
 import { saveCategoryLimits, setPhotographerCategory } from "../actions";
 
@@ -11,8 +12,11 @@ export const metadata = { title: "Categorisation" };
 
 const day = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
-export default async function CategorisationPage() {
-  const { limitOf, rows } = await getCategorisation();
+export default async function CategorisationPage({ searchParams }: PageProps<"/admin/categorisation">) {
+  const sp = await searchParams;
+  const q = typeof sp.q === "string" ? sp.q.slice(0, 100) : "";
+  const page = pageOf(sp.page);
+  const { limitOf, rows, hasNext } = await getCategorisation({ q, page });
   return (
     <>
       <PageTitle title="Categorisation" sub="New photographers move to Level 1 automatically 30 days after approval. Every other change is made here." />
@@ -27,8 +31,12 @@ export default async function CategorisationPage() {
       </AdminForm>
 
       <h2 className="mb-3 mt-8 font-bold">Photographers</h2>
+      <form className="mb-4 flex flex-wrap gap-3">
+        <input name="q" defaultValue={q} className="input sm:max-w-xs" placeholder="Search photographer name…" aria-label="Search photographer name" />
+        <button className="btn-outline">Search</button>
+      </form>
       <DataTable head={["Photographer", "Status", "Category", "Services", "Change category"]}>
-        {rows.length === 0 && <tr><td colSpan={5} className="text-muted">No photographers yet.</td></tr>}
+        {rows.length === 0 && <tr><td colSpan={5} className="text-muted">{q || page > 1 ? "No photographers match." : "No photographers yet."}</td></tr>}
         {rows.map((p) => {
           const limit = limitOf[p.category];
           return (
@@ -54,6 +62,7 @@ export default async function CategorisationPage() {
           );
         })}
       </DataTable>
+      <Pager path="/admin/categorisation" sp={sp} page={page} hasNext={hasNext} />
     </>
   );
 }

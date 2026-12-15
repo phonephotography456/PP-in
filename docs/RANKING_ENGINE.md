@@ -60,9 +60,16 @@ Cached pages pick up a start or end within their normal refresh time (up to one 
 
 ## When the rank is recalculated
 
-Automatically when: a package is added or its price or service changes, a review changes, a photographer's category
-changes, or a rule changes. A nightly job (only where `pg_cron` is available) moves "New" to "Level 1".
-By hand: `select public.refresh_package_rank();`
+Automatically when: a package is added or its price or service changes, a review is added, removed or its rating or
+status changes, a photographer's category changes, or a rule changes. A reply or text edit does not count.
+
+Since migration 0058 the recompute runs after the write, not inside it: the write adds a row to
+`app_private.rank_queue`, the app calls `public.process_package_rank()` right after its response, and the
+`process-package-rank` cron job calls it every minute (retry, and writes made outside the app). Until then a changed
+package keeps its old position (a new one sorts last). Rule changes on `/admin/ranking` still apply at once, and
+without an active cron job everything recomputes inside the write.
+
+A nightly job (only where `pg_cron` is available) moves "New" to "Level 1". By hand: `select public.refresh_package_rank();`
 
 ## Adding a new factor
 

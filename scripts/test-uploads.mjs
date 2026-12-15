@@ -304,7 +304,7 @@ try {
   const page = await bctx.newPage();
   page.on("dialog", (d) => d.accept());
   // The banner is managed in the package's Edit dialog: preview + Remove, or the upload control when the slot is empty.
-  const tier = page.locator("div.border.border-line.p-4").filter({ has: page.getByText("Basic", { exact: true }) }).first();
+  const tier = page.locator("div.overflow-hidden.border.border-line, div.border-dashed.border-line.p-4").filter({ has: page.getByText("Basic", { exact: true }) }).first();
   const openEdit = async () => {
     await go(page, "/photographer/services");
     await tier.locator("button:text-is('Edit')").click();

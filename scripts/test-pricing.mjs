@@ -25,12 +25,17 @@ try {
     for (const x of [A, B]) await tx`insert into photographer_services (photographer_id, service_id) values (${x.id}, ${svc.id})`;
 
     // ---------- migrated records ----------
+    // Ranking objects (0055) depend on offer_price; this transaction is rolled back, so they come back.
+    const [rank] = await tx`select pg_get_viewdef('package_rank_signals'::regclass) def`;
+    await tx`drop view package_rank_signals`;
+    await tx`drop trigger rank_on_packages on packages`;
     await tx`drop trigger a_sync_package_prices_trigger on packages`;
     await tx`alter table packages drop column base_price, drop column offer_price`;
     const L = [];
     for (const [lvl, price] of [["basic", "4999.50"], ["standard", "0.01"], ["premium", "99999999.99"]])
       L.push((await tx`insert into packages (photographer_id, service_id, level, name, price) values (${A.id}, ${svc.id}, ${lvl}, ${"legacy " + lvl}, ${price}) returning id, price`)[0]);
     await tx.unsafe(MIG);
+    await tx.unsafe(`create view package_rank_signals as ${rank.def}`);
     const mig = await tx`select id, price, base_price, offer_price from packages where id in ${tx(L.map((l) => l.id))}`;
     check("migration: every legacy package has base_price = offer_price = old price", mig.length === 3 && mig.every((r) => r.base_price === r.price && r.offer_price === r.price));
     check("migration: old price column kept with its values", L.every((l) => mig.find((m) => m.id === l.id).price === l.price));

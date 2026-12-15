@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { DataTable, PageTitle } from "@/components/PanelUI";
+import { Pager } from "@/components/Pager";
 import { CategoryBadge } from "@/components/VerifiedRating";
-import { LEAD_PERIODS, getLandingOptions, getServiceCounts, leadPeriod } from "@/lib/admin-data";
+import { LEAD_PERIODS, getLandingOptions, getServiceCounts, leadPeriod, pageOf } from "@/lib/admin-data";
 import { CATEGORIES, CATEGORY_LABEL } from "@/lib/format";
 
 export const metadata = { title: "Service count" };
@@ -12,7 +13,8 @@ const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v
 export default async function ServiceCountPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
   const f = { q: first(sp.q).trim().slice(0, 100), category: first(sp.category), serviceId: first(sp.service), stateId: first(sp.state), cityId: first(sp.city), period: leadPeriod(first(sp.period)) };
-  const [rows, options] = await Promise.all([getServiceCounts(f), getLandingOptions()]);
+  const page = pageOf(sp.page);
+  const [{ rows, hasNext }, options] = await Promise.all([getServiceCounts({ ...f, page }), getLandingOptions()]);
   const filtered = !!(f.q || f.category || f.serviceId || f.stateId || f.cityId || f.period !== "all");
   return (
     <>
@@ -61,6 +63,7 @@ export default async function ServiceCountPage({ searchParams }: { searchParams:
           </tr>
         ))}
       </DataTable>
+      <Pager path="/admin/service-count" sp={sp} page={page} hasNext={hasNext} />
     </>
   );
 }

@@ -1,19 +1,23 @@
+import { Pager } from "@/components/Pager";
 import { PanelForm } from "@/components/PanelForm";
 import { Field, PageTitle } from "@/components/PanelUI";
 import { date } from "@/components/Reviews";
 import { RatingStars } from "@/components/VerifiedRating";
 import { LEVEL_LABEL } from "@/lib/format";
+import { pageOf } from "@/lib/admin-data";
 import { getReviewsData } from "@/lib/photographer";
 import { replyToReview } from "../actions";
 
 export const metadata = { title: "Reviews" };
 
-export default async function ReviewsPage() {
-  const reviews = await getReviewsData();
+export default async function ReviewsPage({ searchParams }: PageProps<"/photographer/reviews">) {
+  const sp = await searchParams;
+  const page = pageOf(sp.page);
+  const { rows: reviews, hasNext } = await getReviewsData(page);
   return (
     <>
       <PageTitle title="Reviews" sub="Reviews customers wrote about your packages. Your reply appears under the review on your public profile." />
-      {reviews.length === 0 ? (
+      {reviews.length === 0 && page === 1 ? (
         <p className="text-sm text-muted">No reviews yet.</p>
       ) : (
         <div className="grid max-w-3xl gap-4">
@@ -35,6 +39,7 @@ export default async function ReviewsPage() {
           ))}
         </div>
       )}
+      <Pager path="/photographer/reviews" sp={sp} page={page} hasNext={hasNext} />
     </>
   );
 }

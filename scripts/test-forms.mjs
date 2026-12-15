@@ -58,7 +58,7 @@ async function send(form, button) {
 const soft = (m, want) => m === want || m === "";
 const dbPh = async () => (await sql`select * from photographers where user_id = ${me.id}`)[0];
 const pkgs = async () => sql`select p.*, (select count(*)::int from package_images i where i.package_id = p.id) as imgs from packages p where photographer_id = ${(await dbPh()).id} order by level`;
-const tier = (level) => page.locator("div.border.border-line.p-4").filter({ has: page.getByText(level, { exact: true }) }).first();
+const tier = (level) => page.locator("div.overflow-hidden.border.border-line, div.border-dashed.border-line.p-4").filter({ has: page.getByText(level, { exact: true }) }).first();
 const poll = async (q) => { for (let i = 0; i < 60; i++) { const rows = await q(); if (rows.length) return rows; await page.waitForTimeout(250); } return []; };
 const bannerPng = await sharp({ create: { width: 1200, height: 675, channels: 3, background: "#36c" } }).png().toBuffer();
 const actBtn = (scope, label) => scope.locator("form", { has: page.locator(`button:text-is("${label}")`) }).first();
@@ -71,6 +71,7 @@ try {
   // New accounts are sent to the 5-step setup (0036); these checks cover the panel behind it.
   await sql`update photographers set onboarding_completed = true where user_id = ${me.id}`;
   await go("/photographer/dashboard");
+  await page.locator("main", { hasText: "Forms Studio" }).waitFor({ timeout: 15_000 }).catch(() => {}); // the page streams after the shell
   check("dashboard renders pending status + own name", (await page.textContent("main")).includes("Forms Studio") && (await page.textContent("main")).includes("Pending"));
   check("dashboard hides public profile link while pending", (await page.locator("a:has-text('View public profile')").count()) === 0);
 
@@ -196,8 +197,8 @@ try {
   check("edit: offer above base rejected, stored values unchanged", /must be less than/i.test(await send(form)) && await pkgs().then(([k]) => k.offer_price === "5500.00"));
   await sql`update packages set status = 'published' where id = ${basic.id}`;
   dlg = await editDialog("Basic");
-  const rmMsg = await send(actBtn(dlg, "Remove"));
-  check("live package: removing its only banner is refused, package stays published", rmMsg !== "Image removed." && await pkgs().then(([k]) => k.imgs === 1 && k.status === "published"), rmMsg);
+  // A live package must keep its banner, so the dialog offers Replace only (the database refuses the delete too).
+  check("live package: no Remove control for its banner, only Replace", (await dlg.getByRole("button", { name: "Remove", exact: true }).count()) === 0 && (await dlg.getByText("Replace banner image").count()) > 0);
   await sql`update packages set status = 'rejected' where id = ${basic.id}`;
   await go("/photographer/services");
   check("movePackage: rejected package can be resubmitted", soft(await send(actBtn(tier("Basic"), "Submit for review")), "Submitted for review."));
@@ -248,6 +249,18 @@ try {
   // (the portfolio fixture package stays until the video checks are done)
   for (const status of ["rejected", "inactive"]) {
     await setStatus(status);
+    if (status === "inactive") {
+      // A deactivated account has no panel at all: every page leads to the notice, so no form can be submitted.
+      for (const path of ["/photographer/portfolio", "/photographer/services", "/photographer/dashboard"]) {
+        await go(path);
+        await page.waitForURL(/\/photographer\/deactivated/, { timeout: 15_000 }).catch(() => {});
+        check(`inactive: ${path} leads to the deactivated notice`, page.url().includes("/photographer/deactivated"), page.url());
+      }
+      const [{ id: phId }] = await sql`select id from photographers where user_id = ${me.id}`;
+      const pub = await sql.begin(async (tx) => { await tx`set local role anon`; return tx`select 1 from photographers where id = ${phId}`; });
+      check("inactive: not visible to the public", pub.length === 0);
+      continue;
+    }
     await go("/photographer/portfolio");
     if (await videoForm().count()) {
       const before = (await videos()).join();
@@ -276,6 +289,30 @@ try {
   check("pending: dashboard has no public link", (await page.locator("a:has-text('View public profile')").count()) === 0);
   await go("/photographer/services");
   await send(actBtn(tier("Standard"), "Delete"));
+
+  // ---- Copy package: the banner file is duplicated before the write; a refused copy leaves no file behind ----
+  form = await addDialog("Basic");
+  await fillNew(form, "3000", "2500", ["copy source"]);
+  await form.locator("button[type=submit]").click();
+  await poll(async () => (await pkgs()).filter((k) => k.level === "basic" && k.imgs === 1));
+  const src = (await pkgs()).find((k) => k.level === "basic");
+  await sql`update packages set status = 'published' where id = ${src.id}`;
+  const s3 = new S3Client({ region: "auto", endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`, credentials: { accessKeyId: process.env.R2_ACCESS_KEY_ID, secretAccessKey: process.env.R2_SECRET_ACCESS_KEY } });
+  const files = async () => ((await s3.send(new ListObjectsV2Command({ Bucket: process.env.R2_BUCKET, Prefix: `packages/${src.photographer_id}/` }))).Contents ?? []).length;
+  const openCopy = async () => { await go("/photographer/services"); await tier("Standard").locator("button:text-is('Copy')").click(); return page.locator("dialog[open] form").first(); };
+  const before = await files();
+  form = await openCopy();
+  await form.locator("input[name=basePrice]").fill("3000"); // same as the source: refused
+  await form.locator("input[name=offerPrice]").fill("2600");
+  check("copy: unchanged price refused, no package, no file left", /differ/i.test(await send(form)) && (await pkgs()).length === 1 && (await files()) === before);
+  form = await openCopy();
+  await form.locator("input[name=basePrice]").fill("4000");
+  await form.locator("input[name=offerPrice]").fill("3500");
+  await form.locator("button[type=submit]").click();
+  await poll(async () => (await pkgs()).filter((k) => k.level === "standard" && k.imgs === 1 && k.status !== "draft"));
+  const copy = (await pkgs()).find((k) => k.level === "standard");
+  const urls = await sql`select package_id, image_url from package_images where package_id in (${src.id}, ${copy?.id ?? src.id})`;
+  check("copy: new package in review with its own banner file under its own id", copy?.status === "pending_review" && urls.length === 2 && urls[0].image_url !== urls[1].image_url && urls.some((u) => u.package_id === copy.id && u.image_url.includes(`/${copy.id}/`)) && (await files()) === before + 1, JSON.stringify({ copy: copy?.status, urls }));
 
   // ---- account settings ----
   await go("/photographer/settings");

@@ -9,6 +9,8 @@ BEGIN
     UPDATE public.photographers SET category = 'level_1' WHERE id NOT IN (a, b);
     UPDATE public.photographers SET category = 'level_1' WHERE id = a;
     UPDATE public.photographers SET category = 'pro' WHERE id = b;
+    UPDATE app_private.rank_state SET last_run_at = 'epoch'; -- runs start at most 30 s apart (0059); allow one now
+    PERFORM public.process_package_rank(); -- category changes are queued (0058)
     ASSERT (SELECT p.id FROM public.package_rank r JOIN public.packages k ON k.id = r.package_id JOIN public.photographers p ON p.id = k.photographer_id
             ORDER BY r.position LIMIT 1) = b, 'Pro must rank first';
     ASSERT (SELECT count(*) = count(DISTINCT position) FROM public.package_rank), 'positions must be unique';

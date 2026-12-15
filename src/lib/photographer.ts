@@ -217,9 +217,13 @@ export type PanelReview = {
   id: string; service_name: string; package_level: Level | null; rating: number; title: string | null; review_text: string | null;
   reviewer_name: string | null; submitted_at: string; reply_text: string | null; replied_at: string | null;
 };
-/** Live reviews of the photographer's own profile. A SQL function (0049): photographers have no SELECT policy on reviews. */
-export const getReviewsData = () =>
-  asPhotographer(async (tx) => Array.from(await tx.execute<PanelReview>(sql`select * from public.my_photographer_reviews()`)));
+export const REVIEWS_PAGE_SIZE = 20;
+/** Live reviews of the photographer's own profile, one page. A SQL function (0058): photographers have no SELECT policy on reviews. */
+export const getReviewsData = (page = 1) =>
+  asPhotographer(async (tx) => {
+    const rows = Array.from(await tx.execute<PanelReview>(sql`select * from public.my_photographer_reviews_page(${REVIEWS_PAGE_SIZE + 1}, ${(page - 1) * REVIEWS_PAGE_SIZE})`));
+    return { rows: rows.slice(0, REVIEWS_PAGE_SIZE), hasNext: rows.length > REVIEWS_PAGE_SIZE };
+  });
 
 /**
  * Where a photographer belongs: "deactivated" (account switched off: only the contact page is open), "setup" while a new
