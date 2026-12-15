@@ -97,7 +97,7 @@ export function Act({ action, fields, label, variant = "outline", confirm }: {
     <form action={formAction} onSubmit={(e) => { if (confirm && !window.confirm(confirm)) e.preventDefault(); }} className="inline-block">
       {Object.entries(fields).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
       <button type="submit" disabled={pending} className={`${VARIANT[variant]} disabled:opacity-60`}>{label}</button>
-      {result?.error && <p role="alert" className="mt-1 max-w-48 text-xs font-semibold text-danger-strong">{result.error}</p>}
+      {result?.error && <p role="alert" className="mt-1 max-w-72 text-xs font-semibold text-danger-strong">{result.error}</p>}
     </form>
   );
 }

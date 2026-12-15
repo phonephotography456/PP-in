@@ -39,6 +39,8 @@ export const photographers = pgTable(
     isProfileComplete: boolean("is_profile_complete").default(false).notNull(),
     /** False until a new photographer finishes the 5-step setup (existing rows were set to true). */
     onboardingCompleted: boolean("onboarding_completed").default(false).notNull(),
+    /** True for a photographer imported from Excel until an admin publishes it (Admin > Photographer Drafts). Admin-only (guard_photographer_privileged_columns). */
+    isDraft: boolean("is_draft").default(false).notNull(),
     /** Set by the DB trigger stamp_photographer_review_dates only: setup finished / status last became approved. */
     submittedAt: timestamp("submitted_at", { withTimezone: true }),
     approvedAt: timestamp("approved_at", { withTimezone: true }),

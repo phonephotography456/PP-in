@@ -11,6 +11,7 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 const ITEMS = [
   { href: "/admin/dashboard", label: "Dashboard" },
   { href: "/admin/photographers", label: "Photographers" },
+  { href: "/admin/photographer-drafts", label: "Photographer Drafts" },
   { href: "/admin/categorisation", label: "Categorisation" },
   { href: "/admin/service-count", label: "Service count" },
   { href: "/admin/ranking", label: "Ranking" },

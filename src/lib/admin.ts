@@ -1,6 +1,6 @@
 import "server-only";
-import { and, eq, sql } from "drizzle-orm";
-import { packageImages, packages, photographers, portfolioImages, portfolioSegments } from "@/db/schema";
+import { and, count, eq, inArray, sql } from "drizzle-orm";
+import { packageImages, packages, photographerPhones, photographerServices, photographers, portfolioImages, portfolioSegments, services } from "@/db/schema";
 import { withUser } from "@/db/with-user";
 import { requireRole } from "@/lib/auth";
 
@@ -15,12 +15,46 @@ export async function asAdmin<T>(fn: Parameters<typeof withUser<T>>[1], strict =
 
 type Tx = Parameters<Parameters<typeof withUser>[1]>[0];
 
+/** Approval refused: shown to the admin as is (code P0001 is what dbMessage passes through). */
+export class ApprovalBlocked extends Error { code = "P0001"; }
+
+/**
+ * What a photographer still lacks before an admin may approve them: the mandatory profile fields of the setup steps
+ * plus an active service and a package with a banner image (nothing could go live without one). Reactivating an
+ * inactive photographer is not checked: they were approved before. Empty list = may be approved.
+ */
+export async function approvalProblems(tx: Tx, id: string): Promise<string[]> {
+  const [p] = await tx.select({
+    status: photographers.status, name: photographers.businessName, phone: photographers.phone, whatsapp: photographers.whatsapp,
+    stateId: photographers.stateId, cityId: photographers.cityId, otherCity: photographers.otherCity, about: photographers.about,
+    photo: photographers.profilePhotoUrl, banner: photographers.bannerUrl, instagram: photographers.instagramUrl,
+  }).from(photographers).where(eq(photographers.id, id));
+  if (!p || p.status === "inactive") return [];
+  const [[phones], [svc], [pkg]] = await Promise.all([
+    tx.select({ n: count() }).from(photographerPhones).where(eq(photographerPhones.photographerId, id)),
+    tx.select({ n: count() }).from(photographerServices).innerJoin(services, eq(services.id, photographerServices.serviceId))
+      .where(and(eq(photographerServices.photographerId, id), eq(services.status, "active"))),
+    tx.select({ n: count() }).from(packages).innerJoin(services, eq(services.id, packages.serviceId))
+      .where(and(eq(packages.photographerId, id), eq(services.status, "active"), inArray(packages.status, ["draft", "pending_review", "published"]),
+        sql`exists (select 1 from ${packageImages} where ${packageImages.packageId} = ${packages.id})`)),
+  ]);
+  const checks: [string, boolean][] = [
+    ["Business name", !!p.name?.trim()], ["Phone", !!p.phone], ["WhatsApp", !!p.whatsapp],
+    ["State and city", !!(p.stateId && (p.cityId || p.otherCity))], ["About text", !!p.about?.trim()],
+    ["Smartphones (at least one)", phones.n > 0], ["Profile photo", !!p.photo], ["Banner image", !!p.banner], ["Instagram link", !!p.instagram?.trim()],
+    ["An active service", svc.n > 0], ["A package with a banner image", pkg.n > 0],
+  ];
+  return checks.filter(([, ok]) => !ok).map(([label]) => label);
+}
+
 /**
  * Approves a photographer and, in the same transaction, publishes the packages it submitted for review (those with a
  * banner image; the DB refuses to publish one without) and approves its pending portfolio images, so a new sign-up is
  * one approval. Later edits and uploads are reviewed one by one. Returns the message, or null if the photographer does not exist.
  */
 export async function approvePhotographer(tx: Tx, photographerId: string) {
+  const missing = await approvalProblems(tx, photographerId);
+  if (missing.length) throw new ApprovalBlocked(`Cannot approve yet. Missing: ${missing.join(", ")}.`);
   const rows = await tx.update(photographers).set({ status: "approved" }).where(eq(photographers.id, photographerId)).returning({ id: photographers.id });
   if (!rows.length) return null;
   const published = await tx.update(packages).set({ status: "published" })

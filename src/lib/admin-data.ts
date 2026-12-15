@@ -46,7 +46,7 @@ export const getDashboard = () =>
   asAdmin(async (tx) => {
     // Independent reads, sent together (pipelined on the transaction's connection) instead of one after another.
     const [byStatus, [pkg], [pendingImages], recent] = await Promise.all([
-      tx.select({ status: photographers.status, n: count() }).from(photographers).groupBy(photographers.status),
+      tx.select({ status: photographers.status, n: count() }).from(photographers).where(sql`not ${isDraftRow}`).groupBy(photographers.status),
       // Both package KPIs in one scan.
       tx.select({ n: count(), pending: sql<number>`count(*) filter (where ${packages.status} = 'pending_review')::int` }).from(packages),
       tx.select({ n: count() }).from(portfolioImages).where(eq(portfolioImages.status, "pending_review")),
@@ -79,9 +79,12 @@ export const PHOTOGRAPHER_SORTS = {
 } as const;
 const SORT_COLUMN = { submitted: photographers.submittedAt, approved: photographers.approvedAt, registered: photographers.createdAt };
 
+/** An imported photographer waiting for an admin to publish it: listed on Photographer Drafts, not on Photographers. */
+const isDraftRow = sql`(${photographers.isDraft} and ${photographers.status} = 'pending')`;
+
 export const getPhotographers = (f: { q?: string; status?: string; sort?: string; page?: number }) =>
   asAdmin(async (tx) => {
-    const conds: SQL[] = [];
+    const conds: SQL[] = [sql`not ${isDraftRow}`];
     const status = oneOf(PHOTOGRAPHER_STATUSES, f.status);
     if (status) conds.push(eq(photographers.status, status));
     const q = f.q?.trim().slice(0, 100).replace(/[%_\\]/g, "\\$&");
@@ -104,6 +107,26 @@ export const getPhotographers = (f: { q?: string; status?: string; sort?: string
       .where(and(...conds))
       .orderBy(sql`${SORT_COLUMN[oneOf(Object.keys(PHOTOGRAPHER_SORTS) as (keyof typeof PHOTOGRAPHER_SORTS)[], f.sort) ?? "submitted"]} desc nulls last`, desc(photographers.createdAt), desc(photographers.id))
       .limit(win(f.page ?? 1).limit).offset(win(f.page ?? 1).offset);
+    return paged(rows);
+  });
+
+/** Imported drafts, newest first, with how many services and packages each has and how many packages already have a banner. */
+export const getDraftPhotographers = (page = 1) =>
+  asAdmin(async (tx) => {
+    const rows = await tx
+      .select({
+        id: photographers.id, name: photographers.businessName, email: photographers.email, phone: photographers.phone, createdAt: photographers.createdAt,
+        city: sql<string | null>`coalesce(${cities.name}, ${photographers.otherCity})`, state: states.name,
+        services: sql<number>`(select count(*)::int from ${photographerServices} ps where ps.photographer_id = "photographers"."id")`,
+        packages: sql<number>`(select count(*)::int from ${packages} k where k.photographer_id = "photographers"."id")`,
+        ready: sql<number>`(select count(*)::int from ${packages} k where k.photographer_id = "photographers"."id" and exists (select 1 from ${packageImages} i where i.package_id = k.id))`,
+      })
+      .from(photographers)
+      .leftJoin(cities, eq(cities.id, photographers.cityId))
+      .leftJoin(states, eq(states.id, photographers.stateId))
+      .where(isDraftRow)
+      .orderBy(desc(photographers.createdAt), desc(photographers.id))
+      .limit(win(page).limit).offset(win(page).offset);
     return paged(rows);
   });
 
