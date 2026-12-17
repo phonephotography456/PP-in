@@ -20,7 +20,8 @@ import { createClient } from "@/lib/supabase/server";
 import { SOCIAL_MAX } from "@/lib/footer";
 import { Invalidation } from "@/lib/cache-tags";
 import { flush, footprintOf } from "@/lib/invalidate";
-import { EDITABLE_PAGES, PAGE_KEY } from "@/lib/page-seo";
+import { CONTENT_KEY, EDITABLE_PAGES, PAGE_KEY, hasContent } from "@/lib/page-seo";
+import { findListing } from "@/lib/resolve";
 import { ACTING_COOKIE, ACTING_COOKIE_OPTIONS } from "@/lib/photographer";
 import { OTHER_CITY, email, passwordOk, phone10, str } from "@/lib/validate";
 
@@ -72,7 +73,7 @@ async function unused(tx: Tx, urls: (string | null | undefined)[]) {
       or exists (select 1 from ${services} where ${services.bannerImageUrl} = u.url)
       or exists (select 1 from ${teamMembers} where ${teamMembers.imageUrl} = u.url)
       or exists (select 1 from ${homepageFeaturedItems} where ${homepageFeaturedItems.imageUrl} = u.url)
-      or exists (select 1 from ${siteSettings} where ${siteSettings.value} = u.url)
+      or exists (select 1 from ${siteSettings} where position(u.url in ${siteSettings.value}) > 0)
       or exists (select 1 from ${blogPosts} where ${blogPosts.featuredImageUrl} = u.url or position(u.url in ${blogPosts.content}::text) > 0)
       or exists (select 1 from ${landingPages} where ${landingPages.bannerImageUrl} = u.url or position(u.url in ${landingPages.content}::text) > 0))`);
   return Array.from(rows, (r) => r.url);
@@ -402,11 +403,10 @@ export async function deleteMaster(_: Result, fd: FormData) {
 }
 
 // ---------- Locations ----------
-/** Page fields (state/city/service): banner image, custom H1, bottom paragraph. Empty = automatic text, no banner. */
+/** Page fields (state/city/service): banner image, custom H1. Empty = automatic text, no banner. */
 const heroFields = (fd: FormData) => ({
   bannerImageUrl: httpUrl(fd.get("bannerImageUrl")),
   heading: str(fd.get("heading"), 200) || null,
-  introText: str(fd.get("introText"), 3000) || null,
 });
 
 export async function saveState(_: Result, fd: FormData) {
@@ -641,17 +641,49 @@ export async function saveFooter(_: Result, fd: FormData) {
   });
 }
 
-/** Page Details: H1, title and meta description of one public page. All empty = back to the page's defaults. */
+/** Rejects a path that is not one of the public pages Page Details manages. */
+async function knownPage(tx: Tx, path: string) {
+  const [root, state, second, third, extra] = path.slice(1).split("/");
+  if (root === "phone-photographers" && state) {
+    if (extra !== undefined || !(await findListing(tx, state, second, third))) reject("Unknown page.");
+  } else if (!EDITABLE_PAGES.some((p) => p.path === path)) {
+    const slug = path.startsWith("/services/") ? path.slice("/services/".length) : "";
+    if (!slug || !(await tx.select({ id: services.id }).from(services).where(eq(services.slug, slug))).length) reject("Unknown page.");
+  }
+}
+
+/** Written content below the cards of a service, state or city page. Empty = nothing shown. */
+export async function savePageContent(_: Result, fd: FormData) {
+  return runAndPurge(async (tx, stale) => {
+    const path = str(fd.get("path"), 200);
+    if (!hasContent(path)) reject("Unknown page.");
+    await knownPage(tx, path);
+    const doc = contentDoc(fd);
+    const key = CONTENT_KEY + path;
+    const [old] = await tx.select({ value: siteSettings.value }).from(siteSettings).where(eq(siteSettings.key, key));
+    if (docIsEmpty(doc)) await tx.delete(siteSettings).where(eq(siteSettings.key, key));
+    else {
+      const value = JSON.stringify(doc);
+      await tx.insert(siteSettings).values({ key, value }).onConflictDoUpdate({ target: siteSettings.key, set: { value } });
+    }
+    if (old) stale.push(...(await unused(tx, docImages(sanitizeDoc(old.value)))));
+    return "Content saved.";
+  });
+}
+
+/** Page Details: H1, text under it, title and meta description of one public page. All empty = back to the page's defaults. */
 export async function savePageDetails(_: Result, fd: FormData) {
   return run(async (tx) => {
     const path = str(fd.get("path"), 200);
-    if (!EDITABLE_PAGES.some((p) => p.path === path)) {
-      const slug = path.startsWith("/services/") ? path.slice("/services/".length) : "";
-      if (!slug || !(await tx.select({ id: services.id }).from(services).where(eq(services.slug, slug))).length) reject("Unknown page.");
-    }
-    const edits = { h1: str(fd.get("h1"), 200), title: str(fd.get("title"), 200), description: str(fd.get("description"), 300) };
+    await knownPage(tx, path);
+    // The boxes arrive pre-filled with what the page shows: only what the admin actually changed is an override.
+    const changed = (name: string, max: number) => {
+      const value = str(fd.get(name), max);
+      return value === str(fd.get(`default_${name}`), max) ? "" : value;
+    };
+    const edits = { h1: changed("h1", 200), text: changed("text", 300), title: changed("title", 200), description: changed("description", 300) };
     const key = PAGE_KEY + path;
-    if (!edits.h1 && !edits.title && !edits.description) await tx.delete(siteSettings).where(eq(siteSettings.key, key));
+    if (!Object.values(edits).some(Boolean)) await tx.delete(siteSettings).where(eq(siteSettings.key, key));
     else {
       const value = JSON.stringify(edits);
       await tx.insert(siteSettings).values({ key, value }).onConflictDoUpdate({ target: siteSettings.key, set: { value } });

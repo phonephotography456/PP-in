@@ -11,7 +11,8 @@ import { effectiveCategory } from "@/lib/category";
 import { CATEGORIES } from "@/lib/format";
 import { asAdmin } from "@/lib/admin";
 import { findBlogPost, findLandingPage } from "@/lib/cms";
-import { PAGE_KEY, parseEdits } from "@/lib/page-seo";
+import { CONTENT_KEY, PAGE_KEY, parseEdits } from "@/lib/page-seo";
+import { sanitizeDoc } from "@/lib/rich-text";
 
 type PhotographerStatus = (typeof photographers.status.enumValues)[number];
 type PackageStatus = (typeof packages.status.enumValues)[number];
@@ -266,7 +267,7 @@ const countBy = (tx: AdminTx, col: AnyPgColumn, alias: string) =>
   tx.select({ key: sql<string>`${col}`.as(`${alias}_key`), n: sql<number>`count(*)::int`.as(`${alias}_n`) }).from(col.table).groupBy(col).as(alias);
 const serviceCols = () => ({ id: services.id, name: services.name, description: services.description, status: services.status, sortOrder: services.sortOrder,
   travelStayEnabled: services.travelStayEnabled, locationEnabled: services.locationEnabled, makeupEnabled: services.makeupEnabled, costumeEnabled: services.costumeEnabled, showOnHome: services.showOnHome,
-  bannerImageUrl: services.bannerImageUrl, heading: services.heading, introText: services.introText });
+  bannerImageUrl: services.bannerImageUrl, heading: services.heading });
 
 // ---------- Locations ----------
 export const getLocations = () =>
@@ -276,7 +277,7 @@ export const getLocations = () =>
       tx.select().from(states).orderBy(asc(states.sortOrder), asc(states.name)),
       tx.select({
         id: cities.id, stateId: cities.stateId, name: cities.name, isActive: cities.isActive, sortOrder: cities.sortOrder,
-        bannerImageUrl: cities.bannerImageUrl, heading: cities.heading, description: cities.description, introText: cities.introText,
+        bannerImageUrl: cities.bannerImageUrl, heading: cities.heading, description: cities.description,
         uses: sql<number>`coalesce(${cityUses.n}, 0)::int`,
       }).from(cities).leftJoin(cityUses, eq(cityUses.key, cities.id)).orderBy(asc(cities.sortOrder), asc(cities.name)),
       tx.select({ id: photographers.stateId, n: count() }).from(photographers).groupBy(photographers.stateId),
@@ -368,11 +369,21 @@ export const getHomepage = () =>
 // ---------- Page Details ----------
 export const getPageDetails = () =>
   asAdmin(async (tx) => {
-    const [rows, serviceList] = await Promise.all([
+    const [rows, serviceList, stateList, cityList, contentRows] = await Promise.all([
       tx.select({ key: siteSettings.key, value: siteSettings.value }).from(siteSettings).where(like(siteSettings.key, `${PAGE_KEY}%`)),
-      tx.select({ slug: services.slug, name: services.name }).from(services).where(eq(services.status, "active")).orderBy(asc(services.sortOrder), asc(services.name)),
+      tx.select({ slug: services.slug, name: services.name }).from(services).where(eq(services.status, "active")),
+      tx.select({ slug: states.slug, name: states.name }).from(states),
+      tx.select({ slug: cities.slug, state: states.slug, name: cities.name }).from(cities).innerJoin(states, eq(states.id, cities.stateId)),
+      tx.select({ key: siteSettings.key }).from(siteSettings).where(like(siteSettings.key, `${CONTENT_KEY}%`)),
     ]);
-    return { edits: new Map(rows.map((r) => [r.key.slice(PAGE_KEY.length), parseEdits(r.value)])), serviceList };
+    return { written: new Set(contentRows.map((r) => r.key.slice(CONTENT_KEY.length))), edits: new Map(rows.map((r) => [r.key.slice(PAGE_KEY.length), parseEdits(r.value)])), serviceList, stateList, cityList };
+  });
+
+/** The stored written content of one page, or null. */
+export const getPageContent = (path: string) =>
+  asAdmin(async (tx) => {
+    const [row] = await tx.select({ value: siteSettings.value }).from(siteSettings).where(eq(siteSettings.key, CONTENT_KEY + path));
+    return row ? sanitizeDoc(row.value) : null;
   });
 
 // ---------- Content (CMS) ----------

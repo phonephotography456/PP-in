@@ -1,77 +1,71 @@
 import Link from "next/link";
-import { AdminForm } from "@/components/AdminForm";
-import { Field, PageTitle } from "@/components/PanelUI";
+import { PageDetailsRow } from "@/components/PageDetailsRow";
+import { PageTitle } from "@/components/PanelUI";
 import { Pager } from "@/components/Pager";
-import { getBlogList, getLandingList, getPageDetails, pageOf } from "@/lib/admin-data";
-import { EDITABLE_PAGES, type PageEdits } from "@/lib/page-seo";
-import { savePageDetails } from "../actions";
+import { getPageDetails, pageOf } from "@/lib/admin-data";
+import { EDITABLE_PAGES, hasContent } from "@/lib/page-seo";
+import { getSitemapData } from "@/lib/sitemap-data";
 
 export const metadata = { title: "Page Details" };
 
-function PageRow({ path, label, edits }: { path: string; label: string; edits?: PageEdits }) {
-  const edited = !!edits && Object.values(edits).some(Boolean);
-  return (
-    <li className="card p-4">
-      <details>
-        <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="font-semibold">{label}</span>
-          <span className="break-all text-sm text-muted">{path}</span>
-          <span className="ml-auto text-sm font-semibold underline">{edited ? "Edit (changed)" : "Edit"}</span>
-        </summary>
-        <AdminForm action={savePageDetails} submit="Save" className="mt-4 grid gap-4" keepValues>
-          <input type="hidden" name="path" value={path} />
-          <Field label="H1 heading"><input name="h1" maxLength={200} defaultValue={edits?.h1 ?? ""} className="input" placeholder="Leave empty for the default" /></Field>
-          <Field label="Title"><input name="title" maxLength={200} defaultValue={edits?.title ?? ""} className="input" placeholder="Leave empty for the default. Used exactly as typed; about 60 characters." /></Field>
-          <Field label="Meta description"><textarea name="description" maxLength={300} defaultValue={edits?.description ?? ""} className="input min-h-16" placeholder="Leave empty for the default. About 150 characters." /></Field>
-          <Link href={path} target="_blank" className="text-sm font-semibold underline">View page</Link>
-        </AdminForm>
-      </details>
-    </li>
-  );
-}
+const PER_PAGE = 25;
+const TABS = [["main", "Main pages"], ["services", "Services"], ["states", "States"], ["cities", "Cities"], ["state-service", "State + service"], ["city-service", "City + service"]] as const;
+/** Not listed: /search is never indexed, and blog pages are managed with the blog. */
+const UNLISTED: string[] = ["/search", "/blog"];
 
-/** Pages whose H1, title and meta description are already edited elsewhere: link there. */
-function LinkList({ title, items }: { title: string; items: { key: string; label: string; path: string; href: string }[] }) {
-  return (
-    <section className="mt-8">
-      <h2 className="mb-3 text-lg font-bold">{title}</h2>
-      {items.length === 0 ? <p className="card p-4 text-sm text-muted">None yet.</p> : (
-        <ul className="space-y-2">
-          {items.map((i) => (
-            <li key={i.key} className="card flex flex-wrap items-center gap-x-3 gap-y-1 p-4">
-              <span className="font-semibold">{i.label}</span>
-              <span className="break-all text-sm text-muted">{i.path}</span>
-              <Link href={i.href} className="ml-auto text-sm font-semibold underline">Edit</Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
+type Row = { path: string; label: string };
 
+/** Every page with listings (from the sitemap data), including those not yet indexable: writing their copy is what qualifies them. */
 export default async function PageDetailsAdmin({ searchParams }: PageProps<"/admin/page-details">) {
   const sp = await searchParams;
-  const bp = pageOf(sp.bpage);
-  const lp = pageOf(sp.lpage);
-  const [{ edits, serviceList }, { rows: posts, hasNext: morePosts }, { rows: landing, hasNext: moreLanding }] = await Promise.all([getPageDetails(), getBlogList(bp), getLandingList(lp)]);
+  const [{ edits, written, serviceList, stateList, cityList }, live] = await Promise.all([getPageDetails(), getSitemapData()]);
+
+  const serviceBy = new Map(serviceList.map((x) => [x.slug, x]));
+  const stateBy = new Map(stateList.map((x) => [x.slug, x]));
+  const cityBy = new Map(cityList.map((x) => [`${x.state}/${x.slug}`, x]));
+  const row = (path: string, service?: string, state?: string, city?: string): Row => {
+    const s = service ? serviceBy.get(service) : undefined;
+    const place = city ? cityBy.get(`${state}/${city}`) : state ? stateBy.get(state) : undefined;
+    return { path, label: [s?.name, place?.name].filter(Boolean).join(" in ") || path };
+  };
+  const location = (path: string) => `/phone-photographers/${path}`;
+  const rows: Record<(typeof TABS)[number][0], Row[]> = {
+    main: EDITABLE_PAGES.filter((p) => !UNLISTED.includes(p.path)).map((p) => ({ path: p.path, label: p.label })),
+    services: live.services.map(({ path }) => row(`/services/${path}`, path)),
+    states: live.states.map(({ path }) => row(location(path), undefined, path)),
+    cities: live.cities.map(({ path }) => { const [state, city] = path.split("/"); return row(location(path), undefined, state, city); }),
+    "state-service": live.stateServices.map(({ path }) => { const [state, service] = path.split("/"); return row(location(path), service, state); }),
+    "city-service": live.cityServices.map(({ path }) => { const [state, city, service] = path.split("/"); return row(location(path), service, state, city); }),
+  };
+
+  const tab = TABS.find(([key]) => key === sp.tab)?.[0] ?? "main";
+  const q = typeof sp.q === "string" ? sp.q.trim().toLowerCase().slice(0, 80) : "";
+  const words = q.split(/\s+/).filter(Boolean);
+  const found = rows[tab]
+    .filter((r) => { const text = `${r.label} ${r.path}`.toLowerCase(); return words.every((w) => text.includes(w)); })
+    .sort((a, b) => (tab === "main" ? 0 : a.path.localeCompare(b.path)));
+  const page = pageOf(sp.page);
+
   return (
     <>
-      <PageTitle title="Page Details" sub="H1 heading, title and meta description of the public pages." />
-      <ul className="space-y-2">
-        {EDITABLE_PAGES.map((p) => <PageRow key={p.path} path={p.path} label={p.label} edits={edits.get(p.path)} />)}
-      </ul>
-      <section className="mt-8">
-        <h2 className="mb-3 text-lg font-bold">Service pages</h2>
-        <ul className="space-y-2">
-          {serviceList.map((s) => <PageRow key={s.slug} path={`/services/${s.slug}`} label={s.name} edits={edits.get(`/services/${s.slug}`)} />)}
+      <PageTitle title="Page Details" sub="H1, text under it, title and meta description of public pages." />
+      <nav aria-label="Page type" className="flex flex-wrap gap-2 text-sm">
+        {TABS.map(([key, label]) => (
+          <Link key={key} href={`/admin/page-details?tab=${key}`} aria-current={key === tab ? "page" : undefined}
+            className={`rounded-md border px-3 py-1.5 font-semibold ${key === tab ? "border-ink bg-ink text-on-brand" : "border-line hover:border-ink"}`}>{label} ({rows[key].length})</Link>
+        ))}
+      </nav>
+      <form key={tab} action="/admin/page-details" className="mt-4 flex flex-wrap items-center gap-3">
+        <input type="hidden" name="tab" value={tab} />
+        <input name="q" defaultValue={q} aria-label="Search pages" className="input min-w-0 flex-1" placeholder="Search, e.g. bangalore bike" />
+        <button type="submit" className="btn-outline btn-sm">Search</button>
+      </form>
+      {found.length === 0 ? <p className="card mt-4 p-4 text-sm text-muted">No page found.</p> : (
+        <ul className="mt-4 space-y-2">
+          {found.slice((page - 1) * PER_PAGE, page * PER_PAGE).map((r) => <PageDetailsRow key={r.path} {...r} edits={edits.get(r.path)} written={hasContent(r.path) ? written.has(r.path) : undefined} />)}
         </ul>
-      </section>
-      <LinkList title="Blog posts" items={posts.map((p) => ({ key: p.id, label: p.title, path: `/blog/${p.slug}`, href: `/admin/blog/${p.id}` }))} />
-      <Pager path="/admin/page-details" sp={sp} page={bp} hasNext={morePosts} param="bpage" />
-      <LinkList title="Landing pages" items={landing.map((p) => ({ key: p.id, label: p.name, path: `/${p.slug}`, href: `/admin/landing-pages/${p.id}` }))} />
-      <Pager path="/admin/page-details" sp={sp} page={lp} hasNext={moreLanding} param="lpage" />
-      <LinkList title="State and city pages" items={[{ key: "locations", label: "State and city headings (title and description are automatic)", path: "/phone-photographers/…", href: "/admin/locations" }]} />
+      )}
+      <Pager path="/admin/page-details" sp={sp} page={page} hasNext={found.length > page * PER_PAGE} />
     </>
   );
 }

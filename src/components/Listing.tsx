@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { PackageCard } from "./PackageCard";
 import { PhotographerCard } from "./PhotographerCard";
+import { CATEGORIES, CATEGORY_LABEL } from "@/lib/format";
 import { PAGE_SIZE, listPhotographers, searchPackages, type Filters } from "@/lib/public";
 import { isFiltered } from "@/lib/seo";
 import { pageWindow } from "@/lib/page-window";
@@ -81,7 +82,8 @@ export async function PackageResults({ searchParams, basePath = "/search", force
   }
   // Pagination keeps the visitor's own URL filters only (a landing page's defaults stay implicit).
   const query: Record<string, string | undefined> = custom ? Object.fromEntries(Object.entries(url).filter((e): e is [string, string] => typeof e[1] === "string")) : { sort: url.sort };
-  if (force?.service) delete query.service;
+  // Whatever the page itself fixes is in its path, not in the query.
+  for (const [k, v] of Object.entries(force ?? {})) if (v) delete query[k];
   return (
     <section className={inline ? "" : "container-page pt-10"}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -99,16 +101,29 @@ export async function PackageResults({ searchParams, basePath = "/search", force
   );
 }
 
-/** Paginated photographer grid for the /phone-photographers/... listing pages. */
-export async function PhotographerResults({ filters, searchParams, basePath }: { filters: { state?: string; city?: string; service?: string }; searchParams: SP; basePath: string }) {
-  const { page } = await readFilters(searchParams);
-  const { items, total } = await listPhotographers(filters, page);
-  if (!items.length) return <Empty title="No photographers found here yet" hint="Check back soon, or browse another location or service." />;
+/** Paginated photographer grid for the /phone-photographers/... listing pages. `byLevel` adds the level filter. */
+export async function PhotographerResults({ filters, searchParams, basePath, byLevel = false }: { filters: { state?: string; city?: string; service?: string }; searchParams: SP; basePath: string; byLevel?: boolean }) {
+  const [{ page }, sp] = await Promise.all([readFilters(searchParams), searchParams]);
+  // Only known levels reach the query, so junk in the URL cannot fill the cache.
+  const category = byLevel ? CATEGORIES.find((c) => c === one(sp.category)) : undefined;
+  const { items, total } = await listPhotographers({ ...filters, category }, page);
   return (
     <>
-      <p className="text-sm text-muted">{total} {total === 1 ? "photographer" : "photographers"}</p>
-      <div className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{items.map((p, i) => <PhotographerCard key={p.slug} p={p} service={filters.service} priority={i === 0} />)}</div>
-      <Pagination basePath={basePath} query={{}} page={page} total={total} />
+      {byLevel && (
+        <nav aria-label="Photographer level" className="mb-4 flex flex-wrap gap-2 text-sm">
+          {[undefined, ...CATEGORIES].map((c) => (
+            <Link key={c ?? "all"} href={pageHref(basePath, { category: c }, 1)} rel="nofollow" scroll={false} aria-current={c === category ? "true" : undefined}
+              className={`rounded-md border px-3 py-1.5 font-medium ${c === category ? "border-ink bg-ink text-on-brand" : "border-line hover:border-ink"}`}>{c ? CATEGORY_LABEL[c] : "All levels"}</Link>
+          ))}
+        </nav>
+      )}
+      {items.length ? (
+        <>
+          <p className="text-sm text-muted">{total} {total === 1 ? "photographer" : "photographers"}</p>
+          <div className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{items.map((p, i) => <PhotographerCard key={p.slug} p={p} service={filters.service} priority={i === 0} />)}</div>
+          <Pagination basePath={basePath} query={{ category }} page={page} total={total} />
+        </>
+      ) : <Empty title="No photographers found here yet" hint="Check back soon, or browse another location or service." />}
     </>
   );
 }

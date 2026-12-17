@@ -1,5 +1,6 @@
 "use client";
 import Form from "next/form";
+import { useRouter } from "next/navigation";
 import { useState, type ChangeEvent } from "react";
 import { LEVELS, PRICE_RANGES } from "@/lib/format";
 import { priceMatches, type Offer } from "@/lib/offers";
@@ -12,7 +13,8 @@ export type Budget = { label: string; min?: number; max?: number };
 // `phone` is a model id, or "b:<brand-slug>" for any model of a brand.
 // `budget`: a landing page's own price range, offered as price "lp" (see PAGE_BUDGET in Listing.tsx).
 // Every dropdown lists only options that return results together with the other selections (options.offers).
-export function SearchFilters({ action, options, values = {}, vertical = false, fixedService, budget }: { action: string; options: FilterOptions; values?: Values; vertical?: boolean; fixedService?: string; budget?: Budget | null }) {
+export function SearchFilters({ action, options, values = {}, vertical = false, fixedService, budget, toPages }: { action: string; options: FilterOptions; values?: Values; vertical?: boolean; fixedService?: string; budget?: Budget | null; /** A service / state / city choice opens that page. */ toPages?: boolean }) {
+  const router = useRouter();
   const [sel, setSel] = useState({ service: values.service ?? "", state: values.state ?? "", city: values.city ?? "", phone: values.phone ?? "", price: values.price ?? "", level: values.level ?? "" });
   type Key = keyof typeof sel;
   const gi = vertical ? "" : " glass-input"; // glossy controls in the horizontal (hero) variant
@@ -50,8 +52,23 @@ export function SearchFilters({ action, options, values = {}, vertical = false, 
     onChange: (e: ChangeEvent<HTMLSelectElement>) => setSel({ ...sel, [key]: e.target.value, ...(key === "state" && { city: "" }) }),
   });
 
+  /** Service, state and city become the path of their own page; the other filters stay in the query. */
+  const openPage = (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    const { service, state, city, ...rest } = current;
+    const query = new URLSearchParams(Object.entries(rest).filter(([, v]) => v));
+    // /[state]/[x] reads x as a city first, so a service named like a city of the state has no page of its own there.
+    const clash = !city && options.cities.some((c) => c.stateSlug === state && c.slug === service);
+    let path = "/phone-photographers";
+    if (state && !clash) path = [path, state, city, service].filter(Boolean).join("/");
+    else if (service) path = `/services/${service}`;
+    if (clash) query.set("state", state);
+    const qs = query.toString();
+    router.push(qs ? `${path}?${qs}` : path);
+  };
+
   return (
-    <Form action={action} className={vertical ? "grid grid-cols-1 gap-4" : "glass grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[repeat(5,1fr)_auto] lg:items-end"}>
+    <Form onSubmit={toPages ? openPage : undefined} action={action} className={vertical ? "grid grid-cols-1 gap-4" : "glass grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[repeat(5,1fr)_auto] lg:items-end"}>
       {fixedService ? <input type="hidden" name="service" value={fixedService} /> : serviceOpts.length > 0 && (
         <div>
           <label className="label" htmlFor="service">Photography service</label>

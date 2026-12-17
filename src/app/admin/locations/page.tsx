@@ -8,7 +8,7 @@ export const metadata = { title: "Locations" };
 
 function NameForm({ action, hidden, row, submit }: {
   action: typeof saveState; hidden: Record<string, string>; submit: string;
-  row?: { name: string; sortOrder: number; bannerImageUrl: string | null; heading: string | null; description: string | null; introText: string | null };
+  row?: { name: string; sortOrder: number; bannerImageUrl: string | null; heading: string | null; description: string | null };
 }) {
   return (
     <AdminForm action={action} submit={submit} className="grid gap-3 sm:grid-cols-[1fr_90px_auto] sm:items-end">

@@ -19,14 +19,14 @@ const profileLinks = (links: { url: string }[]) => links.map((l) => l.url).filte
 export const homeJsonLd = (b: { logoUrl: string | null; social: { url: string }[] }) => {
   const logo = shareImage(b.logoUrl);
   const contactPoint = CONTACT.email || CONTACT.phone
-    ? strip({ "@type": "ContactPoint", contactType: "customer support", email: CONTACT.email ?? undefined, telephone: CONTACT.phone ?? undefined, areaServed: "IN", availableLanguage: ["en", "hi"] })
+    ? strip({ "@type": "ContactPoint", contactType: "customer support", email: CONTACT.email ?? undefined, telephone: CONTACT.phone ?? undefined, areaServed: "IN" })
     : undefined;
   return {
     "@graph": [
       { "@type": "WebSite", "@id": `${canonicalUrl("/")}#website`, name: SITE_NAME, url: canonicalUrl("/"), inLanguage: "en-IN", publisher: { "@id": ORG_ID } },
       strip({
         "@type": "Organization", "@id": ORG_ID, name: SITE_NAME, url: canonicalUrl("/"),
-        description: "Directory of smartphone photographers across India: compare packages, prices, portfolios and reviews, then contact photographers directly.",
+        description: "Directory of smartphone photographers across India: compare packages, prices and reviews, then contact photographers directly.",
         logo: logo ? { "@type": "ImageObject", url: logo } : undefined,
         sameAs: profileLinks(b.social), contactPoint, areaServed: { "@type": "Country", name: "India" },
       }),
@@ -67,7 +67,7 @@ export function serviceJsonLd(p: Profile, data: ServiceData) {
     image: shareImage(data.packages.flatMap((k) => k.images.map((i) => i.url))[0], data.portfolio[0]?.url, p.banner, p.profilePhoto, p.logo),
     provider: strip({ "@type": "LocalBusiness", "@id": businessId(p.slug), name: p.name, url: canonicalUrl(`/phone-photographers/p/${p.slug}`) }),
     areaServed: p.city ? { "@type": "City", name: p.city } : undefined,
-    offers: data.packages.map((k) => ({ "@type": "Offer", name: `${LEVEL_LABEL[k.level]} – ${k.name}`, price: k.offerPrice, priceCurrency: "INR", url })),
+    offers: data.packages.map((k) => ({ "@type": "Offer", name: k.name === LEVEL_LABEL[k.level] ? k.name : `${LEVEL_LABEL[k.level]} – ${k.name}`, price: k.offerPrice, priceCurrency: "INR", url })),
   });
 }
 

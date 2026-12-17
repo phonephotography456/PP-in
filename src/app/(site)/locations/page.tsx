@@ -20,11 +20,11 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function LocationsPage() {
-  const { h1 } = await getPageEdits("/locations");
+  const { h1, text } = await getPageEdits("/locations");
   return (
     <section className="container-page py-8">
       <h1 className="heading-page">{h1 || "Locations"}</h1>
-      <p className="mt-1 text-muted">Find smartphone photographers by state and city.</p>
+      <p data-under-h1 className="mt-1 text-muted">{text || "Find smartphone photographers by state and city."}</p>
       <Suspense fallback={<p className="mt-8 text-sm text-muted">Loading locations…</p>}>
         <States />
       </Suspense>

@@ -29,7 +29,7 @@ const SERVICE_EXTRAS = [
 
 type ServiceExtras = Record<(typeof SERVICE_EXTRAS)[number][0], boolean> & { showOnHome: boolean };
 
-function EditForm({ entity, row }: { entity: Entity; row?: ({ id: string; name: string; sortOrder: number; description?: string | null; bannerImageUrl?: string | null; heading?: string | null; introText?: string | null } & Partial<ServiceExtras>) }) {
+function EditForm({ entity, row }: { entity: Entity; row?: ({ id: string; name: string; sortOrder: number; description?: string | null; bannerImageUrl?: string | null; heading?: string | null } & Partial<ServiceExtras>) }) {
   return (
     <AdminForm action={saveMaster} submit={row ? "Save" : `Add ${entity}`} className="grid gap-3 sm:grid-cols-[1fr_100px_auto] sm:items-end">
       <input type="hidden" name="entity" value={entity} />

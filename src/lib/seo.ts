@@ -35,7 +35,7 @@ export function pageMetadata({ path, title: autoTitle, description, absoluteTitl
   const absoluteTitle = !!edits?.title || autoAbsolute;
   const desc = clip(edits?.description || description);
   const full = absoluteTitle ? title : `${title} | ${SITE_NAME}`;
-  const og = typeof image === "string" ? { url: image } : (image ?? DEFAULT_IMAGE);
+  const og = typeof image === "string" ? { url: image, alt: full } : (image ?? DEFAULT_IMAGE);
   return {
     title: absoluteTitle ? { absolute: title } : title,
     description: desc,
@@ -44,6 +44,19 @@ export function pageMetadata({ path, title: autoTitle, description, absoluteTitl
     openGraph: { title: full, description: desc, url: path, siteName: SITE_NAME, locale: "en_IN", type: type === "profile" ? "website" : type, images: [og] },
     twitter: { card: "summary_large_image", title: full, description: desc, images: [og.url] },
   };
+}
+
+/**
+ * What a location + service page tells search engines: "index" (itself), "noindex", or "city" (canonical to the only
+ * city's page, which lists exactly the same packages). One rule for the page metadata and the sitemap. A single
+ * provider only repeats that profile, so it takes two, or admin-written copy (intro text or page content). "city" is
+ * returned only with two or more photographers, so its destination is always indexable.
+ */
+export function comboRule({ inCity, photographers, cities, ownCopy }: { inCity: boolean; photographers: number; cities: number; ownCopy: boolean }): "index" | "noindex" | "city" {
+  if (!photographers) return "noindex";
+  if (ownCopy || (!inCity && cities > 1)) return "index";
+  if (photographers < 2) return "noindex";
+  return inCity ? "index" : "city";
 }
 
 /** Roughly what Google shows of a title before truncating it. */

@@ -6,13 +6,15 @@ import { JsonLd } from "./JsonLd";
 import { JoinCta } from "./JoinCta";
 import { LocationStrip } from "./CityStrip";
 import { PageHero } from "./PageHero";
+import { PageContent } from "./PageContent";
 import { breadcrumbJsonLd } from "@/lib/jsonld";
 import { DefaultResults } from "./DefaultResults";
 import { CardGridSkeleton } from "./Skeletons";
-import { NO_PARAMS, PhotographerResults, readFilters, type SP } from "./Listing";
-import { inr } from "@/lib/format";
-import { PAGE_SIZE, countPhotographers, getCoverage, resolveListing, type Coverage } from "@/lib/public";
-import { andList, pageInRange, pageMetadata, pagePath, plural, withPage } from "@/lib/seo";
+import { NO_PARAMS, PackageResults, PhotographerResults, one, readFilters, type SP } from "./Listing";
+import { ServiceFilters } from "./ServiceFilters";
+import { PAGE_SIZE, countPhotographers, getCoverage, getPageContent, getPageEdits, resolveListing, searchPackages, } from "@/lib/public";
+import { shootSeo } from "@/lib/shoot-seo";
+import { comboRule, isFiltered, pageInRange, pageMetadata, pagePath, withPage } from "@/lib/seo";
 
 const chip = "rounded-md border border-line px-3 py-1.5 text-sm font-medium hover:border-ink";
 
@@ -27,41 +29,32 @@ export async function listingMetadata(params: Params, searchParams: SP): Promise
   const found = await resolveListing(state, segment, third);
   if (!found) return { title: "Page not found", robots: { index: false } };
   const { loc, citySlug, service } = found;
-  const place = loc.city ? `${loc.city.name}, ${loc.state.name}` : loc.state.name;
-  const { page } = await readFilters(searchParams);
+  const { page, ...f } = await readFilters(searchParams);
+  // Service pages list packages, location pages list photographers: paging and indexing follow what is listed.
+  const where = { state: loc.state.slug, city: citySlug, service: service?.slug };
   const [total, cov] = await Promise.all([
-    countPhotographers(loc.state.slug, citySlug, service?.slug),
-    getCoverage({ state: loc.state.slug, city: citySlug, service: service?.slug }),
+    service ? searchPackages(where, { limit: 1 }).then((r) => r.total) : countPhotographers(loc.state.slug, citySlug),
+    getCoverage(where),
   ]);
+  const filtered = service ? isFiltered({ ...f, service: undefined, state: undefined, city: undefined }) : !!one((await searchParams).category);
   const path = ["/phone-photographers", loc.state.slug, citySlug, service?.slug].filter(Boolean).join("/");
-  // Titles name the city only (the H1 and breadcrumb carry the state) so they fit in search results.
-  const short = loc.city?.name ?? loc.state.name;
-  const from = cov.from ? ` Packages from ${inr(cov.from)}.` : "";
-  const svc = service?.name.toLowerCase();
+  // Titles name the city only (the breadcrumb carries the state) so they fit in search results.
+  const seo = shootSeo({ service: service?.name, place: loc.city?.name ?? loc.state.name, inCity: !!loc.city, page, facts: cov });
+  const edits = await getPageEdits(path);
+  const eligible = cov.photographers > 0 && !filtered && pageInRange(page, total, PAGE_SIZE);
+  const rule = service
+    ? comboRule({ inCity: !!citySlug, photographers: cov.photographers, cities: cov.places.length, ownCopy: !!(edits.text || (await getPageContent(path))) })
+    : "index";
+  const canonical = rule === "city" && eligible ? `/phone-photographers/${loc.state.slug}/${cov.places[0].citySlug}/${service!.slug}` : path;
   return pageMetadata({
-    path: pagePath(path, page),
-    title: withPage(service ? `${service.name} photographers in ${short}` : `Smartphone photographers in ${short}`, page),
-    description: !total
-      ? `Smartphone ${svc ? `${svc} ` : ""}photographers in ${place}.`
-      : service
-        ? `Looking for a ${svc} photographer in ${place}? Compare ${plural(total, "approved smartphone photographer")}, their ${svc} packages and portfolios.${from}`
-        : `Compare ${plural(total, "approved smartphone photographer")} in ${place}${cov.services.length ? ` for ${andList(cov.services.slice(0, 3).map((x) => x.name.toLowerCase()))}` : ""}.${from} View portfolios and contact them directly.`,
-    index: cov.photographers > 0 && pageInRange(page, total, PAGE_SIZE),
+    edits,
+    page,
+    path: pagePath(canonical, page),
+    title: withPage(seo.title, page),
+    absoluteTitle: true,
+    description: seo.description,
+    index: eligible && rule !== "noindex",
   });
-}
-
-/** Factual intro built only from live listings: counts, cities, services and the lowest package price. */
-function intro(place: string, cov: Coverage, service: { name: string } | null, inCity: boolean) {
-  if (!cov.photographers) {
-    return `No ${service ? `${service.name.toLowerCase()} ` : ""}packages are listed in ${place} yet. Browse other locations or services.`;
-  }
-  const one = cov.photographers === 1;
-  const where = !inCity && cov.places.length > 1 ? ` across ${andList(cov.places.map((p) => p.cityName))}` : "";
-  const what = service
-    ? ` ${one ? "offers" : "offer"} ${service.name.toLowerCase()} packages`
-    : ` ${one ? "lists" : "list"} packages for ${andList(cov.services.map((s) => s.name.toLowerCase()))}`;
-  const price = cov.from ? `, starting from ${inr(cov.from)}` : "";
-  return `${plural(cov.photographers, "approved smartphone photographer")} in ${place}${where}${what}${price}. Compare Basic, Standard and Premium packages, see each photographer's portfolio and contact them directly on call or WhatsApp.`;
 }
 
 /**
@@ -93,17 +86,46 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
   const here = service ? `${placePath}/${service.slug}` : placePath;
   const place = loc.city ? `${loc.city.name}, ${loc.state.name}` : loc.state.name;
   const placeName = loc.city?.name ?? loc.state.name;
-  const title = service ? `${service.name} photographers in ${place}` : `Photographers in ${place}`;
   // Admin page hero. State/city pages use their own banner, H1 and description; combined pages (with a service)
   // keep the auto H1 and reuse the place's banner, else the service's.
   const own = loc.city ?? loc.state;
   const banner = own.bannerImageUrl ?? service?.bannerImageUrl ?? null;
-  const h1 = service ? title : own.heading || title;
-  const text = service ? null : own.description;
+  const edits = await getPageEdits(here);
+  const seo = shootSeo({ service: service?.name, place: placeName, inCity: !!loc.city, facts: cov });
+  // Hand-written intro saved on the state or city (location pages only): shown below the listings, as before.
+  const written = !service ? own.introText : null;
+  const h1 = edits.h1 || (!service && own.heading) || seo.h1;
+  const text = edits.text || edits.description || seo.description;
+  const where = { state: loc.state.slug, city: citySlug, service: service?.slug };
   // Links only go to pages that have listings. A state-level service URL whose slug is also a city of the state
   // resolves to the city page, so it is never linked.
   const cityKeys = new Set(loc.cities.map((c) => c.slug));
   const otherServices = (placeCov ?? cov).services.filter((s) => s.slug !== service?.slug && (citySlug || !cityKeys.has(s.slug)));
+
+  // City and other-service links: above the photographers on location pages, below the packages on service pages.
+  const browse = (
+    <>
+      {!loc.city && cov.places.length > 0 && (
+        <section className="mt-6">
+          <h2 className="text-base font-bold">{service ? `${service.name} photographers by city` : `Cities in ${loc.state.name}`}</h2>
+          <ul className="mt-3 flex flex-wrap gap-2">
+            {cov.places.map((c) => (
+              <li key={c.citySlug}><Link href={`${base}/${c.citySlug}${service ? `/${service.slug}` : ""}`} className={chip}>{c.cityName} ({c.photographers})</Link></li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {otherServices.length > 0 && (
+        <section className="mt-6">
+          <h2 className="text-base font-bold">{service ? `Other services in ${placeName}` : `Services in ${placeName}`}</h2>
+          <ul className="mt-3 flex flex-wrap gap-2">
+            {otherServices.map((s) => <li key={s.slug}><Link href={`${placePath}/${s.slug}`} className={chip}>{s.name} photographers</Link></li>)}
+          </ul>
+        </section>
+      )}
+    </>
+  );
 
   const crumbs = [
     { name: "Photographers", path: "/phone-photographers" },
@@ -117,37 +139,36 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
       <div className={`container-page ${banner ? "pb-8 pt-2" : "py-8"}`}>
         <JsonLd data={breadcrumbJsonLd(crumbs)} />
         {!banner && <h1 className="heading-page">{h1}</h1>}
-        {!banner && text && <p className="mt-2 max-w-3xl text-muted">{text}</p>}
+        {!banner && <p data-under-h1 className="mt-2 max-w-3xl text-muted">{text}</p>}
         <LocationStrip className="mt-6" />
 
-        {!loc.city && cov.places.length > 0 && (
-          <section className="mt-6">
-            <h2 className="text-base font-bold">{service ? `${service.name} photographers by city` : `Cities in ${loc.state.name}`}</h2>
-            <ul className="mt-3 flex flex-wrap gap-2">
-              {cov.places.map((c) => (
-                <li key={c.citySlug}><Link href={`${base}/${c.citySlug}${service ? `/${service.slug}` : ""}`} className={chip}>{c.cityName} ({c.photographers})</Link></li>
-              ))}
-            </ul>
+        {!service && browse}
+
+        {service ? (
+          <div className="mt-8 grid gap-8 lg:grid-cols-[260px_1fr]">
+            <ServiceFilters path={here} page={{ service: service.slug, state: loc.state.slug, city: citySlug ?? "" }} searchParams={searchParams} />
+            <section className="min-w-0">
+              <h2 className="sr-only">{service.name} packages in {place}</h2>
+              <Suspense fallback={<DefaultResults skeleton={<CardGridSkeleton inline />}><PackageResults inline basePath={here} force={where} searchParams={NO_PARAMS} /></DefaultResults>}>
+                <PackageResults inline basePath={here} force={where} searchParams={searchParams} />
+              </Suspense>
+            </section>
+          </div>
+        ) : (
+          <section className="mt-8">
+            <h2 className="sr-only">Photographers in {place}</h2>
+            {/* Own boundary: ?page= is request data, so only the grid streams; the heading and intro stay in the prerendered shell. */}
+            {/* Fallback reserves about one card row, so the footer does not jump when the grid streams in (CLS). */}
+            <Suspense fallback={<DefaultResults skeleton={<CardGridSkeleton />}><PhotographerResults byLevel filters={where} searchParams={NO_PARAMS} basePath={here} /></DefaultResults>}>
+              <PhotographerResults byLevel filters={where} searchParams={searchParams} basePath={here} />
+            </Suspense>
           </section>
         )}
 
-        {otherServices.length > 0 && (
-          <section className="mt-6">
-            <h2 className="text-base font-bold">{service ? `Other services in ${placeName}` : `Services in ${placeName}`}</h2>
-            <ul className="mt-3 flex flex-wrap gap-2">
-              {otherServices.map((s) => <li key={s.slug}><Link href={`${placePath}/${s.slug}`} className={chip}>{s.name} photographers</Link></li>)}
-            </ul>
-          </section>
-        )}
+        {written && <p className="mt-8 max-w-3xl whitespace-pre-line text-muted">{written}</p>}
+        <PageContent path={here} />
 
-        <section className="mt-8">
-          <h2 className="sr-only">{title}</h2>
-          {/* Own boundary: ?page= is request data, so only the grid streams; the heading and intro stay in the prerendered shell. */}
-          {/* Fallback reserves about one card row, so the footer does not jump when the grid streams in (CLS). */}
-          <Suspense fallback={<DefaultResults skeleton={<CardGridSkeleton />}><PhotographerResults filters={{ state: loc.state.slug, city: citySlug, service: service?.slug }} searchParams={NO_PARAMS} basePath={here} /></DefaultResults>}>
-            <PhotographerResults filters={{ state: loc.state.slug, city: citySlug, service: service?.slug }} searchParams={searchParams} basePath={here} />
-          </Suspense>
-        </section>
+        {service && browse}
 
         {(service || loc.city) && (
           <p className="mt-8 text-sm text-muted">
@@ -156,14 +177,12 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
           </p>
         )}
 
-        {/* Breadcrumb + factual intro sit below the listings; the hero carries the page's own heading and text. */}
+        {/* Breadcrumb sits below the listings; the hero carries the page's own heading and text. */}
         <nav aria-label="Breadcrumb" className="mt-12 text-sm text-muted">
           <Link href="/phone-photographers" className="hover:underline">Photographers</Link> / <Link href={base} className="hover:underline">{loc.state.name}</Link>
           {loc.city && <> / <Link href={placePath} className="hover:underline">{loc.city.name}</Link></>}
           {service && <> / {service.name}</>}
         </nav>
-        {/* Admin bottom paragraph on the place's own page; combined pages keep the automatic text. */}
-        <p className="mt-2 whitespace-pre-line text-muted">{(!service && own.introText) || intro(place, cov, service, !!loc.city)}</p>
         <div className="mt-12"><JoinCta /></div>
       </div>
     </>

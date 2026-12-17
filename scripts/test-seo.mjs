@@ -73,6 +73,17 @@ async function seed() {
   const rv = (n, status) => sql`insert into service_reviews (reviewer_user_id, photographer_id, service_id, rating, title, reviewer_name, status) values (${randomUUID()}, ${A.id}, ${v1.id}, ${n}, ${"Review " + status}, 'Tester', ${status})`;
   await rv(4, "approved"); await rv(1, "pending"); await rv(1, "rejected"); // only the approved one may count
   // A location page is indexable only while something is on offer there: the bulk photographers each publish a package.
+  // Service supply for the location + service rules (${T}-duo): two providers in one city, one in a second city.
+  const [v4] = await sql`insert into services (name, slug, status) values (${"ZZS Duo " + T}, ${T + "-duo"}, 'active') returning id`;
+  const [s3] = await sql`insert into states (name, slug, is_active) values (${"ZZS Two " + T}, ${T + "-two"}, true) returning id`;
+  const [c5] = await sql`insert into cities (state_id, name, slug, is_active) values (${s3.id}, ${"ZZS North " + T}, ${T + "-north"}, true) returning id`;
+  const [c6] = await sql`insert into cities (state_id, name, slug, is_active) values (${s3.id}, ${"ZZS South " + T}, ${T + "-south"}, true) returning id`;
+  const [v5] = await sql`insert into services (name, slug, status) values (${"ZZS Spread " + T}, ${T + "-spread"}, 'active') returning id`;
+  for (const [key, city, svc] of [["H", c5, v4], ["I", c5, v4], ["J", c5, v5], ["K", c6, v5]]) {
+    const p = await ph(key, "approved", city.id, s3.id);
+    await sql`insert into photographer_services (photographer_id, service_id) values (${p.id}, ${svc.id})`;
+    await pkg(p, svc.id, "basic", "published", `pkg${key}${T}`);
+  }
   for (let i = 0; i < 13; i++) {
     const p = await ph(`P${i}`, "approved", c4.id, s2.id);
     await sql`insert into photographer_services (photographer_id, service_id) values (${p.id}, ${v1.id})`;
@@ -82,6 +93,7 @@ async function seed() {
 
 const PREFIX = process.argv.includes("--purge") ? "zzs" : T;
 async function cleanup() {
+  await sql`delete from site_settings where key like 'page:/phone-photographers/zzs%'`;
   const rows = await sql`select id from photographers where slug like ${PREFIX + "%-%"}`;
   const [admin] = await sql`select id from auth.users where raw_app_meta_data->>'role' = 'admin' limit 1`;
   for (const p of rows) {
@@ -114,7 +126,7 @@ async function httpTests() {
 
   // ---- metadata per route type
   const routes = {
-    home: "/", photographers: "/phone-photographers", services: "/services", locations: "/locations", service: `/services/${wed}`, state: st, city: ci, stateService: `${st}/${wed}`, cityService: `${ci}/${wed}`,
+    home: "/", photographers: "/phone-photographers", services: "/services", locations: "/locations", service: `/services/${wed}`, state: st, city: ci, cityService: `${ci}/${wed}`,
     profile: p("A"), about: "/about-us", contact: "/contact-us", privacy: "/privacy-policy", terms: "/terms-and-conditions", earn: "/earn",
   };
   const m = {};
@@ -127,7 +139,7 @@ async function httpTests() {
   check("all titles unique", new Set(titles).size === titles.length, titles.join(" | "));
   check("all descriptions unique", new Set(descs).size === descs.length);
   check("descriptions <= 160 chars", descs.every((d) => d.length <= 160));
-  check("dynamic metadata uses DB content", m.profile.title.includes(`ZZS A ${T}`) && m.state.title.includes(`ZZS State ${T}`) && m.cityService.title.includes(`ZZS Wedding ${T}`) && /Compare 16 .* packages shot/.test(m.service.desc) /* A, F, G + 13 bulk */, JSON.stringify([m.profile.title, m.service.desc]));
+  check("dynamic metadata uses DB content", m.profile.title.includes(`ZZS A ${T}`) && m.state.title.includes(`ZZS State ${T}`) && m.cityService.title.includes(`ZZS Wedding ${T}`) && m.service.desc.startsWith("16 approved smartphone photographers") /* A, F, G + 13 bulk */, JSON.stringify([m.profile.title, m.service.desc]));
   // Profiles share a generated card (app/og/p/[slug]) built from the photographer's images.
   check("OG image: profile uses its generated share card", m.profile.ogImage === `${ORIGIN}/og/p/${ids.A}` && m.profile.twCard === "summary_large_image", String(m.profile.ogImage));
   check("OG image: brand card for pages without a real image", m.about.ogImage === ORIGIN + "/og-default.png" && m.about.twCard === "summary_large_image", JSON.stringify(m.about));
@@ -147,6 +159,17 @@ async function httpTests() {
   await nx("service page filtered by query (canonical = clean URL)", `/services/${wed}?price=0-5000&city=x`, `/services/${wed}`, false);
   await nx("homepage filtered by query", "/?service=x", "/".replace(/^\/$/, ""), false);
   await nx("/search", "/search?q=x", "/search", false);
+  // Location + service rules. ${wed} has A, F, G in one city; duo has two in one city; spread has one in each of two cities.
+  const two = `/phone-photographers/${T}-two`, duo = `${T}-duo`, spread = `${T}-spread`;
+  await nx("city+service with three providers", `${ci}/${wed}`, `${ci}/${wed}`, true);
+  await nx("state+service with one city and two or more providers canonicalises to that city", `${st}/${wed}`, `${ci}/${wed}`, true);
+  await nx("its canonical destination is indexable and self-canonical", `${two}/${T}-north/${duo}`, `${two}/${T}-north/${duo}`, true);
+  await nx("same, second fixture", `${two}/${duo}`, `${two}/${T}-north/${duo}`, true);
+  await nx("state+service covered by two cities", `${two}/${spread}`, `${two}/${spread}`, true);
+  await nx("city+service with one provider", `${two}/${T}-north/${spread}`, `${two}/${T}-north/${spread}`, false);
+  await nx("filtered one-city state+service keeps its own canonical (noindex never points elsewhere)", `${st}/${wed}?price=0-5000`, `${st}/${wed}`, false);
+  const pkgSet = async (path) => [...new Set([...(await get(path)).html.matchAll(/href="\/phone-photographers\/p\/([^"]+)/g)].map((x) => x[1]))].sort().join();
+  check("canonical destination lists exactly the same packages", (await pkgSet(`${two}/${duo}`)) === (await pkgSet(`${two}/${T}-north/${duo}`)));
   const bulk = `/phone-photographers/${T}-bulk`;
   await nx("bulk state page 1 (13 photographers)", bulk, bulk, true);
   await nx("bulk state page 2", `${bulk}?page=2`, `${bulk}?page=2`, true);
@@ -164,6 +187,7 @@ async function httpTests() {
   const stHtml = (await get(st, "Mozilla/5.0")).html;
   check("state page links its non-empty city and state+service page, not the empty city", stHtml.includes(`href="${ci}"`) && stHtml.includes(`href="${st}/${wed}"`) && !stHtml.includes(`href="${st}/${T}-empty"`) && !stHtml.includes(`href="${st}/${T}-draftonly"`));
   check("state page intro is factual (live count + lowest price)", /approved smartphone photographers? in ZZS State/.test(stHtml) && stHtml.includes("₹4,500"));
+  check("no fixed price or delivery promise in location page text", !/₹1,999|delivered in|2 days/.test(stHtml));
   const svcHtml = (await get(`/services/${wed}`, "Mozilla/5.0")).html;
   // The service page shows the admin's location strip (state/city pages); city+service pages are linked from profiles and the sitemap.
   check("service page has no ?city= filter links", !/href="\/services\/[^"]*\?[^"]*city=/.test(svcHtml.replaceAll("&amp;", "&")));
@@ -200,10 +224,10 @@ async function httpTests() {
   check("sitemap: no duplicate URLs", new Set(locs).size === locs.length);
   check("sitemap: canonical origin, no query/fragment/trailing slash", locs.every((l) => l.startsWith(ORIGIN) && !/[?#]/.test(l) && !l.endsWith("/")));
   check("sitemap: static pages", locs.includes(ORIGIN) && ["/phone-photographers", "/services", "/locations", "/earn", "/about-us", "/contact-us", "/privacy-policy", "/terms-and-conditions"].every(has));
-  for (const [label, path] of [["service page", `/services/${wed}`], ["state", st], ["city", ci], ["state+service", `${st}/${wed}`], ["city+service", `${ci}/${wed}`], ["approved profile", p("A")], ["bulk state", bulk]]) check(`sitemap includes ${label}`, has(path));
+  for (const [label, path] of [["service page", `/services/${wed}`], ["state", st], ["city", ci], ["city+service", `${ci}/${wed}`], ["approved profile", p("A")], ["bulk state", bulk], ["two-city state+service", `${two}/${spread}`], ["two-provider city+service", `${two}/${T}-north/${duo}`]]) check(`sitemap includes ${label}`, has(path));
   const excluded = [
     ["pending photographer profile", p("B")],
-    ["approved profile with nothing published (noindex)", p("E")], ["empty city", `${st}/${T}-empty`], ["inactive city", `${st}/${T}-off`], ["state+service with no photographers", `${st}/${T}-draftonly`],
+    ["approved profile with nothing published (noindex)", p("E")], ["empty city", `${st}/${T}-empty`], ["inactive city", `${st}/${T}-off`], ["state+service with no photographers", `${st}/${T}-draftonly`], ["state+service duplicating its only city", `${st}/${wed}`], ["second duplicate state+service", `${two}/${duo}`], ["one-provider city+service", `${two}/${T}-north/${spread}`], ["other one-provider city+service", `${two}/${T}-south/${spread}`],
     ["service with only draft packages", `/services/${T}-draftonly`], ["inactive service", `/services/${T}-hidden`],
     ["/search", "/search"], ["/login", "/login"], ["/admin/dashboard", "/admin/dashboard"], ["/photographer/login", "/photographer/login"], ["/reviewer/login", "/reviewer/login"],
   ];
@@ -236,6 +260,16 @@ async function jsonLdTests() {
   const n = flat(r.blocks);
   check("JSON-LD home: valid, WebSite + Organization with canonical url (+ FAQPage of the visible FAQs)", r.blocks.length <= 2 && r.blocks.every((x) => !x.parseError) && ["WebSite", "Organization"].every((t) => n.some((x) => x["@type"] === t && x.name === "PhonePhotography.in" && x.url === ORIGIN)), JSON.stringify(r.blocks));
   check("JSON-LD home: no invented logo, address, phone or rating", !/"(logo|address|telephone|aggregateRating|sameAs)"/.test(JSON.stringify(r.blocks)));
+
+  // ---- landmarks, social image text, claims
+  for (const path of ["/", "/about-us", "/services", ci, p("A")]) {
+    const h = (await get(path, "Mozilla/5.0")).html;
+    check(`semantics ${path}: one <main> landmark`, (h.match(/<main\b/g) ?? []).length === 1);
+    check(`email ${path}: every visible mailto link sits inside email_off/email_on (Cloudflare obfuscation)`, !/mailto:/.test(h.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<!--email_off-->.*?<!--email_on-->/gs, "")));
+    check(`social ${path}: og:image has alt text`, /<meta property="og:image:alt" content="[^"]+"/.test(h));
+  }
+  const faq = JSON.stringify(ofType(r, "FAQPage"));
+  check("claims: FAQ, llms.txt and Organization promise no portfolios", !/every profile shows|full portfolio|viewing the portfolio|compare (prices and )?portfolios/i.test(faq) && !/portfolio/i.test((await get("/llms.txt", "Mozilla/5.0")).html) && !/portfolio/i.test(JSON.stringify(ofType(r, "Organization"))));
 
   // ---- profile with full data
   r = await page(p("A"));
@@ -337,8 +371,24 @@ async function sitemapFreshnessTests() {
   after = await read();
   check("sitemap drops a profile whose only package was unpublished", before.has(p("F")) && !after.has(p("F")));
   check("sitemap drops a profile that is no longer approved", before.has(p("G")) && !after.has(p("G")));
-  check("sitemap keeps listing pages that still have eligible content", after.has(ci) && after.has(`${ci}/${wed}`));
+  check("sitemap keeps the city page that still has a provider", after.has(ci));
+  check("sitemap drops city+service once only one provider is left", !after.has(`${ci}/${wed}`) && meta((await get(`${ci}/${wed}`)).html).robots === "noindex, follow");
+  const gone = meta((await get(`${ci.replace(`/${T}-city`, "")}/${wed}`)).html);
+  check("its state+service page turns noindex, not canonical to a noindex page", gone.robots === "noindex, follow" && gone.canonical === `${ORIGIN}/phone-photographers/${T}-state/${wed}`, JSON.stringify(gone));
   const xml = (await get("/sitemap.xml")).html;
+  const one = `/phone-photographers/${T}-two/${T}-north/${T}-spread`, dupe = `/phone-photographers/${T}-state/${wed}`;
+  const setCopy = async (path, value) => { await sql`insert into site_settings (key, value) values (${"page:" + path}, ${value}) on conflict (key) do update set value = excluded.value`; };
+  await setCopy(one, '{"h1":"Own heading"}');
+  await restartServer();
+  check("an edited H1 alone does not make a one-provider page indexable", !(await get("/sitemap.xml")).html.includes(one + "<") && meta((await get(one)).html).robots === "noindex, follow");
+  await setCopy(one, '{"text":"Written copy"}');
+  await setCopy(dupe, '{"text":"Written copy"}');
+  await restartServer();
+  const withCopy = (await get("/sitemap.xml")).html;
+  for (const path of [one, dupe]) {
+    const x = meta((await get(path)).html);
+    check(`admin copy makes it indexable, self-canonical and listed: ${path.replaceAll(T, "…")}`, withCopy.includes(path + "<") && x.robots === "index, follow" && x.canonical === ORIGIN + path, JSON.stringify(x));
+  }
   check("sitemap: no empty city, inactive city or draft-only service", ![`/${T}-empty`, `/${T}-off`, `/services/${T}-draftonly`, `/${T}-state/${T}-draftonly`].some((x) => xml.includes(x + "<")));
 }
 

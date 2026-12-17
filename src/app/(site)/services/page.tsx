@@ -20,12 +20,12 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function ServicesPage() {
-  const { h1 } = await getPageEdits("/services");
+  const { h1, text } = await getPageEdits("/services");
   return (
     <section className="container-page py-8">
       <h1 className="heading-page">{h1 || "Smartphone photography services"}</h1>
-      <p className="mt-2 max-w-3xl text-muted">
-        Choose a service to compare Basic, Standard and Premium packages from smartphone photographers, see their portfolios and contact them directly.
+      <p data-under-h1 className="mt-2 max-w-3xl text-muted">
+        {text || "Choose a service to compare Basic, Standard and Premium packages from smartphone photographers, then contact them directly."}
       </p>
       <Suspense fallback={<p className="mt-8 text-sm text-muted">Loading services…</p>}>
         <ServiceList />

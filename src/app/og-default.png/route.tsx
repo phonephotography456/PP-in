@@ -12,7 +12,7 @@ export function GET() {
         </div>
         <div style={{ display: "flex", flexDirection: "column" }}>
           <div style={{ fontSize: 76, fontWeight: 800, lineHeight: 1.1 }}>Smartphone photographers across India</div>
-          <div style={{ marginTop: 28, fontSize: 34, color: "#ebebeb" }}>Compare packages, view portfolios and contact photographers directly.</div>
+          <div style={{ marginTop: 28, fontSize: 34, color: "#ebebeb" }}>Compare packages and prices, then contact photographers directly.</div>
         </div>
         <div style={{ width: 160, height: 10, background: "#d9232d" }} />
       </div>

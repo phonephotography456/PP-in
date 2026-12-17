@@ -114,7 +114,7 @@ export function Disclose({ label, children, className = "" }: { label: string; c
 
 /** Page hero inputs shared by the state, city and service forms. All optional: empty keeps the auto heading. */
 export function PageHeroFields({ row, description = true, className = "" }: {
-  row?: { bannerImageUrl?: string | null; heading?: string | null; description?: string | null; introText?: string | null };
+  row?: { bannerImageUrl?: string | null; heading?: string | null; description?: string | null };
   /** Services keep their own description input. */ description?: boolean;
   className?: string;
 }) {
@@ -126,11 +126,6 @@ export function PageHeroFields({ row, description = true, className = "" }: {
       {description && (
         <div><span className="label">Description</span><textarea name="description" maxLength={1000} defaultValue={row?.description ?? ""} className="input min-h-20" /></div>
       )}
-      <div>
-        <span className="label">Bottom paragraph</span>
-        <textarea name="introText" maxLength={3000} defaultValue={row?.introText ?? ""} className="input min-h-24"
-          placeholder="Shown at the bottom of the page. Leave empty for the automatic text (photographer count, cities, lowest price)." />
-      </div>
     </fieldset>
   );
 }

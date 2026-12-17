@@ -2,7 +2,8 @@ import "server-only";
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, lt, lte, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { connection } from "next/server";
 import { cacheLife, cacheTag } from "next/cache";
-import { PAGE_KEY, parseEdits } from "./page-seo";
+import { CONTENT_KEY, PAGE_KEY, parseEdits } from "./page-seo";
+import { sanitizeDoc } from "./rich-text";
 import { CACHE_LIFE, type CacheLifeName } from "@/lib/cache-life";
 import { BLOG_TAG, HOME_TAG, INDEX_TAG, PUBLIC_TAG, blogPostTag, landingTag, locationTags, photographerTag } from "@/lib/cache-tags";
 import {
@@ -303,11 +304,12 @@ export async function getServiceShowcase(f: Filters & { service: string }) {
 // ---------- Photographer cards (listings, homepage) ----------
 export type PhotographerCardData = PhotographerLite & { cover: string | null; services: string[] };
 
-const photographerWhere = (f: { state?: string; city?: string; service?: string }) =>
+const photographerWhere = (f: { state?: string; city?: string; service?: string; category?: Category }) =>
   and(
     eq(photographers.status, "approved"),
     f.state ? eq(states.slug, f.state) : undefined,
     f.city ? eq(cities.slug, f.city) : undefined,
+    f.category ? sql`${effectiveCategory} = ${f.category}` : undefined,
     f.service
       ? sql`exists (select 1 from ${packages} pk join ${services} s on s.id = pk.service_id where pk.photographer_id = ${photographers.id} and pk.status = 'published' and s.status = 'active' and s.slug = ${f.service})`
       : undefined,
@@ -332,7 +334,7 @@ async function withServices(tx: Tx, rows: (Omit<PhotographerCardData, "services"
   return rows.map(({ id, ...r }) => ({ ...r, services: svc.filter((s) => s.photographerId === id).map((s) => s.name) }));
 }
 
-export async function listPhotographers(f: { state?: string; city?: string; service?: string }, page = 1) {
+export async function listPhotographers(f: { state?: string; city?: string; service?: string; category?: Category }, page = 1) {
   "use cache";
   pub(lifeOf(f), ...locationTags(f));
   return withAnon(async (tx) => {
@@ -415,6 +417,16 @@ export async function getPageEdits(path: string) {
   return withAnon(async (tx) => {
     const [row] = await tx.select({ value: siteSettings.value }).from(siteSettings).where(eq(siteSettings.key, PAGE_KEY + path));
     return parseEdits(row?.value);
+  });
+}
+
+/** Written content below the cards (Admin > Page Details), or null. */
+export async function getPageContent(path: string) {
+  "use cache";
+  pub("public");
+  return withAnon(async (tx) => {
+    const [row] = await tx.select({ value: siteSettings.value }).from(siteSettings).where(eq(siteSettings.key, CONTENT_KEY + path));
+    return row ? sanitizeDoc(row.value) : null;
   });
 }
 

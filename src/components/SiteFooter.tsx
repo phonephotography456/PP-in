@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { ContactEmail } from "./ContactEmail";
 import Link from "next/link";
 import { ownImage } from "./Photo";
 import type { SocialLink } from "@/lib/footer";
@@ -62,7 +63,7 @@ export function SiteFooter({ services, logoUrl, copyright, social }: { services:
           </p>
           {(CONTACT.email || CONTACT.phone) && (
             <address className="mt-5 space-y-1 text-sm not-italic text-on-brand/70">
-              {CONTACT.email && <p><a href={`mailto:${CONTACT.email}`} className="hover:text-on-brand">{CONTACT.email}</a></p>}
+              {CONTACT.email && <p><ContactEmail className="hover:text-on-brand" /></p>}
               {CONTACT.phone && <p><a href={`tel:${CONTACT.phone.replace(/[^\d+]/g, "")}`} className="hover:text-on-brand">{CONTACT.phone}</a></p>}
             </address>
           )}

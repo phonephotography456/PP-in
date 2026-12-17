@@ -25,7 +25,7 @@ export async function profileMetadata(slug: string): Promise<Metadata> {
     absoluteTitle: title.length + ` | ${SITE_NAME}`.length > TITLE_MAX,
     description: p.about
       ? clip(p.about)
-      : `${p.name} is a smartphone photographer${place ? ` in ${place}` : ""}${offers ? ` offering ${offers}` : ""}. View packages and portfolio.`,
+      : `${p.name} is a smartphone photographer${place ? ` in ${place}` : ""}${offers ? ` offering ${offers}` : ""}. View packages and contact them directly.`,
     index: p.services.length > 0, // a profile with no published package has nothing to offer a searcher yet
     // Generated share card (app/og/p/[slug]): banner, profile photo, name, place; a small JPEG so WhatsApp shows it large.
     image: { url: `/og/p/${p.slug}`, width: 1200, height: 630, alt: `${p.name}, smartphone photographer` },

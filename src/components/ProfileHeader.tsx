@@ -33,11 +33,12 @@ export function ProfileHeader({ p, subtitle, intro }: { p: Profile; subtitle?: R
           </div>
           <div className="mt-3 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="max-w-2xl">
-              <h1 className="flex flex-wrap items-center gap-x-4 gap-y-1 text-2xl font-extrabold tracking-tight sm:text-3xl">
-                {p.name}
+              {/* Badges sit beside the heading, not inside it: the h1 is the photographer's name only. */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">{p.name}</h1>
                 <VerifiedBadge />
                 <CategoryBadge category={p.category} />
-              </h1>
+              </div>
               <p className="mb-2 text-sm text-muted">{subtitle}{subtitle && place ? " · " : null}{place}</p>
               {brands.length > 0 && (
                 <ul className="mb-3 flex flex-wrap gap-2" aria-label="Smartphones used">

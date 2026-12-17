@@ -13,16 +13,17 @@ export async function generateMetadata({ searchParams }: PageProps<"/phone-photo
     page,
     path: pagePath("/phone-photographers", page),
     title: withPage("Browse smartphone photographers in India", page),
-    description: `Browse ${total} approved smartphone ${total === 1 ? "photographer" : "photographers"} across India. Compare packages, view portfolios and contact them directly.`,
+    description: `Browse ${total} approved smartphone ${total === 1 ? "photographer" : "photographers"} across India. Compare packages and prices, then contact them directly.`,
     index: cov.photographers > 0 && pageInRange(page, total, PAGE_SIZE),
   });
 }
 
 export default async function PhotographersPage({ searchParams }: PageProps<"/phone-photographers">) {
-  const { h1 } = await getPageEdits("/phone-photographers");
+  const { h1, text } = await getPageEdits("/phone-photographers");
   return (
     <section className="container-page py-8">
       <h1 className="heading-page">{h1 || "Browse photographers"}</h1>
+      {text && <p data-under-h1 className="mt-2 max-w-3xl text-muted">{text}</p>}
       <div className="mt-8">
         <Suspense fallback={<DefaultResults skeleton={<CardGridSkeleton />}><PhotographerResults filters={{}} searchParams={NO_PARAMS} basePath="/phone-photographers" /></DefaultResults>}>
           <PhotographerResults filters={{}} searchParams={searchParams} basePath="/phone-photographers" />

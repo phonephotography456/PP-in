@@ -11,7 +11,7 @@ export default async function SiteLayout({ children }: LayoutProps<"/">) {
     <>
       <Suspense fallback={null}><NavigationProgress /></Suspense>
       <SiteHeader services={services} logoUrl={logoUrl} />
-      <div className="flex-1 pt-16">{children}</div>
+      <main className="flex-1 pt-16">{children}</main>
       <SiteFooter services={services} logoUrl={logoUrl} copyright={copyright} social={social} />
     </>
   );

@@ -29,7 +29,7 @@ async function entries(): Promise<MetadataRoute.Sitemap> {
     ...(d.services.length ? HUBS.map((p) => ({ url: canonicalUrl(p), lastModified: d.latest })) : []),
     ...STATIC.map((p) => ({ url: canonicalUrl(p) })),
     ...d.services.map((s) => ({ url: canonicalUrl(`/services/${s.path}`), lastModified: s.updated })),
-    ...[...d.states, ...d.cities, ...d.stateServices, ...d.cityServices].map((x) => ({ url: canonicalUrl(`/phone-photographers/${x.path}`), lastModified: x.updated })),
+    ...[...d.states, ...d.cities, ...[...d.stateServices, ...d.cityServices].filter((x) => x.listed)].map((x) => ({ url: canonicalUrl(`/phone-photographers/${x.path}`), lastModified: x.updated })),
     ...d.profiles.map((p) => ({ url: canonicalUrl(`/phone-photographers/p/${p.slug}`), lastModified: p.updated })),
     ...(d.blogPosts.length ? [{ url: canonicalUrl("/blog"), lastModified: new Date(Math.max(...d.blogPosts.map((p) => p.updated.getTime()))) }] : []),
     ...d.blogPosts.map((p) => ({ url: canonicalUrl(`/blog/${p.slug}`), lastModified: p.updated })),

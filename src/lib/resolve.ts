@@ -8,7 +8,7 @@ import type { withAnon } from "@/db/with-anon";
  */
 export type Tx = Parameters<Parameters<typeof withAnon>[0]>[0];
 
-/** Admin page columns (banner image, custom H1, bottom paragraph) shared by states, cities and services. */
+/** Admin page columns (banner image, custom H1, hand-written intro) shared by states, cities and services. */
 const hero = (t: typeof states | typeof cities | typeof services) => ({ bannerImageUrl: t.bannerImageUrl, heading: t.heading, introText: t.introText });
 
 export async function findLocation(tx: Tx, stateSlug: string, citySlug?: string) {

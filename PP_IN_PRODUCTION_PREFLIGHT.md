@@ -8,7 +8,7 @@ Production was read through the Supabase CLI with SELECT-only queries, `migratio
 
 Evidence tags: **[P]** read from production in this pass; **[V]** verified locally in this pass; **[R]** observed earlier in this working session; **[H]** from an earlier written report, not re-checked.
 
-## 1. Status summary
+## 1. Status summary        
 
 | # | Check | Status | Evidence |
 |---|---|---|---|

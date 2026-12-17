@@ -16,7 +16,7 @@ export async function GET() {
   ]).join("\n");
   const body = `# ${SITE_NAME}
 
-${SITE_NAME} is a directory to find and compare smartphone photographers across India. Visitors browse photographers by location (state/city) and service, view profiles and service packages, and read reviews.
+${SITE_NAME} is a directory to find and compare smartphone photographers across India. Visitors browse photographers by location (state/city) and service, view profiles and service packages with prices, and contact photographers directly.
 
 ## Key sections
 - / — Homepage: featured photographers and how it works
@@ -37,7 +37,7 @@ ${serviceLines ? `## Services\n${serviceLines}\n\n` : ""}${locationLines ? `## L
 ## How it works
 1. A visitor picks a location (state then city) and/or a service.
 2. The site lists approved photographers matching those filters, sorted by relevance.
-3. Visitors open a photographer profile to see their bio, service packages, prices, portfolio and reviews.
+3. Visitors open a photographer profile to see their bio, service packages, prices and any reviews.
 4. Clients contact photographers directly using the details on their profile.
 
 ## Sitemap

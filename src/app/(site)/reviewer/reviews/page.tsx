@@ -37,7 +37,7 @@ export default async function MyReviewsPage() {
   const level = new Map(pkgs.map((k) => [k.id, k.level]));
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-10">
+    <div className="mx-auto max-w-3xl px-4 py-10">
       <h1 className="text-2xl font-extrabold tracking-tight">My reviews</h1>
       {mine.length === 0 ? (
         <p className="mt-4 text-sm text-muted">You have not written any reviews yet.</p>
@@ -63,6 +63,6 @@ export default async function MyReviewsPage() {
           })}
         </ul>
       )}
-    </main>
+    </div>
   );
 }

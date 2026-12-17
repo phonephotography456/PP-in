@@ -1,7 +1,11 @@
-/** Admin-editable H1, title and meta description (Admin > Page Details), stored in site_settings as `page:<path>`. */
-export type PageEdits = { h1?: string; title?: string; description?: string };
+/** Admin-editable H1, text under it, title and meta description (Admin > Page Details), stored in site_settings as `page:<path>`. */
+export type PageEdits = { h1?: string; text?: string; title?: string; description?: string };
 
 export const PAGE_KEY = "page:";
+/** Written content below the cards: its own key, so the SEO fields are read without the whole document. */
+export const CONTENT_KEY = "content:";
+/** Service, state and city pages take written content; the fixed pages do not. */
+export const hasContent = (path: string) => path.startsWith("/services/") || path.startsWith("/phone-photographers/");
 
 /** Fixed public pages that can be edited, in menu order. Service pages are added from the services table. */
 export const EDITABLE_PAGES = [
