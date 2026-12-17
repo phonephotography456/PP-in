@@ -214,6 +214,7 @@ async function httpTests() {
   // ---- robots.txt
   const robots = (await get("/robots.txt")).html;
   check("robots.txt: allows /, disallows admin/panel/auth/api, lists sitemap", /User-Agent: \*\s+Allow: \//.test(robots) && ["/admin", "/photographer/", "/reviewer/", "/login", "/api/"].every((d) => robots.includes(`Disallow: ${d}\n`)) && robots.includes(`Sitemap: ${ORIGIN}/sitemap.xml`), robots);
+  check("robots.txt: /og/ share cards blocked for Googlebot only", /User-Agent: Googlebot[\s\S]*?Disallow: \/og\/\n/.test(robots) && !/User-Agent: \*[\s\S]*Disallow: \/og\//.test(robots), robots);
   check("robots.txt: does not block public pages or assets", !/Disallow: \/(photographers|services|locations|_next|seed|about-us|search)?\s*$/m.test(robots), robots);
 
   // ---- sitemap
