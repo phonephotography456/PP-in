@@ -14,6 +14,7 @@ const ITEMS = [
   { href: "/admin/photographer-drafts", label: "Photographer Drafts" },
   { href: "/admin/categorisation", label: "Categorisation" },
   { href: "/admin/service-count", label: "Service count" },
+  { href: "/admin/analytics", label: "Analytics" },
   { href: "/admin/ranking", label: "Ranking" },
   { href: "/admin/master-data", label: "Master Data" },
   { href: "/admin/locations", label: "Locations" },

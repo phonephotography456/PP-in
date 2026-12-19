@@ -4,6 +4,7 @@ import Link from "next/link";
 import { JsonLd } from "@/components/JsonLd";
 import { breadcrumbJsonLd, profileJsonLd, serviceJsonLd } from "@/lib/jsonld";
 import { PortfolioGrid, ProfileHeader, profileContactLinks } from "@/components/ProfileHeader";
+import { Impression } from "@/components/Impression";
 import { StickyContact } from "@/components/ContactGate";
 import { Reviews } from "@/components/Reviews";
 import { TierCards } from "@/components/TierCards";
@@ -56,6 +57,7 @@ export async function ProfileView({ slug, service }: { slug: string; service?: s
 
   return (
     <article>
+      <Impression slug={p.slug} kind="profile" />
       <nav aria-label="Breadcrumb" className="container-page py-3 text-sm text-muted">
         {crumbs.slice(0, -1).map((c) => <span key={c.path}><Link href={c.path} className="hover:underline">{c.name}</Link> / </span>)}
         {p.name}

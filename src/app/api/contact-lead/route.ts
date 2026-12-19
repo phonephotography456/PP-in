@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { cookies } from "next/headers";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { contactLeads, packages, photographers } from "@/db/schema";
@@ -7,8 +6,8 @@ import { isUuid } from "@/lib/admin-data";
 import { sameOrigin } from "@/lib/csrf";
 import { log } from "@/lib/log";
 import { clientIp, userLimit } from "@/lib/rate-limit";
+import { visitorId } from "@/lib/visitor";
 
-const VISITOR_COOKIE = "pp_vid";
 const CHANNELS = ["whatsapp", "call"] as const;
 const done = () => new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 
@@ -27,12 +26,7 @@ export async function POST(req: Request) {
     if (!slug || !channel || packageId === undefined) return done();
     if (!(await userLimit(`lead:ip:${clientIp(req)}`, 120, 60 * 60_000)).ok) return done();
 
-    const jar = await cookies();
-    let visitor = jar.get(VISITOR_COOKIE)?.value;
-    if (!visitor || !isUuid(visitor)) {
-      visitor = crypto.randomUUID();
-      jar.set(VISITOR_COOKIE, visitor, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 365 * 24 * 3600 });
-    }
+    const visitor = await visitorId();
 
     const [p] = await db.select({ id: photographers.id }).from(photographers)
       .where(and(eq(photographers.slug, slug), eq(photographers.status, "approved"))).limit(1);

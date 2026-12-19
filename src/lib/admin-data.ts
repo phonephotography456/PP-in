@@ -5,7 +5,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones,
   photographers, photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages,
-  services, siteSettings, teamMembers, smartphoneBrands, smartphoneModels, states, photographerCategoryLimits, contactLeads,
+  services, siteSettings, teamMembers, smartphoneBrands, smartphoneModels, states, photographerCategoryLimits, contactLeads, photographerImpressions,
 } from "@/db/schema";
 import { effectiveCategory } from "@/lib/category";
 import { CATEGORIES } from "@/lib/format";
@@ -595,3 +595,52 @@ export async function getRanking(page = 1) {
     return { rules: [...rules], placements: listed, hasNext, services: [...serviceList], top };
   });
 }
+
+export const ANALYTICS_SORTS = { total: "Total", impressions: "Impressions", calls: "Calls", messages: "Messages", name: "Name (A–Z)" } as const;
+export type AnalyticsSort = keyof typeof ANALYTICS_SORTS;
+export const analyticsSort = (v: string | undefined): AnalyticsSort => (v && Object.hasOwn(ANALYTICS_SORTS, v) ? (v as AnalyticsSort) : "total");
+export type AnalyticsFilters = { q?: string; sort: AnalyticsSort; from?: string; to?: string; page?: number };
+
+/** YYYY-MM-DD (an IST calendar day) to its start instant plus `addDays`; null for anything that is not a real date. */
+const istDayStart = (v: string | undefined, addDays = 0) => {
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(`${v}T00:00:00+05:30`);
+  return Number.isNaN(d.getTime()) ? null : new Date(d.getTime() + addDays * 86_400_000);
+};
+export const validDay = (v: string | undefined) => (istDayStart(v) ? (v as string) : "");
+
+/**
+ * Analytics page: every approved photographer with impressions (listing cards seen + profile views), calls and WhatsApp
+ * messages inside the chosen IST date range (both ends inclusive, empty = open). Totals cover all matches, not one page.
+ */
+export const getAnalytics = (f: AnalyticsFilters) =>
+  asAdmin(async (tx) => {
+    const from = istDayStart(f.from)?.toISOString();
+    const to = istDayStart(f.to, 1)?.toISOString();
+    const range = (col: AnyPgColumn) => sql`${from ? sql`and ${col} >= ${from}::timestamptz` : sql``} ${to ? sql`and ${col} < ${to}::timestamptz` : sql``}`;
+    const impressions = (kind: "listing" | "profile") =>
+      sql<number>`(select count(*)::int from ${photographerImpressions} where ${photographerImpressions.photographerId} = "photographers"."id" and ${photographerImpressions.kind} = ${kind} ${range(photographerImpressions.createdAt)})`;
+    const leads = (channel: "call" | "whatsapp") =>
+      sql<number>`(select count(*)::int from ${contactLeads} where ${contactLeads.photographerId} = "photographers"."id" and ${contactLeads.channel} = ${channel} ${range(contactLeads.createdAt)})`;
+    const base = tx.select({
+      id: photographers.id, name: photographers.businessName, category: effectiveCategory.as("category"),
+      listing: impressions("listing").as("listing"), profile: impressions("profile").as("profile"),
+      calls: leads("call").as("calls"), messages: leads("whatsapp").as("messages"),
+    }).from(photographers)
+      .where(and(eq(photographers.status, "approved"), f.q?.trim() ? ilike(photographers.businessName, contains(f.q)) : undefined))
+      .as("sq");
+    const imp = sql<number>`${base.listing} + ${base.profile}`;
+    const order = {
+      total: [desc(sql`${imp} + ${base.calls} + ${base.messages}`)], impressions: [desc(imp)],
+      calls: [desc(base.calls)], messages: [desc(base.messages)], name: [],
+    }[f.sort];
+    const [found, [totals]] = await Promise.all([
+      tx.select().from(base).orderBy(...order, asc(base.name), asc(base.id)).limit(win(f.page ?? 1).limit).offset(win(f.page ?? 1).offset),
+      tx.select({
+        listing: sql<number>`coalesce(sum(${base.listing}), 0)::int`, profile: sql<number>`coalesce(sum(${base.profile}), 0)::int`,
+        calls: sql<number>`coalesce(sum(${base.calls}), 0)::int`, messages: sql<number>`coalesce(sum(${base.messages}), 0)::int`,
+        photographers: count(),
+      }).from(base),
+    ]);
+    return { ...paged(found), totals };
+  });
