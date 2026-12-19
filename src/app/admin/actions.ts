@@ -11,7 +11,7 @@ import {
 import { approvePhotographer, asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
 import { searchPhotographers } from "@/lib/admin-data";
 import { IMAGE_STATUSES, PACKAGE_STATUSES, PHOTOGRAPHER_STATUSES, isUuid, oneOf } from "@/lib/admin-data";
-import { MIN_PRICE, CATEGORIES, CATEGORY_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
+import { MIN_PRICE, readDeliverables, CATEGORIES, CATEGORY_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isHomeSectionKey } from "@/lib/home-sections";
 import { purgeAdminUrls, purgeUrls } from "@/lib/r2";
 import { RESERVED_SLUGS } from "@/lib/resolve";
@@ -276,6 +276,7 @@ export async function updatePackage(_: Result, fd: FormData) {
       shortDescription: str(fd.get("shortDescription"), 300) || null,
       detailedDescription: str(fd.get("detailedDescription"), 8000) || null,
       youtubeUrl: watchUrl(fd.get("youtubeUrl")),
+      ...readDeliverables((k) => str(fd.get(k), 6), reject),
       travelStayIncluded: triState(fd.get("travelStayIncluded")), locationIncluded: triState(fd.get("locationIncluded")),
       makeupIncluded: triState(fd.get("makeupIncluded")), costumeIncluded: triState(fd.get("costumeIncluded")),
     }).where(eq(packages.id, id(fd))).returning({ id: packages.id }));

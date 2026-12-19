@@ -5,7 +5,7 @@ import { Photo } from "./Photo";
 import { Price } from "./Price";
 import { ContactButton, type Lead } from "./ContactGate";
 import { LEVEL_LABEL, serviceHref, telHref, whatsappHref } from "@/lib/format";
-import type { PackageCardData, PackageExtras as PackageExtrasData } from "@/lib/public";
+import type { PackageCardData, PackageExtras as PackageExtrasData, PackageFacts as PackageFactsData } from "@/lib/public";
 
 // Global rule: every package card (stretched link) opens the photographer's page for that service.
 // The Call button sits above the link; View Details opens the same page.
@@ -42,6 +42,7 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
         </ul>
         <div className="mt-3"><Price base={pkg.basePrice} offer={pkg.offerPrice} /></div>
         <Location city={p.city} state={p.state} />
+        <PackageFacts facts={pkg.facts} />
         <PackageExtras extras={pkg.extras} />
         <div className="relative z-10 mt-auto grid grid-cols-2 gap-3 pt-4">
           {tel || wa ? <ContactButton tel={tel} wa={wa} label="Call Now" className="btn-primary" lead={{ slug: p.slug, packageId: pkg.id }} /> : <span />}
@@ -60,6 +61,17 @@ export function Location({ city, state }: { city: string | null; state: string |
       {[city, state].filter(Boolean).join(", ")}
     </p>
   );
+}
+
+/** Reels, edited photos and delivery time. Values missing on older packages are not shown. */
+export function PackageFacts({ facts }: { facts: PackageFactsData }) {
+  const rows = [
+    facts.reels !== null && `${facts.reels} ${facts.reels === 1 ? "reel" : "reels"}`,
+    facts.editedPhotos !== null && `${facts.editedPhotos} edited ${facts.editedPhotos === 1 ? "photo" : "photos"}`,
+    facts.deliveryDays !== null && `Delivery in ${facts.deliveryDays} ${facts.deliveryDays === 1 ? "day" : "days"}`,
+  ].filter(Boolean);
+  if (!rows.length) return null;
+  return <ul className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-sm font-medium">{rows.map((t) => <li key={String(t)}>{t}</li>)}</ul>;
 }
 
 // Lucide-style 24px outline icons, one per extra.

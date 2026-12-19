@@ -7,6 +7,7 @@ import { JoinCta } from "./JoinCta";
 import { LocationStrip } from "./CityStrip";
 import { PageHero } from "./PageHero";
 import { PageContent } from "./PageContent";
+import { QuickFacts } from "./QuickFacts";
 import { breadcrumbJsonLd } from "@/lib/jsonld";
 import { DefaultResults } from "./DefaultResults";
 import { CardGridSkeleton } from "./Skeletons";
@@ -165,8 +166,8 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
           </section>
         )}
 
-        {written && <p className="mt-8 max-w-3xl whitespace-pre-line text-muted">{written}</p>}
-        <PageContent path={here} />
+        {written && <p className="mt-8 whitespace-pre-line text-muted">{written}</p>}
+        <PageContent path={here} aside={service && <QuickFacts service={service.name} place={place} filters={{ ...where, service: service.slug }} />} />
 
         {service && browse}
 

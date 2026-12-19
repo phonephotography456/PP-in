@@ -13,6 +13,7 @@ import {
 } from "@/lib/admin-data";
 import { StateCity } from "@/components/StateCity";
 import { PHONE_INPUT } from "@/lib/validate";
+import { DELIVERABLES } from "@/lib/format";
 import { DeleteAccount } from "@/components/DeleteAccount";
 import { deletePhotographerAccount, setImageStatus, setPackageStatus, setPhotographerStatus, deleteReview, startEditAsAdmin, stopEditAsAdmin, updatePackage, updatePhotographer, updatePortfolioVideos } from "../actions";
 import { PortfolioManager } from "@/components/PortfolioManager";
@@ -256,6 +257,7 @@ async function Detail({ id, tab, period }: { id: string; tab: DetailTab; period:
                   {k.inclusions && <ul className="list-inside list-disc">{k.inclusions.split(/\r?\n/).filter(Boolean).map((l, n) => <li key={n}>{l}</li>)}</ul>}
                   {k.detailedDescription && <p className="whitespace-pre-line">{k.detailedDescription}</p>}
                   <p className="text-xs">{EXTRAS.map(([key, label]) => `${label}: ${k[key] === null ? "not specified" : k[key] ? "included" : "not included"}`).join(" · ")}</p>
+                  <p className="text-xs">{DELIVERABLES.map((d) => `${d.label}: ${k[d.key] ?? "not set"}`).join(" · ")}</p>
                   {k.youtubeUrl && <p className="break-all text-xs">Video: {link(k.youtubeUrl)}</p>}
                 </div>
               </div>
@@ -265,6 +267,9 @@ async function Detail({ id, tab, period }: { id: string; tab: DetailTab; period:
                   <input type="hidden" name="id" value={k.id} />
                   <Field label="Base price (₹)"><input name="basePrice" required inputMode="decimal" defaultValue={Number(k.basePrice)} className="input" /></Field>
                   <Field label="Offer price (₹)"><input name="offerPrice" required inputMode="decimal" defaultValue={Number(k.offerPrice)} className="input" /></Field>
+                  {DELIVERABLES.map((d) => (
+                    <Field key={d.key} label={d.label}><input name={d.key} type="number" required min={d.min} max={d.max} step={1} inputMode="numeric" defaultValue={k[d.key] ?? undefined} className="input" /></Field>
+                  ))}
                   <Field label="What's included (one per line)" className="sm:col-span-2"><textarea name="inclusions" required maxLength={4000} defaultValue={k.inclusions ?? ""} className="input min-h-24" /></Field>
                   <Field label="Short description" className="sm:col-span-2"><input name="shortDescription" maxLength={300} defaultValue={k.shortDescription ?? ""} className="input" /></Field>
                   <Field label="Description" className="sm:col-span-2"><textarea name="detailedDescription" maxLength={8000} defaultValue={k.detailedDescription ?? ""} className="input min-h-24" /></Field>

@@ -77,6 +77,9 @@ try {
   await submit(ph, "Choose service");
   await ph.locator("input[name=basePrice]").fill("5000");
   await ph.locator("input[name=offerPrice]").fill("4000");
+  await ph.locator("input[name=reelsCount]").fill("1");
+  await ph.locator("input[name=editedPhotosCount]").fill("20");
+  await ph.locator("input[name=deliveryDays]").fill("5");
   await ph.locator("input[aria-label='Inclusion 1']").fill("Two hours");
   await ph.locator("input[type=file]").setInputFiles(file("pkg.png"));
   await ph.locator("form:has(input[name=basePrice]) button[type=submit]").click();

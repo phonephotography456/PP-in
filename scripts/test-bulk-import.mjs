@@ -64,7 +64,7 @@ async function workbook({ photographers, services = [], packages = [], autoPacka
   if (autoPackages) {
     for (const r of full) {
       if (withPackages.some((k) => k.Email === r.Email)) continue;
-      withPackages.push({ Email: r.Email, Service: r.Services.split(",")[0].trim(), Level: "basic", "Base Price": "5000", "Offer Price": "3999", Inclusions: "2 hours; 20 photos" });
+      withPackages.push({ Email: r.Email, Service: r.Services.split(",")[0].trim(), Level: "basic", "Base Price": "5000", "Offer Price": "3999", Inclusions: "2 hours; 20 photos", Reels: "0", "Edited Photos": "20", "Delivery Days": "5" });
     }
   }
   for (const [name, headers, rows] of [["Photographers", PHOTOGRAPHER_HEADERS, full], ["Packages", PACKAGE_HEADERS, withPackages]]) {
@@ -94,7 +94,7 @@ try {
   const [ph1, ph2] = mods.map((m) => m.full);
   DEF.s1 = s1; DEF.ph1 = ph1;
   const base = { State: loc.state, City: loc.city };
-  const pkg = (email, service, level, extra = {}) => ({ Email: email, Service: service, Level: level, "Base Price": "5000", "Offer Price": "3999", Inclusions: "2 hours; 20 edited photos", ...extra });
+  const pkg = (email, service, level, extra = {}) => ({ Email: email, Service: service, Level: level, "Base Price": "5000", "Offer Price": "3999", Inclusions: "2 hours; 20 edited photos", Reels: "0", "Edited Photos": "20", "Delivery Days": "5", ...extra });
 
   // --- template ---
   const tpl = new ExcelJS.Workbook();

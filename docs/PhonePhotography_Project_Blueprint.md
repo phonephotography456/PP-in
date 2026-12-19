@@ -130,7 +130,7 @@ These are database-driven page templates, not manually created pages. Create and
 
 - Photographer name and service-specific introduction/details.
 - Basic, Standard and Premium package sections for that service.
-- Each package: name, price, short description, inclusions, detailed description and images.
+- Each package: name, price, number of reels, number of edited photos, delivery time in days, short description, inclusions, detailed description and images.
 - Service-specific portfolio images.
 - WhatsApp enquiry/contact option.
 
@@ -240,7 +240,7 @@ Keep the filter order consistent across homepage and search:
 | photographer_services | Many-to-many relation between photographers and services. |
 | smartphone_brands | Admin-managed brand records. |
 | smartphone_models | Models linked to a brand; active status. |
-| packages | Photographer + service + level, package name, price, descriptions, inclusions and publication status. |
+| packages | Photographer + service + level, package name, price, reels count, edited photos count, delivery days (all mandatory for new/edited packages), descriptions, inclusions and publication status. |
 | package_images | Images belonging to a package, with sort order. |
 | portfolio_segments | Photographer-owned portfolio categories/segments. |
 | portfolio_images | Images belonging to a portfolio segment; moderation/status and sort order. |

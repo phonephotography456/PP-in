@@ -43,6 +43,10 @@ export const packages = pgTable(
     locationIncluded: boolean("location_included"),
     makeupIncluded: boolean("makeup_included"),
     costumeIncluded: boolean("costume_included"),
+    /** Mandatory for every new or edited package (null only on packages that predate migration 0063). */
+    reelsCount: integer("reels_count"),
+    editedPhotosCount: integer("edited_photos_count"),
+    deliveryDays: integer("delivery_days"),
     status: packageStatusEnum("status").default("draft").notNull(),
     sortOrder: integer("sort_order").default(0).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -61,5 +65,8 @@ export const packages = pgTable(
     check("packages_price_positive", sql`price > 0`),
     check("packages_offer_price_positive", sql`offer_price > 0`),
     check("packages_base_gte_offer", sql`base_price >= offer_price`),
+    check("packages_reels_count_range", sql`reels_count between 0 and 9999`),
+    check("packages_edited_photos_count_range", sql`edited_photos_count between 1 and 9999`),
+    check("packages_delivery_days_range", sql`delivery_days between 1 and 365`),
   ]
 );

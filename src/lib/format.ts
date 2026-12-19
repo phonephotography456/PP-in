@@ -12,6 +12,21 @@ export const CATEGORY_LABEL: Record<Category, string> = { new: "New", level_1: "
 /** Lowest base or offer price of any package (also a DB check, migration 0054). */
 export const MIN_PRICE = 1499;
 
+/** Mandatory facts of every package (also DB checks, migration 0063). Whole numbers within min..max. */
+export const DELIVERABLES = [
+  { key: "reelsCount", label: "Number of reels", min: 0, max: 9999 },
+  { key: "editedPhotosCount", label: "Number of edited photos", min: 1, max: 9999 },
+  { key: "deliveryDays", label: "Delivery time (days)", min: 1, max: 365 },
+] as const;
+/** Reads every DELIVERABLES field with `read(key)`; `fail` throws the form error (message, field name). */
+export const readDeliverables = (read: (key: string) => string, fail: (message: string, field: string) => never) =>
+  Object.fromEntries(DELIVERABLES.map((d) => [d.key, wholeNumber(read(d.key), d.min, d.max) ?? fail(`Enter ${d.label.toLowerCase()} as a whole number from ${d.min} to ${d.max}.`, d.key)])) as Record<(typeof DELIVERABLES)[number]["key"], number>;
+/** A whole number within min..max, else null. */
+export const wholeNumber = (raw: string, min: number, max: number) => {
+  const n = /^\d{1,5}$/.test(raw.trim()) ? Number(raw) : NaN;
+  return n >= min && n <= max ? n : null;
+};
+
 export const PRICE_RANGES = [
   { id: "0-5000", label: "Under ₹5,000", min: 0, max: 5000 },
   { id: "5000-15000", label: "₹5,000 – ₹15,000", min: 5000, max: 15000 },

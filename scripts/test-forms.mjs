@@ -118,6 +118,9 @@ try {
   const fillNew = async (f, base, offer, lines) => {
     await f.locator("input[name=basePrice]").fill(base);
     await f.locator("input[name=offerPrice]").fill(offer);
+    await f.locator("input[name=reelsCount]").fill("2");
+    await f.locator("input[name=editedPhotosCount]").fill("25");
+    await f.locator("input[name=deliveryDays]").fill("7");
     for (const [i, text] of lines.entries()) {
       if (i > 0 && !(await f.locator(`input[aria-label='Inclusion ${i + 1}']`).count())) await f.locator("button:text-is('+ Add line')").click();
       await f.locator(`input[aria-label='Inclusion ${i + 1}']`).fill(text);

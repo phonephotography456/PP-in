@@ -140,6 +140,12 @@ const toExtras = (r: { travelStayIncluded: boolean | null; locationIncluded: boo
 /** An extra is visible only when the admin enabled it for the service. */
 const gated = (enabled: AnyColumn, value: AnyColumn) => sql<boolean | null>`case when ${enabled} then ${value} end`;
 
+/** Reels, edited photos and delivery days; null only on packages that predate the mandatory fields. */
+export type PackageFacts = { reels: number | null; editedPhotos: number | null; deliveryDays: number | null };
+const toFacts = (r: { reelsCount: number | null; editedPhotosCount: number | null; deliveryDays: number | null }): PackageFacts => ({
+  reels: r.reelsCount, editedPhotos: r.editedPhotosCount, deliveryDays: r.deliveryDays,
+});
+
 export type PackageCardData = {
   id: string;
   level: Level;
@@ -148,6 +154,7 @@ export type PackageCardData = {
   offerPrice: number;
   shortDescription: string | null;
   extras: PackageExtras;
+  facts: PackageFacts;
   image: string | null;
   serviceSlug: string;
   serviceName: string;
@@ -212,6 +219,7 @@ const packageFrom = <T extends Tx>(tx: T) => {
         id: packages.id, level: packages.level, name: packages.name, base: packages.basePrice, offer: packages.offerPrice, short: packages.shortDescription,
         travelStayIncluded: gated(services.travelStayEnabled, packages.travelStayIncluded), locationIncluded: gated(services.locationEnabled, packages.locationIncluded),
         makeupIncluded: gated(services.makeupEnabled, packages.makeupIncluded), costumeIncluded: gated(services.costumeEnabled, packages.costumeIncluded),
+        reelsCount: packages.reelsCount, editedPhotosCount: packages.editedPhotosCount, deliveryDays: packages.deliveryDays,
         image: sql<string | null>`${firstImage.url}`,
         serviceSlug: services.slug, serviceName: services.name,
         pSlug: photographers.slug, pName: photographers.businessName, pLogo: sql<string | null>`coalesce(${photographers.logoUrl}, ${photographers.profilePhotoUrl})`,
@@ -232,7 +240,7 @@ const packageFrom = <T extends Tx>(tx: T) => {
 
 type PkgRow = Awaited<ReturnType<ReturnType<typeof packageFrom>["base"]["limit"]>>[number];
 const toCard = (r: PkgRow): PackageCardData => ({
-  id: r.id, level: r.level, name: r.name, basePrice: num(r.base), offerPrice: num(r.offer), shortDescription: r.short, extras: toExtras(r), image: r.image,
+  id: r.id, level: r.level, name: r.name, basePrice: num(r.base), offerPrice: num(r.offer), shortDescription: r.short, extras: toExtras(r), facts: toFacts(r), image: r.image,
   serviceSlug: r.serviceSlug, serviceName: r.serviceName,
   rating: r.ratingCount > 0 && r.ratingAvg !== null ? { average: Number(r.ratingAvg), count: r.ratingCount } : null,
   photographer: { slug: r.pSlug, name: r.pName, logo: r.pLogo, city: r.city, state: r.state, phone: r.phone, whatsapp: r.whatsapp, phoneModel: r.phoneModel, category: r.category },
@@ -574,6 +582,66 @@ export async function getCoverage(f: { state?: string; city?: string; service?: 
   });
 }
 
+/** [min, max] of a nullable aggregate, or null when no package has a value. */
+const range = (min: number | null | undefined, max: number | null | undefined): [number, number] | null =>
+  min === null || min === undefined || max === null || max === undefined ? null : [min, max];
+
+/**
+ * Live facts of one service page (optionally in a place) for the "Quick facts" card: price range of the published
+ * packages, package levels on offer and the phone models of the photographers listed. Same visibility rules and cache
+ * tags as getCoverage, so it changes together with the listings.
+ */
+export async function getFactSheet(f: { state?: string; city?: string; service?: string }) {
+  "use cache";
+  pub(lifeOf(f), ...locationTags(f));
+  return withAnon(async (tx) => {
+    const where = packageWhere(f);
+    // Phone models as a subquery of the stats query below: the whole fact sheet is ONE database round trip.
+    const modelRows = tx
+      .selectDistinct({ model: sql<string>`${smartphoneModels.name}`.as("model"), brandSort: smartphoneBrands.sortOrder, brand: sql<string>`${smartphoneBrands.name}`.as("brand"), sort: smartphoneModels.sortOrder })
+      .from(packages)
+      .innerJoin(photographers, eq(photographers.id, packages.photographerId))
+      .innerJoin(services, eq(services.id, packages.serviceId))
+      .innerJoin(cities, eq(cities.id, photographers.cityId))
+      .innerJoin(states, eq(states.id, photographers.stateId))
+      .innerJoin(photographerPhones, eq(photographerPhones.photographerId, photographers.id))
+      .innerJoin(smartphoneModels, eq(smartphoneModels.id, photographerPhones.modelId))
+      .innerJoin(smartphoneBrands, eq(smartphoneBrands.id, smartphoneModels.brandId))
+      .where(and(where, eq(smartphoneModels.status, "active"), eq(smartphoneBrands.status, "active")))
+      .orderBy(asc(smartphoneBrands.sortOrder), asc(smartphoneBrands.name), asc(smartphoneModels.sortOrder), asc(smartphoneModels.name))
+      .limit(12)
+      .as("m");
+    const [stats] = await tx
+      .select({
+        models: sql<string[]>`coalesce((select json_agg(${modelRows.model}) from ${modelRows}), '[]'::json)`,
+        photographers: sql<number>`count(distinct ${packages.photographerId})::int`,
+        from: sql<string | null>`min(${packages.offerPrice})`,
+        to: sql<string | null>`max(${packages.offerPrice})`,
+        levels: sql<string[]>`coalesce(array_agg(distinct ${packages.level}::text), '{}')`,
+        // Min/max ignore packages that predate the mandatory fields (null).
+        reelsMin: sql<number | null>`min(${packages.reelsCount})`, reelsMax: sql<number | null>`max(${packages.reelsCount})`,
+        photosMin: sql<number | null>`min(${packages.editedPhotosCount})`, photosMax: sql<number | null>`max(${packages.editedPhotosCount})`,
+        daysMin: sql<number | null>`min(${packages.deliveryDays})`, daysMax: sql<number | null>`max(${packages.deliveryDays})`,
+      })
+      .from(packages)
+      .innerJoin(photographers, eq(photographers.id, packages.photographerId))
+      .innerJoin(services, eq(services.id, packages.serviceId))
+      .innerJoin(cities, eq(cities.id, photographers.cityId))
+      .innerJoin(states, eq(states.id, photographers.stateId))
+      .where(where);
+    return {
+      photographers: stats?.photographers ?? 0,
+      from: stats?.from ? num(stats.from) : null,
+      to: stats?.to ? num(stats.to) : null,
+      levels: LEVELS.filter((l) => stats?.levels.includes(l)),
+      reels: range(stats?.reelsMin, stats?.reelsMax),
+      editedPhotos: range(stats?.photosMin, stats?.photosMax),
+      deliveryDays: range(stats?.daysMin, stats?.daysMax),
+      models: stats?.models ?? [],
+    };
+  });
+}
+
 /**
  * Active services that have at least one published package: the only service pages that are indexable, so the only
  * ones linked from navigation and hub sections. Order and fields as in getFilterOptions (both reads are cached).
@@ -600,6 +668,7 @@ export type PackageDetail = {
   id: string; level: Level; name: string; basePrice: number; offerPrice: number;
   shortDescription: string | null; inclusions: string[]; detailedDescription: string | null;
   extras: PackageExtras;
+  facts: PackageFacts;
   images: { url: string; alt: string | null }[];
 };
 export type PortfolioImage = { url: string; alt: string | null; segment: string };
@@ -715,6 +784,7 @@ export async function getProfileService(slug: string, serviceSlug: string) {
         shortDescription: packages.shortDescription, inclusions: packages.inclusions, detailedDescription: packages.detailedDescription,
         travelStayIncluded: packages.travelStayIncluded, locationIncluded: packages.locationIncluded,
         makeupIncluded: packages.makeupIncluded, costumeIncluded: packages.costumeIncluded,
+        reelsCount: packages.reelsCount, editedPhotosCount: packages.editedPhotosCount, deliveryDays: packages.deliveryDays,
       })
       .from(packages)
       .where(and(eq(packages.photographerId, p.id), eq(packages.serviceId, service.id), eq(packages.status, "published")));
@@ -746,6 +816,7 @@ export async function getProfileService(slug: string, serviceSlug: string) {
               travelStayIncluded: service.travel ? k.travelStayIncluded : null, locationIncluded: service.location ? k.locationIncluded : null,
               makeupIncluded: service.makeup ? k.makeupIncluded : null, costumeIncluded: service.costume ? k.costumeIncluded : null,
             }),
+            facts: toFacts(k),
             images: imgs.filter((i) => i.packageId === k.id).map((i) => ({ url: i.imageUrl, alt: i.altText })),
           }]
         : [];

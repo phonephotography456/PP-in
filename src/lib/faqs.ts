@@ -18,7 +18,7 @@ export const HOME_FAQS = [
   },
   {
     q: "How much does a smartphone photographer cost?",
-    a: "Prices vary by service, city and package. Packages come in Basic, Standard and Premium levels with their prices and inclusions shown, and you can filter by price range to stay within your budget.",
+    a: "Prices vary by service, city and package. Packages come in Basic, Standard and Premium levels with their prices, inclusions, number of reels, number of edited photos and delivery time shown, and you can filter by price range to stay within your budget.",
   },
   {
     q: "How do I book a photographer?",

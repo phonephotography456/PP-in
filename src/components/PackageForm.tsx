@@ -1,4 +1,4 @@
-import { MIN_PRICE } from "@/lib/format";
+import { DELIVERABLES, MIN_PRICE } from "@/lib/format";
 import { Field } from "@/components/PanelUI";
 import { InclusionsField } from "@/components/InclusionsField";
 import { NewPackageForm } from "@/components/NewPackageForm";
@@ -35,6 +35,13 @@ export function PackageForm({ svc, level, pkg, from }: { svc: Svc; level: string
       <div className="grid grid-cols-2 gap-3">
         <Field label="Base price (₹)"><input name="basePrice" required inputMode="decimal" placeholder={`Min ${MIN_PRICE}`} className="input" defaultValue={src ? Number(src.basePrice) : undefined} /></Field>
         <Field label="Offer price (₹)"><input name="offerPrice" required inputMode="decimal" placeholder="Less than base" className="input" defaultValue={src ? Number(src.offerPrice) : undefined} /></Field>
+      </div>
+      <div className="grid grid-cols-3 gap-3">
+        {DELIVERABLES.map((d) => (
+          <Field key={d.key} label={d.label}>
+            <input name={d.key} type="number" required min={d.min} max={d.max} step={1} inputMode="numeric" className="input" defaultValue={src?.[d.key] ?? undefined} />
+          </Field>
+        ))}
       </div>
       <Field label="What's included" required name="inclusions"><InclusionsField defaultValue={src?.inclusions ?? ""} /></Field>
       {extras.length > 0 && (

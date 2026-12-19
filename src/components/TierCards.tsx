@@ -1,7 +1,7 @@
 import { LevelIcon } from "./LevelIcon";
 import { Photo } from "./Photo";
 import { Price } from "./Price";
-import { PackageExtras } from "./PackageCard";
+import { PackageExtras, PackageFacts } from "./PackageCard";
 import { ContactButton } from "./ContactGate";
 import { LEVELS, LEVEL_LABEL, telHref, whatsappHref } from "@/lib/format";
 import type { PackageDetail } from "@/lib/public";
@@ -34,6 +34,7 @@ export function TierCards({ pkgs, serviceName, contact }: { pkgs: PackageDetail[
                   {k.inclusions.map((i) => <li key={i} className="flex gap-2"><span>✓</span>{i}</li>)}
                 </ul>
               )}
+              <PackageFacts facts={k.facts} />
               <PackageExtras extras={k.extras} />
               {(wa || tel) && (
                 <div className="mt-auto grid grid-cols-2 gap-2 pt-4">

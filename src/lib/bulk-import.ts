@@ -5,7 +5,7 @@ import { and, count, eq, sql } from "drizzle-orm";
 import { cities, packageImages, packages, photographerPhones, photographers, photographerServices, services, smartphoneBrands, smartphoneModels, states } from "@/db/schema";
 import { withUser } from "@/db/with-user";
 import { approvePhotographer, dbMessage, slugify } from "@/lib/admin";
-import { LEVELS, LEVEL_LABEL, MIN_PRICE, youtubeId, youtubeWatchUrl, type Level } from "@/lib/format";
+import { DELIVERABLES, LEVELS, LEVEL_LABEL, MIN_PRICE, wholeNumber, youtubeId, youtubeWatchUrl, type Level } from "@/lib/format";
 import { email, phone10 } from "@/lib/validate";
 import { UnsafeArchive, assertSafeXlsx } from "@/lib/zip-guard";
 
@@ -27,11 +27,11 @@ export const MAX_IMPORT_MS = 40_000;
 const MAX_SHEET_ROWS = 5000;
 
 export const PHOTOGRAPHER_HEADERS = ["Email", "Business Name", "Phone", "WhatsApp", "State", "City", "Services", "Smartphones", "About", "Instagram URL", "YouTube URL", "Website URL"] as const;
-export const PACKAGE_HEADERS = ["Email", "Service", "Level", "Base Price", "Offer Price", "Inclusions", "Short Description", "Detailed Description", "YouTube URL", "Travel/Stay", "Location", "Makeup", "Costume"] as const;
+export const PACKAGE_HEADERS = ["Email", "Service", "Level", "Base Price", "Offer Price", "Inclusions", "Short Description", "Detailed Description", "YouTube URL", "Travel/Stay", "Location", "Makeup", "Costume", "Reels", "Edited Photos", "Delivery Days"] as const;
 const REQUIRED = {
   // Everything the photographer setup form makes mandatory that a spreadsheet can carry (images are added in the panel).
   Photographers: ["Email", "Business Name", "Phone", "WhatsApp", "State", "City", "Services", "Smartphones", "About", "Instagram URL"],
-  Packages: ["Email", "Service", "Level", "Base Price", "Offer Price", "Inclusions"],
+  Packages: ["Email", "Service", "Level", "Base Price", "Offer Price", "Inclusions", "Reels", "Edited Photos", "Delivery Days"],
 } as const;
 
 export type ImportError = { sheet: string; row: number; column: string; message: string };
@@ -56,7 +56,7 @@ const stopped = (errors: ImportError[]): ImportReport => ({ imported: 0, skipped
 type Cells = Record<string, string>;
 type Row = { row: number; v: Cells };
 type PhotographerRow = { row: number; email: string; name: string; phone: string | null; whatsapp: string | null; stateId: string; cityId: string; about: string | null; instagramUrl: string | null; youtubeUrl: string | null; websiteUrl: string | null };
-type PackageRow = { row: number; serviceId: string; level: Level; basePrice: string; offerPrice: string; inclusions: string; shortDescription: string | null; detailedDescription: string | null; youtubeUrl: string | null; extras: (boolean | null)[] };
+type PackageRow = { row: number; serviceId: string; level: Level; basePrice: string; offerPrice: string; inclusions: string; shortDescription: string | null; detailedDescription: string | null; youtubeUrl: string | null; extras: (boolean | null)[]; reelsCount: number; editedPhotosCount: number; deliveryDays: number };
 type Plan = { p: PhotographerRow; serviceIds: string[]; modelIds: string[]; packages: PackageRow[] };
 
 // ---------- reading the workbook ----------
@@ -123,6 +123,7 @@ const money = (v: string, column: string) => {
   const n = Number(v.replace(/,/g, ""));
   return Number.isFinite(n) && n >= MIN_PRICE && n < 100_000_000 ? Math.round(n * 100) / 100 : bad(column, `Enter an amount of at least ₹${MIN_PRICE}.`);
 };
+const whole = (v: string, column: string, min: number, max: number) => wholeNumber(v, min, max) ?? bad(column, v ? `Enter a whole number from ${min} to ${max}.` : "Required.");
 const last10 = (v: string | null) => (v ?? "").replace(/\D/g, "").slice(-10);
 
 const inList = (xs: string[]) => sql.join(xs.map((x) => sql`${x}`), sql`, `);
@@ -281,6 +282,7 @@ export async function importWorkbook(adminId: string, file: Buffer, opts: { budg
     const short = fail(() => text(v["Short Description"], "Short Description", 300));
     const detailed = fail(() => text(v["Detailed Description"], "Detailed Description", 8000));
     const yt = fail(() => watchUrl(v["YouTube URL"], "YouTube URL"));
+    const [reels, photos, days] = DELIVERABLES.map((d, i) => { const col = ["Reels", "Edited Photos", "Delivery Days"][i]; return fail(() => whole(v[col], col, d.min, d.max)); });
     const flags = [["Travel/Stay", s?.travel], ["Location", s?.location], ["Makeup", s?.makeup], ["Costume", s?.costume]] as const;
     // Extras the service does not offer are ignored, as in the panel.
     const extras = flags.map(([col, enabled]) => { const t = fail(() => triState(v[col], col)); return enabled ? (t ?? null) : null; });
@@ -289,8 +291,8 @@ export async function importWorkbook(adminId: string, file: Buffer, opts: { budg
       if (seenPackages.has(key)) { errors.push({ sheet: "Packages", row, column: "Level", message: "This service and level is listed twice for this photographer." }); blocked.add(plan.p.email); continue; }
       seenPackages.add(key);
     }
-    if (s && level && base != null && offer != null && inclusions) {
-      plan.packages.push({ row, serviceId: s.id, level, basePrice: base.toFixed(2), offerPrice: offer.toFixed(2), inclusions, shortDescription: short ?? null, detailedDescription: detailed ?? null, youtubeUrl: yt ?? null, extras });
+    if (s && level && base != null && offer != null && inclusions && reels != null && photos != null && days != null) {
+      plan.packages.push({ row, serviceId: s.id, level, basePrice: base.toFixed(2), offerPrice: offer.toFixed(2), inclusions, shortDescription: short ?? null, detailedDescription: detailed ?? null, youtubeUrl: yt ?? null, extras, reelsCount: reels, editedPhotosCount: photos, deliveryDays: days });
     }
   }
 
@@ -351,6 +353,7 @@ export async function importWorkbook(adminId: string, file: Buffer, opts: { budg
             basePrice: k.basePrice, offerPrice: k.offerPrice, price: k.offerPrice, inclusions: k.inclusions,
             shortDescription: k.shortDescription, detailedDescription: k.detailedDescription, youtubeUrl: k.youtubeUrl,
             travelStayIncluded: k.extras[0], locationIncluded: k.extras[1], makeupIncluded: k.extras[2], costumeIncluded: k.extras[3],
+            reelsCount: k.reelsCount, editedPhotosCount: k.editedPhotosCount, deliveryDays: k.deliveryDays,
           })));
         }
       });
@@ -414,10 +417,10 @@ export async function buildTemplate(adminId: string): Promise<Buffer> {
       { Email: SAMPLE_EMAILS[1], "Business Name": "Sample Studio Two", Phone: "9876500002", WhatsApp: "9876500002", State: loc.state, City: loc.city, Services: svc1, Smartphones: ph1, About: "Portrait and event photography.", "Instagram URL": "https://www.instagram.com/samplestudiotwo" },
     ],
     packages: [
-      { Email: SAMPLE_EMAILS[0], Service: svc1, Level: "basic", "Base Price": 4999, "Offer Price": 3999, Inclusions: "2 hours shoot\n20 edited photos", "Short Description": "Quick shoot", "Travel/Stay": "no" },
-      { Email: SAMPLE_EMAILS[0], Service: svc1, Level: "standard", "Base Price": 8999, "Offer Price": 6999, Inclusions: "4 hours shoot; 50 edited photos; 1 reel", "Detailed Description": "Longer shoot with a short reel.", "YouTube URL": "https://youtu.be/dQw4w9WgXcQ", "Travel/Stay": "yes", Location: "yes" },
-      ...(svc2 ? [{ Email: SAMPLE_EMAILS[0], Service: svc2, Level: "basic", "Base Price": 5999, "Offer Price": 4499, Inclusions: "3 hours shoot; 30 edited photos" }] : []),
-      { Email: SAMPLE_EMAILS[1], Service: svc1, Level: "basic", "Base Price": 3999, "Offer Price": 2999, Inclusions: "1 hour shoot; 15 edited photos" },
+      { Email: SAMPLE_EMAILS[0], Service: svc1, Level: "basic", "Base Price": 4999, "Offer Price": 3999, Inclusions: "2 hours shoot\n20 edited photos", "Short Description": "Quick shoot", "Travel/Stay": "no", Reels: 0, "Edited Photos": 20, "Delivery Days": 5 },
+      { Email: SAMPLE_EMAILS[0], Service: svc1, Level: "standard", "Base Price": 8999, "Offer Price": 6999, Inclusions: "4 hours shoot; 50 edited photos; 1 reel", "Detailed Description": "Longer shoot with a short reel.", "YouTube URL": "https://youtu.be/dQw4w9WgXcQ", "Travel/Stay": "yes", Location: "yes", Reels: 1, "Edited Photos": 50, "Delivery Days": 7 },
+      ...(svc2 ? [{ Email: SAMPLE_EMAILS[0], Service: svc2, Level: "basic", "Base Price": 5999, "Offer Price": 4499, Inclusions: "3 hours shoot; 30 edited photos", Reels: 0, "Edited Photos": 30, "Delivery Days": 5 }] : []),
+      { Email: SAMPLE_EMAILS[1], Service: svc1, Level: "basic", "Base Price": 3999, "Offer Price": 2999, Inclusions: "1 hour shoot; 15 edited photos", Reels: 0, "Edited Photos": 15, "Delivery Days": 3 },
     ],
   };
   const sheet = (name: string, headers: readonly string[], rows: readonly Partial<Record<string, string | number>>[] = []) => {
@@ -441,7 +444,7 @@ export async function buildTemplate(adminId: string): Promise<Buffer> {
     `Required: Photographers = ${REQUIRED.Photographers.join(", ")}. Packages = ${REQUIRED.Packages.join(", ")}.`,
     `State, City and Service must match the Lists sheet. Level: basic, standard or premium. Prices are at least ₹${MIN_PRICE}; Offer Price must be below Base Price.`,
     "A package's Service must be one of that photographer's services (their Services cell). Inclusions: one item per line or separated by ;.",
-    "Travel/Stay, Location, Makeup and Costume: yes, no or blank.",
+    "Travel/Stay, Location, Makeup and Costume: yes, no or blank. Reels (0-9999), Edited Photos (1-9999) and Delivery Days (1-365): whole numbers, required.",
     `Up to ${MAX_IMPORT_PHOTOGRAPHERS} photographers per file. Photographers whose email already exists are skipped, never changed.`,
     "Imported photographers stay pending and packages stay draft. Add images and smartphones, then approve and publish in the Admin panel.",
   ].forEach((l) => notes.addRow([l]));

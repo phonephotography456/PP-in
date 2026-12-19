@@ -67,7 +67,18 @@ export function serviceJsonLd(p: Profile, data: ServiceData) {
     image: shareImage(data.packages.flatMap((k) => k.images.map((i) => i.url))[0], data.portfolio[0]?.url, p.banner, p.profilePhoto, p.logo),
     provider: strip({ "@type": "LocalBusiness", "@id": businessId(p.slug), name: p.name, url: canonicalUrl(`/phone-photographers/p/${p.slug}`) }),
     areaServed: p.city ? { "@type": "City", name: p.city } : undefined,
-    offers: data.packages.map((k) => ({ "@type": "Offer", name: k.name === LEVEL_LABEL[k.level] ? k.name : `${LEVEL_LABEL[k.level]} – ${k.name}`, price: k.offerPrice, priceCurrency: "INR", url })),
+    offers: data.packages.map((k) => strip({
+      "@type": "Offer", name: k.name === LEVEL_LABEL[k.level] ? k.name : `${LEVEL_LABEL[k.level]} – ${k.name}`, price: k.offerPrice, priceCurrency: "INR", url,
+      deliveryLeadTime: k.facts.deliveryDays === null ? undefined : { "@type": "QuantitativeValue", value: k.facts.deliveryDays, unitCode: "DAY", unitText: "days" },
+      itemOffered: strip({
+        "@type": "Service", name: `${s.name} – ${LEVEL_LABEL[k.level]}`,
+        additionalProperty: [
+          k.facts.reels === null ? undefined : { "@type": "PropertyValue", name: "Number of reels", value: k.facts.reels },
+          k.facts.editedPhotos === null ? undefined : { "@type": "PropertyValue", name: "Number of edited photos", value: k.facts.editedPhotos },
+          k.facts.deliveryDays === null ? undefined : { "@type": "PropertyValue", name: "Delivery time (days)", value: k.facts.deliveryDays, unitCode: "DAY" },
+        ].filter(Boolean),
+      }),
+    })),
   });
 }
 

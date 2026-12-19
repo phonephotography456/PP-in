@@ -9,6 +9,7 @@ import { DefaultResults } from "@/components/DefaultResults";
 import { CardGridSkeleton } from "@/components/Skeletons";
 import { PageHero } from "@/components/PageHero";
 import { PageContent } from "@/components/PageContent";
+import { QuickFacts } from "@/components/QuickFacts";
 import { ServiceFilters } from "@/components/ServiceFilters";
 import { NO_PARAMS, PackageResults, readFilters } from "@/components/Listing";
 import { breadcrumbJsonLd } from "@/lib/jsonld";
@@ -80,8 +81,8 @@ async function Body({ params, searchParams }: Pick<PageProps<"/services/[service
           </div>
         </div>
 
-        {s.introText && <p className="mt-8 max-w-3xl whitespace-pre-line text-muted">{s.introText}</p>}
-        <PageContent path={path} />
+        {s.introText && <p className="mt-8 whitespace-pre-line text-muted">{s.introText}</p>}
+        <PageContent path={path} aside={<QuickFacts service={s.name} filters={{ service: s.slug }} />} />
 
         {/* Breadcrumb sits below the listings; the hero carries the page's own heading and text. */}
         <nav aria-label="Breadcrumb" className="mt-12 text-sm text-muted">

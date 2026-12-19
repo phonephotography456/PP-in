@@ -144,6 +144,7 @@ export const getPhotographerDetail = (id: string) =>
       tx.select({
         id: packages.id, name: packages.name, level: packages.level, status: packages.status, basePrice: packages.basePrice, offerPrice: packages.offerPrice, service: services.name,
         shortDescription: packages.shortDescription, inclusions: packages.inclusions, detailedDescription: packages.detailedDescription, youtubeUrl: packages.youtubeUrl,
+        reelsCount: packages.reelsCount, editedPhotosCount: packages.editedPhotosCount, deliveryDays: packages.deliveryDays,
         travelStay: packages.travelStayIncluded, location: packages.locationIncluded, makeup: packages.makeupIncluded, costume: packages.costumeIncluded,
       }).from(packages)
         .innerJoin(services, eq(services.id, packages.serviceId)).where(eq(packages.photographerId, id)).orderBy(asc(services.name), asc(packages.level)),

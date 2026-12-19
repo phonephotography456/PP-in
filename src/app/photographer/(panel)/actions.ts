@@ -11,7 +11,7 @@ import {
 } from "@/db/schema";
 import { db } from "@/db";
 import { approvePhotographer, dbMessage } from "@/lib/admin";
-import { MIN_PRICE, LEVEL_LABEL, youtubeId, youtubeWatchUrl } from "@/lib/format";
+import { MIN_PRICE, LEVEL_LABEL, readDeliverables, youtubeId, youtubeWatchUrl } from "@/lib/format";
 import { isUuid } from "@/lib/admin-data";
 import { log } from "@/lib/log";
 import { requirePhotographer, asPhotographer, actingTarget, ACTING_COOKIE, completion, LEVELS, MAX_SMARTPHONES, PORTFOLIO_VIDEO_FIELDS, setupPath, type PanelTx } from "@/lib/photographer";
@@ -392,6 +392,7 @@ export async function savePackage(_: Result, fd: FormData) {
     const values = {
       name: LEVEL_LABEL[level as (typeof LEVELS)[number]], // package names are fixed: Basic / Standard / Premium
       ...parsePrices(fd),
+      ...readDeliverables((k) => str(fd.get(k), 6), reject), // reels, edited photos, delivery days: mandatory
       inclusions: str(fd.get("inclusions"), 4000).split("\n").map((l) => l.trim()).filter(Boolean).join("\n") || reject("List what is included.", "inclusions"),
       detailedDescription: str(fd.get("detailedDescription"), 8000) || null,
       travelStayIncluded: svc.travel ? triState(fd.get("travelStayIncluded")) : null,

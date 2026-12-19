@@ -91,6 +91,9 @@ try {
   const form = page.locator("dialog[open] form").filter({ has: page.locator("input[name=basePrice]") }).first();
   await form.locator("input[name=basePrice]").fill("5000");
   await form.locator("input[name=offerPrice]").fill("2900");
+  await form.locator("input[name=reelsCount]").fill("1");
+  await form.locator("input[name=editedPhotosCount]").fill("20");
+  await form.locator("input[name=deliveryDays]").fill("5");
   await form.locator("button[type=submit]").first().click();
   for (let i = 0; i < 40 && (await sql`select offer_price from packages where id = ${fx.p1}`)[0].offer_price !== "2900.00"; i++) await sleep(250);
   const [saved] = await sql`select offer_price, status from packages where id = ${fx.p1}`;

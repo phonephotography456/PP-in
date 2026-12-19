@@ -76,7 +76,7 @@ const PRICES = {
   "real-estate": [3000, 6000, 10000], fashion: [6000, 12000, 20000],
 };
 const TIER = {
-  basic: { name: "Basic", hours: 2, shots: 25 }, standard: { name: "Standard", hours: 4, shots: 60 }, premium: { name: "Premium", hours: 8, shots: 150 },
+  basic: { name: "Basic", hours: 2, shots: 25, reels: 0, days: 5 }, standard: { name: "Standard", hours: 4, shots: 60, reels: 1, days: 7 }, premium: { name: "Premium", hours: 8, shots: 150, reels: 3, days: 10 },
 };
 
 // pkgStatus: per-service overrides of [basic, standard, premium] statuses (default: all published).
@@ -248,6 +248,7 @@ for (const [pi, p] of PH.entries()) {
       if (n === 0) for (let k = 0; k < want; k++) await sql`insert into package_images (package_id, image_url, alt_text, sort_order) values (${pk.id}, ${svcImg[s][(pi + li + k) % 5]}, ${`${svcName} sample ${k + 1} by ${p.name} (demo placeholder)`}, ${k})`;
       await sql`update packages set name = ${`${t.name} ${svcName}`}, price = ${offer}, base_price = ${base}, offer_price = ${offer}, short_description = ${`${t.name} ${svcName.toLowerCase()} package, ${t.hours} hours, ${t.shots}+ photos.`},
         inclusions = ${inclusions}, detailed_description = ${`${t.name} package for ${svcName.toLowerCase()} by ${p.name}. Includes ${t.hours} hours of coverage and ${t.shots}+ edited photos, all shot on a smartphone. Travel and extra hours can be arranged with the photographer.`},
+        reels_count = ${t.reels}, edited_photos_count = ${t.shots}, delivery_days = ${t.days},
         status = ${statuses[li]} where id = ${pk.id}`;
     }
 
