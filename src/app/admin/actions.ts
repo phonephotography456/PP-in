@@ -20,7 +20,7 @@ import { createClient } from "@/lib/supabase/server";
 import { SOCIAL_MAX } from "@/lib/footer";
 import { Invalidation } from "@/lib/cache-tags";
 import { flush, footprintOf } from "@/lib/invalidate";
-import { CONTENT_KEY, EDITABLE_PAGES, PAGE_KEY, hasContent } from "@/lib/page-seo";
+import { CONTENT_KEY, EDITABLE_PAGES, PAGE_KEY, hasContent, parseEdits } from "@/lib/page-seo";
 import { findListing } from "@/lib/resolve";
 import { ACTING_COOKIE, ACTING_COOKIE_OPTIONS } from "@/lib/photographer";
 import { OTHER_CITY, email, passwordOk, phone10, str } from "@/lib/validate";
@@ -674,7 +674,7 @@ export async function savePageContent(_: Result, fd: FormData) {
 
 /** Page Details: H1, text under it, title and meta description of one public page. All empty = back to the page's defaults. */
 export async function savePageDetails(_: Result, fd: FormData) {
-  return run(async (tx) => {
+  return runAndPurge(async (tx, stale) => {
     const path = str(fd.get("path"), 200);
     await knownPage(tx, path);
     // The boxes arrive pre-filled with what the page shows: only what the admin actually changed is an override.
@@ -682,13 +682,17 @@ export async function savePageDetails(_: Result, fd: FormData) {
       const value = str(fd.get(name), max);
       return value === str(fd.get(`default_${name}`), max) ? "" : value;
     };
-    const edits = { h1: changed("h1", 200), text: changed("text", 300), title: changed("title", 200), description: changed("description", 300) };
+    const banner = httpUrl(fd.get("banner")) ?? "";
+    const edits = { h1: changed("h1", 200), text: changed("text", 300), title: changed("title", 200), description: changed("description", 300), banner };
     const key = PAGE_KEY + path;
+    const [old] = await tx.select({ value: siteSettings.value }).from(siteSettings).where(eq(siteSettings.key, key));
     if (!Object.values(edits).some(Boolean)) await tx.delete(siteSettings).where(eq(siteSettings.key, key));
     else {
       const value = JSON.stringify(edits);
       await tx.insert(siteSettings).values({ key, value }).onConflictDoUpdate({ target: siteSettings.key, set: { value } });
     }
+    const oldBanner = parseEdits(old?.value).banner;
+    if (oldBanner && oldBanner !== banner) stale.push(...(await unused(tx, [oldBanner])));
     return "Page saved.";
   });
 }

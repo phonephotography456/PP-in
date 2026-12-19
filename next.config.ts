@@ -38,7 +38,9 @@ const nextConfig: NextConfig = {
   // Widths stop at 1600 (default goes to 3840: a 1920px screen got an 84 KB banner). Upload URLs are uuid-named, so a
   // transformed image never changes: cache it for a year instead of the default 4 hours.
   images: {
-    deviceSizes: [640, 750, 828, 1080, 1200, 1600],
+    // imageSizes: small slots (80px logos) only need 1x/2x/3x; the default 8 widths (16..384) bloated every <img> srcSet.
+    deviceSizes: [640, 828, 1080, 1600],
+    imageSizes: [96, 256],
     minimumCacheTTL: 31536000,
     remotePatterns: process.env.R2_PUBLIC_URL ? [new URL(`${process.env.R2_PUBLIC_URL.replace(/\/+$/, "")}/**`)] : [],
   },

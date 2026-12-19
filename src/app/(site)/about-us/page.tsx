@@ -1,5 +1,6 @@
 import { getPageEdits } from "@/lib/public";
 import Link from "next/link";
+import { PageHero } from "@/components/PageHero";
 
 import { pageMetadata } from "@/lib/seo";
 
@@ -50,15 +51,17 @@ const PRINCIPLES = [
 ];
 
 export default async function AboutPage() {
-  const { h1, text } = await getPageEdits("/about-us");
+  const { h1, text: custom, banner } = await getPageEdits("/about-us");
+  const title = h1 || "About PhonePhotography.in";
+  const text = custom || "A new venture built to give talented smartphone photographers a real way to earn. We create paid work for people who shoot well on the phone in their pocket, and we bring them customers who need great photos at fair prices.";
   return (
     <>
-      <section className="container-page max-w-3xl pt-10">
-        <h1 className="heading-page">{h1 || "About PhonePhotography.in"}</h1>
-        <p data-under-h1 className="mt-3 text-lg leading-relaxed text-muted">
-          {text || "A new venture built to give talented smartphone photographers a real way to earn. We create paid work for people who shoot well on the phone in their pocket, and we bring them customers who need great photos at fair prices."}
-        </p>
-      </section>
+      {banner ? <PageHero imageUrl={banner} alt={title} title={title} text={text} /> : (
+        <section className="container-page max-w-3xl pt-10">
+          <h1 className="heading-page">{title}</h1>
+          <p data-under-h1 className="mt-3 text-lg leading-relaxed text-muted">{text}</p>
+        </section>
+      )}
 
       <section className="container-page max-w-3xl pt-12">
         <h2 className="heading-section">Why we started</h2>

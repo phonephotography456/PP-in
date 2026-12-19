@@ -1,4 +1,5 @@
 import { getPageEdits } from "@/lib/public";
+import { PageHero } from "@/components/PageHero";
 import { Suspense } from "react";
 import { FiltersBar, FiltersFallback } from "@/components/FiltersBar";
 import { PackageResults } from "@/components/Listing";
@@ -15,12 +16,15 @@ export const generateMetadata = async () => pageMetadata({
 });
 
 export default async function SearchPage({ searchParams }: PageProps<"/search">) {
-  const { h1 } = await getPageEdits("/search");
+  const { h1, banner } = await getPageEdits("/search");
+  const title = h1 || "Search results";
+  const text = "Click any package to see the photographer's full service page.";
   return (
     <>
-      <section className="container-page pt-8">
-        <h1 className="heading-page">{h1 || "Search results"}</h1>
-        <p className="mt-1 text-muted">Click any package to see the photographer&apos;s full service page.</p>
+      {banner && <PageHero imageUrl={banner} alt={title} title={title} text={text} />}
+      <section className={`container-page ${banner ? "pt-2" : "pt-8"}`}>
+        {!banner && <h1 className="heading-page">{title}</h1>}
+        {!banner && <p className="mt-1 text-muted">{text}</p>}
         <div className="mt-6">
           <Suspense fallback={<FiltersFallback action="/search" />}>
             <FiltersBar action="/search" searchParams={searchParams} />

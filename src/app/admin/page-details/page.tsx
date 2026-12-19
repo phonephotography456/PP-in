@@ -7,6 +7,8 @@ import { EDITABLE_PAGES, hasContent } from "@/lib/page-seo";
 import { getSitemapData } from "@/lib/sitemap-data";
 
 export const metadata = { title: "Page Details" };
+// Reads request params and live data: render per request instead of prerendering a shell.
+export const instant = false;
 
 const PER_PAGE = 25;
 const TABS = [["main", "Main pages"], ["services", "Services"], ["states", "States"], ["cities", "Cities"], ["state-service", "State + service"], ["city-service", "City + service"]] as const;

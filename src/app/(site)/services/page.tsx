@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { PageHero } from "@/components/PageHero";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Empty } from "@/components/Listing";
@@ -20,17 +21,20 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function ServicesPage() {
-  const { h1, text } = await getPageEdits("/services");
+  const { h1, text: custom, banner } = await getPageEdits("/services");
+  const title = h1 || "Smartphone photography services";
+  const text = custom || "Choose a service to compare Basic, Standard and Premium packages from smartphone photographers, then contact them directly.";
   return (
-    <section className="container-page py-8">
-      <h1 className="heading-page">{h1 || "Smartphone photography services"}</h1>
-      <p data-under-h1 className="mt-2 max-w-3xl text-muted">
-        {text || "Choose a service to compare Basic, Standard and Premium packages from smartphone photographers, then contact them directly."}
-      </p>
+    <>
+    {banner && <PageHero imageUrl={banner} alt={title} title={title} text={text} />}
+    <section className={`container-page ${banner ? "pb-8 pt-2" : "py-8"}`}>
+      {!banner && <h1 className="heading-page">{title}</h1>}
+      {!banner && <p data-under-h1 className="mt-2 text-muted">{text}</p>}
       <Suspense fallback={<p className="mt-8 text-sm text-muted">Loading services…</p>}>
         <ServiceList />
       </Suspense>
     </section>
+    </>
   );
 }
 

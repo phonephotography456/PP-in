@@ -41,7 +41,7 @@ async function SiteJsonLd() {
 // Order: header, banner, filters, one section per service, Browse States,
 // Become a Photographer, Browse Services, footer (header/footer come from the site layout).
 export default async function Home({ searchParams }: PageProps<"/">) {
-  const { h1, text } = await getPageEdits("/");
+  const { h1, text, banner } = await getPageEdits("/");
   // No <Suspense> around the sections: everything they read is cached, so they render straight into the prerendered
   // shell. (Boundaries here were outlined into script-revealed segments that appeared one by one and shifted the page.)
   // Only request data (the filters in ?query) streams, inside the filter bar and the package sections.
@@ -49,7 +49,7 @@ export default async function Home({ searchParams }: PageProps<"/">) {
     <>
       <SiteJsonLd />
       {/* The page keeps one h1 even when the admin hides the banner. */}
-      <Show k="banner" fallback={<h1 className="container-page heading-page pt-10">{h1 || HERO_FALLBACK_H1}</h1>}><Hero h1={h1} text={text} /></Show>
+      <Show k="banner" fallback={<h1 className="container-page heading-page pt-10">{h1 || HERO_FALLBACK_H1}</h1>}><Hero h1={h1} text={text} banner={banner} /></Show>
 
       <Show k="filters">
         <section id="filters" className="container-page relative z-10 -mt-8 px-4 sm:px-10">
@@ -85,9 +85,9 @@ async function Show({ k, children, fallback = null }: { k: HomeSectionKey; child
   return (await getHiddenSections()).has(k) ? fallback : children;
 }
 
-async function Hero({ h1, text }: { h1?: string; text?: string }) {
+async function Hero({ h1, text, banner }: { h1?: string; text?: string; banner?: string }) {
   const b = await getBanner();
-  const hero = <PageHero tall imageUrl={b?.imageUrl} alt={b?.heading ?? "PhonePhotography banner"} title={h1 || b?.heading || HERO_TITLE} text={text || b?.description || HERO_TEXT} />;
+  const hero = <PageHero tall imageUrl={banner || b?.imageUrl} alt={b?.heading ?? "PhonePhotography banner"} title={h1 || b?.heading || HERO_TITLE} text={text || b?.description || HERO_TEXT} />;
   const link = b?.linkUrl;
   const internal = !!link && link.startsWith("/") && !link.startsWith("//");
   if (link && internal) return <Link href={link} className="block">{hero}</Link>;

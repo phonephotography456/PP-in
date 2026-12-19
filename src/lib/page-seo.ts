@@ -1,5 +1,5 @@
 /** Admin-editable H1, text under it, title and meta description (Admin > Page Details), stored in site_settings as `page:<path>`. */
-export type PageEdits = { h1?: string; text?: string; title?: string; description?: string };
+export type PageEdits = { h1?: string; text?: string; title?: string; description?: string; banner?: string };
 
 export const PAGE_KEY = "page:";
 /** Written content below the cards: its own key, so the SEO fields are read without the whole document. */

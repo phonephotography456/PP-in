@@ -59,14 +59,15 @@ async function Body({ params, searchParams }: Pick<PageProps<"/services/[service
   const seo = shootSeo({ service: s.name, facts: await getCoverage({ service: s.slug }) });
   const h1 = edits.h1 || s.heading || seo.h1;
   const text = edits.text || edits.description || seo.description;
+  const banner = edits.banner || s.bannerImageUrl;
 
   return (
     <>
-      {s.bannerImageUrl && <PageHero imageUrl={s.bannerImageUrl} alt={h1} title={h1} text={text} />}
-      <div className={`container-page ${s.bannerImageUrl ? "pb-8 pt-2" : "py-8"}`}>
+      {banner && <PageHero imageUrl={banner} alt={h1} title={h1} text={text} />}
+      <div className={`container-page ${banner ? "pb-8 pt-2" : "py-8"}`}>
         <JsonLd data={breadcrumbJsonLd(crumbs)} />
-        {!s.bannerImageUrl && <h1 className="heading-page">{h1}</h1>}
-        {!s.bannerImageUrl && <p data-under-h1 className="mt-2 max-w-3xl text-muted">{text}</p>}
+        {!banner && <h1 className="heading-page">{h1}</h1>}
+        {!banner && <p data-under-h1 className="mt-2 text-muted">{text}</p>}
 
         <LocationStrip className="mt-6" />
 

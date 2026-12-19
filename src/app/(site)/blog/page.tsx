@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PageHero } from "@/components/PageHero";
 import { Suspense } from "react";
 import { ExploreServices } from "@/components/BlogExtras";
 import { formatDate } from "@/components/CmsViews";
@@ -25,16 +26,20 @@ export async function generateMetadata({ searchParams }: PageProps<"/blog">) {
 }
 
 export default async function BlogPage({ searchParams }: PageProps<"/blog">) {
-  const { h1 } = await getPageEdits("/blog");
+  const { h1, banner } = await getPageEdits("/blog");
+  const title = h1 || "Blog";
   return (
-    <div className="container-page py-8">
-      <h1 className="heading-page">{h1 || "Blog"}</h1>
-      <p className="mt-2 max-w-3xl text-muted">{DESCRIPTION}</p>
+    <>
+    {banner && <PageHero imageUrl={banner} alt={title} title={title} text={DESCRIPTION} />}
+    <div className={`container-page ${banner ? "pb-8 pt-2" : "py-8"}`}>
+      {!banner && <h1 className="heading-page">{title}</h1>}
+      {!banner && <p className="mt-2 text-muted">{DESCRIPTION}</p>}
       <Suspense fallback={<p className="mt-8 text-sm text-muted">Loading posts…</p>}>
         <Posts searchParams={searchParams} />
       </Suspense>
       <ExploreServices seed="blog" />
     </div>
+    </>
   );
 }
 

@@ -90,8 +90,8 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
   // Admin page hero. State/city pages use their own banner, H1 and description; combined pages (with a service)
   // keep the auto H1 and reuse the place's banner, else the service's.
   const own = loc.city ?? loc.state;
-  const banner = own.bannerImageUrl ?? service?.bannerImageUrl ?? null;
   const edits = await getPageEdits(here);
+  const banner = edits.banner || own.bannerImageUrl || service?.bannerImageUrl || null;
   const seo = shootSeo({ service: service?.name, place: placeName, inCity: !!loc.city, facts: cov });
   // Hand-written intro saved on the state or city (location pages only): shown below the listings, as before.
   const written = !service ? own.introText : null;
@@ -140,7 +140,7 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
       <div className={`container-page ${banner ? "pb-8 pt-2" : "py-8"}`}>
         <JsonLd data={breadcrumbJsonLd(crumbs)} />
         {!banner && <h1 className="heading-page">{h1}</h1>}
-        {!banner && <p data-under-h1 className="mt-2 max-w-3xl text-muted">{text}</p>}
+        {!banner && <p data-under-h1 className="mt-2 text-muted">{text}</p>}
         <LocationStrip className="mt-6" />
 
         {!service && browse}

@@ -1,5 +1,8 @@
 import "server-only";
 import { sql } from "drizzle-orm";
+import { cacheLife, cacheTag } from "next/cache";
+import { CACHE_LIFE } from "./cache-life";
+import { INDEX_TAG, PUBLIC_TAG } from "./cache-tags";
 import { withAnon } from "@/db/with-anon";
 import { comboRule } from "./seo";
 
@@ -8,6 +11,9 @@ import { comboRule } from "./seo";
  * so a URL is listed exactly when its page would be indexable (>= 1 real approved photographer / published package).
  */
 export async function getSitemapData() {
+  "use cache";
+  cacheLife(CACHE_LIFE.public);
+  cacheTag(PUBLIC_TAG, INDEX_TAG);
   return readSitemapData();
 }
 

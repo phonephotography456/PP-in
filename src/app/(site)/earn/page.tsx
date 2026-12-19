@@ -26,15 +26,15 @@ const PERKS = [
 ];
 
 export default async function EarnPage() {
-  const { h1, text } = await getPageEdits("/earn");
+  const { h1, text, banner } = await getPageEdits("/earn");
   return (
     <>
       <section className="relative">
-        <Photo src={null} alt="Photographer shooting with a smartphone" className="h-[300px] !bg-ink sm:h-[380px]" />
+        <Photo src={banner} alt="Photographer shooting with a smartphone" className="h-[300px] !bg-ink sm:h-[380px]" />
         <div className="absolute inset-0 bg-gradient-to-t from-scrim/65 via-scrim/10 to-transparent">
           <div className="container-page flex h-full flex-col justify-end pb-10">
             <h1 className="max-w-2xl text-3xl font-extrabold leading-tight tracking-tight text-on-brand sm:text-5xl">{h1 || "Earn with your phone camera."}</h1>
-            <p data-under-h1 className="mt-3 max-w-xl text-on-brand/90 sm:text-lg">{text || "List your photography services and get customers across India."}</p>
+            <p data-under-h1 className="mt-3 text-on-brand/90 sm:text-lg">{text || "List your photography services and get customers across India."}</p>
             <div className="mt-5"><Link href="/photographer/register" className="btn bg-canvas text-ink hover:bg-surface">Become a Photographer</Link></div>
           </div>
         </div>

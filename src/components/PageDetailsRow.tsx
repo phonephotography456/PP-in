@@ -4,13 +4,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { savePageDetails } from "@/app/admin/actions";
 import type { PageEdits } from "@/lib/page-seo";
-import { AdminForm } from "./AdminForm";
+import { AdminForm, AdminImageField } from "./AdminForm";
 import { Field } from "./PanelUI";
 
 const FIELDS = [["h1", "H1 heading", 200], ["text", "Text under H1", 300], ["title", "Title", 200], ["description", "Meta description", 300]] as const;
 
 /** What the live page shows right now. `data-under-h1` marks the line under the heading on the public pages. */
-async function readPage(path: string): Promise<Required<PageEdits>> {
+async function readPage(path: string): Promise<Required<Omit<PageEdits, "banner">>> {
   const res = await fetch(path, { cache: "no-store" });
   if (!res.ok) throw new Error(String(res.status));
   const doc = new DOMParser().parseFromString(await res.text(), "text/html");
@@ -20,7 +20,7 @@ async function readPage(path: string): Promise<Required<PageEdits>> {
 
 export function PageDetailsRow({ path, label, edits, written }: { path: string; label: string; edits?: PageEdits; /** Has written content; undefined = the page takes none. */ written?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [live, setLive] = useState<Required<PageEdits> | "failed">();
+  const [live, setLive] = useState<Awaited<ReturnType<typeof readPage>> | "failed">();
   const saved = JSON.stringify(edits ?? {});
   const edited = !!edits && Object.values(edits).some(Boolean);
 
@@ -44,6 +44,7 @@ export function PageDetailsRow({ path, label, edits, written }: { path: string; 
           <AdminForm action={savePageDetails} submit="Save" className="mt-4 grid gap-4" keepValues>
             <input type="hidden" name="path" value={path} />
             {live === "failed" && <p className="text-sm text-muted">The current text could not be loaded. Empty boxes keep the default.</p>}
+            <Field label="Banner image (behind the H1; empty = the page's default)"><AdminImageField name="banner" defaultUrl={edits?.banner || undefined} optional /></Field>
             {FIELDS.map(([name, title, max]) => {
               const now = live === "failed" ? "" : live[name];
               const value = edits?.[name] || now;
