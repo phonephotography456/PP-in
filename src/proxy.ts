@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withAnon } from "@/db/with-anon";
 import { sameOrigin } from "@/lib/csrf";
 import { authFetch } from "@/lib/deadline";
+import { encodeVariant, variantOf } from "@/lib/query-variant";
 import { routeMemo } from "@/lib/route-memo";
 import { RESERVED_SLUGS, blogRouteExists, findListing, findService, landingRouteExists, profileServices } from "@/lib/resolve";
 
@@ -70,6 +71,9 @@ export async function proxy(request: NextRequest) {
     if (["GET", "HEAD", "OPTIONS"].includes(request.method) || sameOrigin(request.headers)) return noStore(NextResponse.next());
     return noStore(NextResponse.json({ error: "Cross-site request blocked." }, { status: 403 }));
   }
+  // /q-variant/<page>.<mask>/<path> is internal (see below): a direct hit goes to the public URL.
+  const direct = pathname.match(/^\/q-variant\/[^/]+(\/.*)?$/);
+  if (direct) return NextResponse.redirect(new URL(direct[1] ?? "/", request.url), 308);
   // A photographer has a single page. Old per-service URLs (/phone-photographers/p/<slug>/<service>) redirect to it.
   const old = pathname.match(/^\/phone-photographers\/p\/([^/]+)\/([^/]+)\/?$/);
   if (old) return NextResponse.redirect(new URL(`/phone-photographers/p/${old[1]}?service=${old[2]}`, request.url), 308);
@@ -88,6 +92,14 @@ export async function proxy(request: NextRequest) {
     const slug = decodeURIComponent(profile[1]);
     const services = await profileLookup(slug, service).catch(() => null);
     if (services?.includes(service)) return NextResponse.rewrite(new URL(`/phone-photographers/p/${profile[1]}/${encodeURIComponent(service)}`, request.url));
+  }
+  // ?page=N and filter keys change the metadata (canonical, robots, title). Metadata that reads searchParams streams into
+  // <body>, where Google ignores a canonical, so such a URL is served by /q-variant/<page>.<mask>/<path>, whose metadata comes
+  // from that segment and is prerendered into <head>. The query string is kept for the page body. Clean URLs, and query
+  // keys that change nothing (utm_*, fbclid), are not rewritten. (lib/query-variant.ts holds the rules.)
+  if (request.method === "GET" || request.method === "HEAD") {
+    const variant = variantOf(pathname, request.nextUrl.searchParams, RESERVED_SLUGS);
+    if (variant) return NextResponse.rewrite(new URL(`/q-variant/${encodeVariant(variant)}${pathname === "/" ? "" : pathname}${request.nextUrl.search}`, request.url));
   }
   const area = AREAS.find((a) => pathname === a.prefix || pathname.startsWith(a.prefix + "/"));
   if (!area) {
@@ -135,5 +147,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/api/auth/:path*", "/admin/:path*", "/photographer/:path*", "/reviewer/:path*", "/services/:path*", "/phone-photographers/:path*", "/blog/:path*", "/:slug"],
+  matcher: ["/", "/api/auth/:path*", "/admin/:path*", "/photographer/:path*", "/reviewer/:path*", "/services/:path*", "/phone-photographers/:path*", "/blog/:path*", "/q-variant/:path*", "/:slug"],
 };

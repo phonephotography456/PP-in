@@ -5,6 +5,7 @@ import { CATEGORIES, CATEGORY_LABEL } from "@/lib/format";
 import { PAGE_SIZE, listPhotographers, searchPackages, type Filters } from "@/lib/public";
 import { isFiltered } from "@/lib/seo";
 import { pageWindow } from "@/lib/page-window";
+import { parsePage } from "@/lib/query-variant";
 
 export type SP = Promise<Record<string, string | string[] | undefined>>;
 /** No URL filters: lets a Suspense fallback render the default (unfiltered) results from the cache, ahead of the request-time render. */
@@ -16,7 +17,7 @@ export async function readFilters(searchParams: SP, force: Filters = {}): Promis
   return {
     service: one(sp.service), state: one(sp.state), city: one(sp.city), phone: one(sp.phone),
     price: one(sp.price), level: one(sp.level), q: one(sp.q), sort: one(sp.sort) === "price" ? "price" : undefined,
-    page: Math.max(1, Math.floor(Number(one(sp.page))) || 1), ...force,
+    page: parsePage(one(sp.page)), ...force,
   };
 }
 

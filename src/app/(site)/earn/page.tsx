@@ -1,6 +1,8 @@
 import { getPageEdits } from "@/lib/public";
 import Link from "next/link";
+import { JsonLd } from "@/components/JsonLd";
 import { Photo } from "@/components/Photo";
+import { pageJsonLd } from "@/lib/jsonld";
 
 import { pageMetadata } from "@/lib/seo";
 
@@ -29,6 +31,7 @@ export default async function EarnPage() {
   const { h1, text, banner } = await getPageEdits("/earn");
   return (
     <>
+      <JsonLd data={pageJsonLd({ name: h1 || "Earn with your phone camera", description: text || "List your photography services and get customers across India.", path: "/earn" })} />
       <section className="relative">
         <Photo src={banner} alt="Photographer shooting with a smartphone" className="h-[300px] !bg-ink sm:h-[380px]" />
         <div className="absolute inset-0 bg-gradient-to-t from-scrim/65 via-scrim/10 to-transparent">

@@ -8,14 +8,15 @@ import { LocationStrip } from "./CityStrip";
 import { PageHero } from "./PageHero";
 import { PageContent } from "./PageContent";
 import { QuickFacts } from "./QuickFacts";
-import { breadcrumbJsonLd } from "@/lib/jsonld";
+import { breadcrumbJsonLd, pageNode, placeServiceJsonLd } from "@/lib/jsonld";
 import { DefaultResults } from "./DefaultResults";
 import { CardGridSkeleton } from "./Skeletons";
-import { NO_PARAMS, PackageResults, PhotographerResults, one, readFilters, type SP } from "./Listing";
+import { NO_PARAMS, PackageResults, PhotographerResults, type SP } from "./Listing";
 import { ServiceFilters } from "./ServiceFilters";
-import { PAGE_SIZE, countPhotographers, getCoverage, getPageContent, getPageEdits, resolveListing, searchPackages, } from "@/lib/public";
+import { PAGE_SIZE, countPhotographers, getCoverage, getFactSheet, getPageContent, getPageEdits, resolveListing, searchPackages, } from "@/lib/public";
 import { shootSeo } from "@/lib/shoot-seo";
-import { comboRule, isFiltered, pageInRange, pageMetadata, pagePath, withPage } from "@/lib/seo";
+import { filteredFor, type Variant } from "@/lib/query-variant";
+import { comboRule, pageInRange, pageMetadata, pagePath, withPage } from "@/lib/seo";
 
 const chip = "rounded-md border border-line px-3 py-1.5 text-sm font-medium hover:border-ink";
 
@@ -25,19 +26,18 @@ type Params = Promise<{ state: string; segment?: string; service?: string }>;
  * Indexable only when the page lists at least one real approved photographer (and, for later pages, only while
  * they hold results): empty location/service combinations are noindex.
  */
-export async function listingMetadata(params: Params, searchParams: SP): Promise<Metadata> {
+export async function listingMetadata(params: Params, { page, mask }: Variant): Promise<Metadata> {
   const { state, segment, service: third } = await params;
   const found = await resolveListing(state, segment, third);
   if (!found) return { title: "Page not found", robots: { index: false } };
   const { loc, citySlug, service } = found;
-  const { page, ...f } = await readFilters(searchParams);
   // Service pages list packages, location pages list photographers: paging and indexing follow what is listed.
   const where = { state: loc.state.slug, city: citySlug, service: service?.slug };
   const [total, cov] = await Promise.all([
     service ? searchPackages(where, { limit: 1 }).then((r) => r.total) : countPhotographers(loc.state.slug, citySlug),
     getCoverage(where),
   ]);
-  const filtered = service ? isFiltered({ ...f, service: undefined, state: undefined, city: undefined }) : !!one((await searchParams).category);
+  const filtered = filteredFor(service ? "combo" : "location", mask);
   const path = ["/phone-photographers", loc.state.slug, citySlug, service?.slug].filter(Boolean).join("/");
   // Titles name the city only (the breadcrumb carries the state) so they fit in search results.
   const seo = shootSeo({ service: service?.name, place: loc.city?.name ?? loc.state.name, inCity: !!loc.city, page, facts: cov });
@@ -77,9 +77,11 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
   if (!found) notFound();
   const { loc, citySlug, service } = found;
   // Coverage of this exact page, and of the place without the service (for "other services here" links).
-  const [cov, placeCov] = await Promise.all([
+  // The fact sheet is the one QuickFacts reads (same filters): one cached read feeds the card and the Service markup.
+  const [cov, placeCov, facts] = await Promise.all([
     getCoverage({ state: loc.state.slug, city: citySlug, service: service?.slug }),
     service ? getCoverage({ state: loc.state.slug, city: citySlug }) : null,
+    service ? getFactSheet({ state: loc.state.slug, city: citySlug, service: service.slug }) : null,
   ]);
 
   const base = `/phone-photographers/${loc.state.slug}`;
@@ -121,7 +123,7 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
         <section className="mt-6">
           <h2 className="text-base font-bold">{service ? `Other services in ${placeName}` : `Services in ${placeName}`}</h2>
           <ul className="mt-3 flex flex-wrap gap-2">
-            {otherServices.map((s) => <li key={s.slug}><Link href={`${placePath}/${s.slug}`} className={chip}>{s.name} photographers</Link></li>)}
+            {otherServices.map((s) => <li key={s.slug}><Link href={`${placePath}/${s.slug}`} className={chip}>{s.name}</Link></li>)}
           </ul>
         </section>
       )}
@@ -138,7 +140,7 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
     <>
       {banner && <PageHero imageUrl={banner} alt={h1} title={h1} text={text} />}
       <div className={`container-page ${banner ? "pb-8 pt-2" : "py-8"}`}>
-        <JsonLd data={breadcrumbJsonLd(crumbs)} />
+        <JsonLd data={{ "@graph": [breadcrumbJsonLd(crumbs), ...(service && facts ? [placeServiceJsonLd({ name: h1, serviceType: service.name, path: here, city: loc.city?.name, state: loc.state.name, from: facts.from, to: facts.to, packages: facts.packages })] : [pageNode({ type: "CollectionPage", name: h1, description: text, path: here })])] }} />
         {!banner && <h1 className="heading-page">{h1}</h1>}
         {!banner && <p data-under-h1 className="mt-2 text-muted">{text}</p>}
         <LocationStrip className="mt-6" />

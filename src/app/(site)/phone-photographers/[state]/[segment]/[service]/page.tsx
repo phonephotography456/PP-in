@@ -1,4 +1,5 @@
 import { PhotographerListingPage, listingMetadata } from "@/components/PhotographerListingPage";
+import { CLEAN } from "@/lib/query-variant";
 import { staticParams } from "@/lib/sitemap-data";
 
 // Slugs not prerendered at build (added later) render on their first request (then cached like the rest); the
@@ -9,7 +10,7 @@ export const generateStaticParams = () => staticParams((d) => d.cityServices.map
   return { state, segment, service };
 }), { state: "_", segment: "_", service: "_" });
 
-export const generateMetadata = ({ params, searchParams }: PageProps<"/phone-photographers/[state]/[segment]/[service]">) => listingMetadata(params, searchParams);
+export const generateMetadata = ({ params }: PageProps<"/phone-photographers/[state]/[segment]/[service]">) => listingMetadata(params, CLEAN);
 
 export default function CityServicePage({ params, searchParams }: PageProps<"/phone-photographers/[state]/[segment]/[service]">) {
   return <PhotographerListingPage params={params} searchParams={searchParams} />;

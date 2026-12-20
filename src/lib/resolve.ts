@@ -63,7 +63,7 @@ export async function profileServices(tx: Tx, slug: string) {
  */
 export const RESERVED_SLUGS = new Set([
   "about-us", "admin", "api", "apple-icon", "auth", "blog", "contact-us", "earn", "favicon", "llms", "locations", "login", "og", "og-default",
-  "photographer", "photographers", "phone-photographers", "privacy-policy", "reviewer", "robots", "search", "services", "sitemap", "terms-and-conditions",
+  "photographer", "photographers", "phone-photographers", "privacy-policy", "q-variant", "reviewer", "robots", "search", "services", "sitemap", "terms-and-conditions",
 ]);
 
 /** Published landing page / blog post exists (RLS + explicit predicate). */

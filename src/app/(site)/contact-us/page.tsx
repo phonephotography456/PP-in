@@ -12,7 +12,7 @@ export const generateMetadata = async () => pageMetadata({
 
 export default function ContactPage() {
   return (
-    <StaticPage path="/contact-us" title="Contact Us" intro="Questions about listing as a photographer, your account or finding a photographer?">
+    <StaticPage path="/contact-us" type="ContactPage" title="Contact Us" intro="Questions about listing as a photographer, your account or finding a photographer?">
       <section>
         <h2>Send us a message</h2>
         <ContactForm />

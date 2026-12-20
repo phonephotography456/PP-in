@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { JsonLd } from "@/components/JsonLd";
 import { PageHero } from "@/components/PageHero";
+import { pageJsonLd } from "@/lib/jsonld";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Empty } from "@/components/Listing";
@@ -26,6 +28,7 @@ export default async function LocationsPage() {
   const text = custom || "Find smartphone photographers by state and city.";
   return (
     <>
+    <JsonLd data={pageJsonLd({ type: "CollectionPage", name: title, description: text, path: "/locations" })} />
     {banner && <PageHero imageUrl={banner} alt={title} title={title} text={text} />}
     <section className={`container-page ${banner ? "pb-8 pt-2" : "py-8"}`}>
       {!banner && <h1 className="heading-page">{title}</h1>}

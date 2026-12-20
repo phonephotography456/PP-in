@@ -1,6 +1,8 @@
 import { getPageEdits } from "@/lib/public";
 import Link from "next/link";
+import { JsonLd } from "@/components/JsonLd";
 import { PageHero } from "@/components/PageHero";
+import { pageJsonLd } from "@/lib/jsonld";
 
 import { pageMetadata } from "@/lib/seo";
 
@@ -56,6 +58,7 @@ export default async function AboutPage() {
   const text = custom || "A new venture built to give talented smartphone photographers a real way to earn. We create paid work for people who shoot well on the phone in their pocket, and we bring them customers who need great photos at fair prices.";
   return (
     <>
+      <JsonLd data={pageJsonLd({ type: "AboutPage", name: title, description: text, path: "/about-us" })} />
       {banner ? <PageHero imageUrl={banner} alt={title} title={title} text={text} /> : (
         <section className="container-page max-w-3xl pt-10">
           <h1 className="heading-page">{title}</h1>

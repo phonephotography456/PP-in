@@ -12,5 +12,7 @@ export const CACHE_LIFE = {
   profile: { stale: 300, revalidate: 1200, expire: 86400 },
   service: { stale: 300, revalidate: 1800, expire: 86400 },
   blog: { stale: 300, revalidate: 86400, expire: 172800 },
+  // /q-variant pages (lib/variant-life.ts): ?page=N and filtered URLs. Short, so one-off URLs do not pile up.
+  variant: { stale: 300, revalidate: 300, expire: 900 },
 } as const;
 export type CacheLifeName = keyof typeof CACHE_LIFE;

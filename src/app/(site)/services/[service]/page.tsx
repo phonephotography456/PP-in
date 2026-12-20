@@ -11,10 +11,11 @@ import { PageHero } from "@/components/PageHero";
 import { PageContent } from "@/components/PageContent";
 import { QuickFacts } from "@/components/QuickFacts";
 import { ServiceFilters } from "@/components/ServiceFilters";
-import { NO_PARAMS, PackageResults, readFilters } from "@/components/Listing";
-import { breadcrumbJsonLd } from "@/lib/jsonld";
-import { PAGE_SIZE, getCoverage, getPageEdits, resolveService, searchPackages } from "@/lib/public";
-import { isFiltered, pageInRange, pageMetadata, pagePath, shareImage, withPage } from "@/lib/seo";
+import { NO_PARAMS, PackageResults } from "@/components/Listing";
+import { breadcrumbJsonLd, placeServiceJsonLd } from "@/lib/jsonld";
+import { getCoverage, getFactSheet, getPageEdits, resolveService } from "@/lib/public";
+import { CLEAN } from "@/lib/query-variant";
+import { serviceMetadata } from "@/lib/route-metadata";
 import { shootSeo } from "@/lib/shoot-seo";
 import { staticParams } from "@/lib/sitemap-data";
 
@@ -23,23 +24,9 @@ import { staticParams } from "@/lib/sitemap-data";
 export const instant = false;
 export const generateStaticParams = () => staticParams((d) => d.services.map((s) => ({ service: s.path })), { service: "_" });
 
-export async function generateMetadata({ params, searchParams }: PageProps<"/services/[service]">): Promise<Metadata> {
-  const { service } = await params;
-  const s = await resolveService(service);
-  if (!s) return { title: "Page not found", robots: { index: false } };
-  const { page, ...f } = await readFilters(searchParams);
-  const { items, total } = await searchPackages({ service: s.slug }, { limit: 1 });
-  const seo = shootSeo({ service: s.name, page, facts: await getCoverage({ service: s.slug }) });
-  return pageMetadata({
-    edits: await getPageEdits(`/services/${s.slug}`),
-    page,
-    path: pagePath(`/services/${s.slug}`, page),
-    title: withPage(seo.title, page),
-    absoluteTitle: true,
-    description: seo.description,
-    index: total > 0 && !isFiltered({ ...f, service: undefined }) && pageInRange(page, total, PAGE_SIZE),
-    image: shareImage(items[0]?.image),
-  });
+// Metadata takes no searchParams, so it is prerendered into <head>. ?page=N and filtered URLs are served by /q-variant/<v> (proxy.ts).
+export async function generateMetadata({ params }: PageProps<"/services/[service]">): Promise<Metadata> {
+  return serviceMetadata((await params).service, CLEAN);
 }
 
 export default function ServicePage({ params, searchParams }: PageProps<"/services/[service]">) {
@@ -56,7 +43,8 @@ async function Body({ params, searchParams }: Pick<PageProps<"/services/[service
   const path = `/services/${s.slug}`;
   const crumbs = [{ name: "Services", path: "/services" }, { name: s.name, path }];
   const edits = await getPageEdits(path);
-  const seo = shootSeo({ service: s.name, facts: await getCoverage({ service: s.slug }) });
+  const [coverage, facts] = await Promise.all([getCoverage({ service: s.slug }), getFactSheet({ service: s.slug })]); // facts: the read QuickFacts uses
+  const seo = shootSeo({ service: s.name, facts: coverage });
   const h1 = edits.h1 || s.heading || seo.h1;
   const text = edits.text || edits.description || seo.description;
   const banner = edits.banner || s.bannerImageUrl;
@@ -65,7 +53,7 @@ async function Body({ params, searchParams }: Pick<PageProps<"/services/[service
     <>
       {banner && <PageHero imageUrl={banner} alt={h1} title={h1} text={text} />}
       <div className={`container-page ${banner ? "pb-8 pt-2" : "py-8"}`}>
-        <JsonLd data={breadcrumbJsonLd(crumbs)} />
+        <JsonLd data={{ "@graph": [breadcrumbJsonLd(crumbs), placeServiceJsonLd({ name: h1, serviceType: s.name, path, from: facts.from, to: facts.to, packages: facts.packages })] }} />
         {!banner && <h1 className="heading-page">{h1}</h1>}
         {!banner && <p data-under-h1 className="mt-2 text-muted">{text}</p>}
 

@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { JsonLd } from "@/components/JsonLd";
 import { PageHero } from "@/components/PageHero";
+import { pageJsonLd } from "@/lib/jsonld";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Empty } from "@/components/Listing";
@@ -26,6 +28,7 @@ export default async function ServicesPage() {
   const text = custom || "Choose a service to compare Basic, Standard and Premium packages from smartphone photographers, then contact them directly.";
   return (
     <>
+    <JsonLd data={pageJsonLd({ type: "CollectionPage", name: title, description: text, path: "/services" })} />
     {banner && <PageHero imageUrl={banner} alt={title} title={title} text={text} />}
     <section className={`container-page ${banner ? "pb-8 pt-2" : "py-8"}`}>
       {!banner && <h1 className="heading-page">{title}</h1>}
@@ -48,7 +51,7 @@ async function ServiceList() {
         const x = stats.get(s.slug);
         return (
           <Link key={s.slug} href={`/services/${s.slug}`} className="card group p-5 transition hover:border-ink">
-            <h2 className="font-semibold group-hover:text-brand">{s.name} photographers</h2>
+            <h2 className="font-semibold group-hover:text-brand">{s.name}</h2>
             {s.description && <p className="mt-1 line-clamp-3 text-sm text-muted">{s.description}</p>}
             <p className="mt-3 text-sm font-medium">
               {x && `${plural(x.photographers, "photographer")} · from ${inr(x.from)}`}

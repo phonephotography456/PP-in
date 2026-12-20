@@ -13,25 +13,15 @@ import { PhotographerCard } from "@/components/PhotographerCard";
 import { readFilters, type SP } from "@/components/Listing";
 import { getBanner, getBranding, getFeaturedPhotographers, getFilterOptions, getHiddenSections, getLinkableServices, getPageEdits, getServiceShowcase, getStatesWithCounts, type Filters } from "@/lib/public";
 import type { HomeSectionKey } from "@/lib/home-sections";
-import { andList, isFiltered, pageMetadata, shareImage } from "@/lib/seo";
+import { CLEAN } from "@/lib/query-variant";
+import { homeMetadata } from "@/lib/route-metadata";
 
 const HERO_TITLE = "Beautiful moments, shot on smartphones.";
 const HERO_FALLBACK_H1 = "Smartphone photographers in India";
 const HERO_TEXT = "Discover photographers across India and compare packages for weddings, pre-weddings and more.";
 
-export async function generateMetadata({ searchParams }: PageProps<"/">): Promise<Metadata> {
-  const [filters, banner, { services }] = await Promise.all([readFilters(searchParams), getBanner(), getFilterOptions()]);
-  const list = andList(services.slice(0, 3).map((s) => s.name.toLowerCase()));
-  return pageMetadata({
-    edits: await getPageEdits("/"),
-    path: "/",
-    absoluteTitle: true,
-    title: "PhonePhotography.in | Find smartphone photographers in India",
-    description: `Find smartphone photographers across India. Compare Basic, Standard and Premium packages${list ? ` for ${list}` : ""} and contact them directly.`,
-    index: !isFiltered(filters), // ?service=…&city=… variants are filtered duplicates of the homepage
-    image: shareImage(banner?.imageUrl),
-  });
-}
+// Metadata takes no searchParams, so it is prerendered into <head>. A filtered URL is served by /q-variant/<v> (proxy.ts).
+export const generateMetadata = (): Promise<Metadata> => homeMetadata(CLEAN);
 
 /** Organization + WebSite markup with the admin-managed logo and social links (cached read, part of the shell). */
 async function SiteJsonLd() {

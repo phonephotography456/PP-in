@@ -1,35 +1,25 @@
 import Link from "next/link";
+import { JsonLd } from "@/components/JsonLd";
 import { PageHero } from "@/components/PageHero";
+import { pageJsonLd } from "@/lib/jsonld";
 import { Suspense } from "react";
 import { ExploreServices } from "@/components/BlogExtras";
 import { formatDate } from "@/components/CmsViews";
 import { Empty, Pagination, readFilters, type SP } from "@/components/Listing";
 import { Photo } from "@/components/Photo";
-import { PAGE_SIZE, getBlogPosts, getPageEdits } from "@/lib/public";
-import { pageInRange, pageMetadata, pagePath, shareImage, withPage } from "@/lib/seo";
+import { getBlogPosts, getPageEdits } from "@/lib/public";
+import { CLEAN } from "@/lib/query-variant";
+import { BLOG_DESCRIPTION as DESCRIPTION, blogMetadata } from "@/lib/route-metadata";
 
-const TITLE = "Smartphone photography blog";
-const DESCRIPTION = "Tips, guides and ideas for booking a smartphone photographer in India.";
-
-export async function generateMetadata({ searchParams }: PageProps<"/blog">) {
-  const { page } = await readFilters(searchParams);
-  const { items, total } = await getBlogPosts(page);
-  return pageMetadata({
-    edits: await getPageEdits("/blog"),
-    page,
-    path: pagePath("/blog", page),
-    title: withPage(TITLE, page),
-    description: DESCRIPTION,
-    index: total > 0 && pageInRange(page, total, PAGE_SIZE),
-    image: shareImage(items[0]?.image),
-  });
-}
+// Metadata takes no searchParams, so it is prerendered into <head>. ?page=N is served by /q-variant/<v> (proxy.ts).
+export const generateMetadata = () => blogMetadata(CLEAN);
 
 export default async function BlogPage({ searchParams }: PageProps<"/blog">) {
   const { h1, banner } = await getPageEdits("/blog");
   const title = h1 || "Blog";
   return (
     <>
+    <JsonLd data={pageJsonLd({ type: "CollectionPage", name: title, description: DESCRIPTION, path: "/blog" })} />
     {banner && <PageHero imageUrl={banner} alt={title} title={title} text={DESCRIPTION} />}
     <div className={`container-page ${banner ? "pb-8 pt-2" : "py-8"}`}>
       {!banner && <h1 className="heading-page">{title}</h1>}

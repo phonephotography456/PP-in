@@ -17,6 +17,7 @@ import { effectiveCategory } from "@/lib/category";
 import { BUDGET_BIT, type Offer } from "@/lib/offers";
 import { findBlogPost, findLandingPage, publishedBlog, publishedLanding } from "@/lib/cms";
 import { photographerPositions, pickPackageIds, rankPosition } from "@/lib/ranking";
+import { pageOffset } from "@/lib/page-offset";
 import { findListing, findLocation, findService, type Tx } from "@/lib/resolve";
 
 /**
@@ -248,7 +249,7 @@ const toCard = (r: PkgRow): PackageCardData => ({
 
 const searchQuery = (f: Filters, limit: number, page: number) => async (tx: Tx) => {
   // Two steps: pick this page's ids (filter + rank + total), then load card details for those only.
-  const { picked, total } = await pickPackageIds(tx, packageWhere(f), f.sort, limit, (page - 1) * limit);
+  const { picked, total } = await pickPackageIds(tx, packageWhere(f), f.sort, limit, pageOffset(page, limit));
   const rows = picked.length ? await packageFrom(tx).base.where(inArray(packages.id, picked.map((x) => x.id))) : [];
   const cards = new Map(rows.map((r) => [r.id, toCard(r)]));
   return { items: picked.flatMap((x) => { const card = cards.get(x.id); return card ? [{ ...card, sponsored: x.sponsored }] : []; }), total };
@@ -356,7 +357,7 @@ export async function listPhotographers(f: { state?: string; city?: string; serv
       .where(active)
       .orderBy(sql`${positions.best} asc nulls last`, desc(photographers.createdAt), asc(photographers.id))
       .limit(PAGE_SIZE)
-      .offset((Math.max(1, page) - 1) * PAGE_SIZE);
+      .offset(pageOffset(page, PAGE_SIZE));
     // count(*) over () = all matches before the LIMIT; a page past the end has no rows (the page then shows "none").
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- total is split off the card rows
     return { items: await withServices(tx, rows.map(({ total: _total, ...r }) => r)), total: rows[0]?.total ?? 0 };
@@ -615,6 +616,7 @@ export async function getFactSheet(f: { state?: string; city?: string; service?:
       .select({
         models: sql<string[]>`coalesce((select json_agg(${modelRows.model}) from ${modelRows}), '[]'::json)`,
         photographers: sql<number>`count(distinct ${packages.photographerId})::int`,
+        packages: sql<number>`count(${packages.id})::int`,
         from: sql<string | null>`min(${packages.offerPrice})`,
         to: sql<string | null>`max(${packages.offerPrice})`,
         levels: sql<string[]>`coalesce(array_agg(distinct ${packages.level}::text), '{}')`,
@@ -631,6 +633,7 @@ export async function getFactSheet(f: { state?: string; city?: string; service?:
       .where(where);
     return {
       photographers: stats?.photographers ?? 0,
+      packages: stats?.packages ?? 0,
       from: stats?.from ? num(stats.from) : null,
       to: stats?.to ? num(stats.to) : null,
       levels: LEVELS.filter((l) => stats?.levels.includes(l)),
@@ -847,7 +850,7 @@ export async function getBlogPosts(page = 1) {
         .where(published)
         .orderBy(desc(blogPosts.publishedAt), asc(blogPosts.id))
         .limit(PAGE_SIZE)
-        .offset((Math.max(1, page) - 1) * PAGE_SIZE),
+        .offset(pageOffset(page, PAGE_SIZE)),
       tx.select({ total: count() }).from(blogPosts).where(published),
     ]);
     return { items, total };

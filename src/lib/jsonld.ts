@@ -104,6 +104,32 @@ export function blogPostJsonLd(post: Post, author: Credit, reviewer: Credit) {
   });
 }
 
+/** A service in one place (state or city), priced from the published packages the page lists. Same numbers as the Quick facts card. */
+export const placeServiceJsonLd = (a: { name: string; serviceType: string; path: string; city?: string; state?: string; from: number | null; to: number | null; packages: number }) => strip({
+  "@type": "Service",
+  name: a.name,
+  serviceType: a.serviceType,
+  url: canonicalUrl(a.path),
+  areaServed: a.city ? { "@type": "City", name: a.city, addressRegion: a.state, addressCountry: "IN" } : a.state ? { "@type": "AdministrativeArea", name: a.state, addressCountry: "IN" } : { "@type": "Country", name: "India" },
+  offers: a.from !== null && a.to !== null && a.packages > 0 ? { "@type": "AggregateOffer", priceCurrency: "INR", lowPrice: a.from, highPrice: a.to, offerCount: a.packages } : undefined,
+});
+
+/** The page itself, as part of the site: WebPage / AboutPage / ContactPage / CollectionPage with its visible title and description. */
+export const pageNode = (a: { type?: "WebPage" | "AboutPage" | "ContactPage" | "CollectionPage"; name: string; description?: string; path: string }) => strip({
+  "@type": a.type ?? "WebPage",
+  "@id": `${canonicalUrl(a.path)}#webpage`,
+  url: canonicalUrl(a.path),
+  name: a.name,
+  description: a.description,
+  inLanguage: "en-IN",
+  isPartOf: { "@type": "WebSite", "@id": `${canonicalUrl("/")}#website`, name: SITE_NAME, url: canonicalUrl("/") },
+});
+
+/** pageNode plus a Home > page breadcrumb: for pages that sit directly under the home page. */
+export const pageJsonLd = (a: Parameters<typeof pageNode>[0]) => ({
+  "@graph": [pageNode(a), breadcrumbJsonLd([{ name: "Home", path: "/" }, { name: a.name, path: a.path }])],
+});
+
 /** Mirrors the visible breadcrumb trail. Each crumb is { name, path }; the last one is the current page. */
 export const breadcrumbJsonLd = (crumbs: { name: string; path: string }[]) => ({
   "@type": "BreadcrumbList",
