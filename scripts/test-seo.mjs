@@ -3,10 +3,10 @@
 // robots and (optional) responsive layout in headless Chrome, then deletes every fixture row.
 //   PW_DIR=<dir>/node_modules/playwright-core node scripts/test-seo.mjs        (add --purge to remove leftovers)
 import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { config } from "dotenv";
 import postgres from "postgres";
+import { createTestServer } from "./lib/test-server.mjs";
 
 config({ path: ".env.local", quiet: true });
 const sql = postgres(process.env.DATABASE_URL, { max: 1, prepare: false });
@@ -324,18 +324,34 @@ async function jsonLdTests() {
   ];
   for (const [label, path, want] of crumbCases) {
     r = await page(path);
-    const bc = r.blocks[0];
+    // One block: @graph = the breadcrumb + the page itself: a CollectionPage (part of the WebSite) for a state or city page,
+    // a Service (priced from the listed packages) for a location + service page.
+    const bc = ofType(r, "BreadcrumbList")[0];
+    const isCombo = label.includes("service");
+    const self = ofType(r, isCombo ? "Service" : "CollectionPage");
     const visible = (r.html.match(/<nav aria-label="Breadcrumb"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ \/ /g, "/").trim();
-    const ok = r.blocks.length === 1 && bc["@type"] === "BreadcrumbList" && bc.itemListElement.length === want.length
+    const ok = r.blocks.length === 1 && r.nodes.length === 2 && !!bc && bc.itemListElement.length === want.length
       && want.every(([name, pth], i) => bc.itemListElement[i].position === i + 1 && bc.itemListElement[i].name === name && bc.itemListElement[i].item === ORIGIN + pth)
+      && self.length === 1 && self[0].url === ORIGIN + path
+      && (isCombo ? self[0].offers?.["@type"] === "AggregateOffer" && !!self[0].areaServed : self[0]["@id"] === ORIGIN + path + "#webpage" && self[0].isPartOf?.["@id"] === ORIGIN + "#website")
       && visible === want.map(([name]) => name).join("/");
-    check(`JSON-LD breadcrumb ${label}: names/urls/positions match the visible breadcrumb`, ok, `${JSON.stringify(bc)} visible="${visible}"`);
+    check(`JSON-LD breadcrumb ${label}: names/urls/positions match the visible breadcrumb`, ok, `${JSON.stringify(r.blocks)} visible="${visible}"`);
   }
 
-  // ---- pages that must not carry structured data
+  // ---- a service page: its breadcrumb plus one Service for India (priced from the published packages)
   r = await page(`/services/${wed}`);
-  check("JSON-LD service page: only a BreadcrumbList Services > service", r.nodes.length === 1 && r.nodes[0].itemListElement?.map((i) => i.item).join() === `${ORIGIN}/services,${ORIGIN}/services/${wed}`, JSON.stringify(r.blocks));
-  for (const path of ["/search", "/about-us", "/contact-us", "/privacy-policy", "/terms-and-conditions", "/earn", "/locations", "/services", "/login", "/photographer/login", "/zzs-nope"]) {
+  const svcCrumb = ofType(r, "BreadcrumbList"), svcNode = ofType(r, "Service");
+  check("JSON-LD service page: BreadcrumbList Services > service plus one Service for India", r.blocks.length === 1 && r.nodes.length === 2 && svcCrumb.length === 1
+    && svcCrumb[0].itemListElement?.map((i) => i.item).join() === `${ORIGIN}/services,${ORIGIN}/services/${wed}`
+    && svcNode.length === 1 && svcNode[0].url === `${ORIGIN}/services/${wed}` && svcNode[0].areaServed?.name === "India" && svcNode[0].offers?.["@type"] === "AggregateOffer", JSON.stringify(r.blocks));
+  // ---- site pages: exactly their page node (type per page) plus a Home > page breadcrumb
+  for (const [path, type] of [["/about-us", "AboutPage"], ["/contact-us", "ContactPage"], ["/privacy-policy", "WebPage"], ["/terms-and-conditions", "WebPage"], ["/earn", "WebPage"], ["/locations", "CollectionPage"], ["/services", "CollectionPage"]]) {
+    const sp = await page(path), node = ofType(sp, type)[0], crumb = ofType(sp, "BreadcrumbList")[0];
+    check(`JSON-LD ${path}: ${type} + Home > page breadcrumb, nothing else`, sp.blocks.length === 1 && sp.nodes.length === 2 && node?.url === ORIGIN + path && node["@id"] === ORIGIN + path + "#webpage"
+      && crumb?.itemListElement?.length === 2 && crumb.itemListElement[0].item === ORIGIN && crumb.itemListElement[1].item === ORIGIN + path, JSON.stringify(sp.blocks));
+  }
+  // ---- pages that must not carry structured data
+  for (const path of ["/search", "/login", "/photographer/login", "/zzs-nope"]) {
     check(`no JSON-LD on ${path.replaceAll(T, "…")}`, (await page(path)).blocks.length === 0);
   }
   // ---- hidden content never appears in structured data
@@ -421,21 +437,12 @@ async function browserTests() {
 
 // ---------------------------------------------------------------- run
 if (process.argv.includes("--purge")) { await cleanup(); await sql.end(); console.log("purged"); process.exit(0); }
-let server;
-const up = () => fetch(APP).then(() => true, () => false);
-const wait = () => new Promise((r) => setTimeout(r, 500));
-async function startServer() {
-  server = spawn("npx", ["next", "start", "-p", PORT], { shell: true, stdio: "ignore" });
-  for (let i = 0; i < 120 && !(await up()); i++) await wait();
-}
-async function stopServer() {
-  if (!server) return;
-  await new Promise((done) => spawn("taskkill", ["/pid", String(server.pid), "/T", "/F"], { shell: true, stdio: "ignore" }).on("exit", done));
-  for (let i = 0; i < 40 && (await up()); i++) await wait();
-  server = undefined;
-}
-async function restartServer() { await stopServer(); await startServer(); }
+// Its own isolated server (R2 stub, invalid R2 keys, build caches restored at the end): scripts/lib/test-server.mjs.
+// restartServer() restarts THAT server, so it must be the only one on PORT (a busy port stops the run).
+const srv = createTestServer({ port: PORT });
+const { start: startServer, restart: restartServer } = srv;
 try {
+  await srv.begin(); // port free, build caches clean, snapshot taken (before any fixture exists)
   await seed();
   await startServer();
   await httpTests();
@@ -446,7 +453,7 @@ try {
   console.error("ERROR", e);
   failed++;
 } finally {
-  await stopServer();
+  await srv.finish(); // stops the server, puts the build caches back as they were
   await cleanup().catch((e) => { console.error("CLEANUP FAILED", e); failed++; });
   await sql.end();
 }

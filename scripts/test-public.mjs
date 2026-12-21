@@ -1,14 +1,14 @@
 // Phase 6 public-website tests against the REAL database (as the `anon` role + RLS) and a production build.
-// Inserts committed fixtures (all named "zzt-<tag>"), starts `next start` (or reuses a server already on TEST_PORT),
+// Inserts committed fixtures (all named "zzt-<tag>"), starts its own isolated `next start` (R2 stub, invalid R2 keys, build caches restored afterwards; see scripts/lib/test-server.mjs; TEST_REUSE_SERVER=1 reuses a server already on TEST_PORT),
 // refreshes the cached public pages the way production does (an admin action in the real admin UI calls updateTag),
 // checks pages over HTTP and in headless Chrome (responsive), then deletes every fixture row and the temporary admin.
 // Run `npm run build` first.
 //   PW_DIR=<dir>/node_modules/playwright-core CHROME_PATH=<chrome.exe> node scripts/test-public.mjs
 import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { config } from "dotenv";
 import postgres from "postgres";
+import { createTestServer } from "./lib/test-server.mjs";
 
 config({ path: ".env.local", quiet: true });
 const sql = postgres(process.env.DATABASE_URL, { max: 1, prepare: false });
@@ -457,13 +457,12 @@ async function browserTests() {
 
 // ---------------------------------------------------------------- run
 if (process.argv.includes("--purge")) { await cleanup(); await sql.end(); console.log("purged"); process.exit(0); }
-let server;
+const srv = createTestServer({ port: PORT });
 try {
+  await srv.begin(); // port free, build caches clean, snapshot taken (before any fixture exists)
   await seed();
   await dbVisibility();
-  // A server already listening on PORT (e.g. `next dev`, which renders fixtures inserted after the last build) is reused.
-  if (!(await fetch(APP).then(() => true, () => false))) server = spawn("npx", ["next", "start", "-p", PORT], { shell: true, stdio: "ignore" });
-  for (let i = 0; i < 60; i++) { try { await fetch(APP); break; } catch { await new Promise((r) => setTimeout(r, 1000)); } }
+  await srv.start(); // an already running server (e.g. `next dev`) is used only with TEST_REUSE_SERVER=1
   await refreshPublicCache();
   await httpTests();
   await browserTests();
@@ -472,7 +471,7 @@ try {
   failed++;
 } finally {
   if (!process.argv.includes("--keep")) await cleanup().catch((e) => { console.error("CLEANUP FAILED", e); failed++; });
-  if (server) await new Promise((done) => spawn("taskkill", ["/pid", String(server.pid), "/T", "/F"], { shell: true, stdio: "ignore" }).on("exit", done));
+  await srv.finish(); // stops the server and puts the build caches back as they were
   await sql.end();
 }
 console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");
