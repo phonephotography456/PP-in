@@ -24,9 +24,9 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
       </div>
       <div className="flex flex-1 flex-col px-5 pb-5">
         <Photo src={p.logo} alt={`${p.name} logo`} className="-mt-9 h-[72px] w-[72px] rounded-full border-4 border-canvas" sizes="72px" />
-        <h3 className="mt-3 flex items-center gap-1.5 text-lg font-bold leading-snug">
-          <Link href={details} className="after:absolute after:inset-0">{p.name}</Link>{" "}
-          <VerifiedSeal size={18} />
+        <h3 className="mt-3 text-lg font-bold leading-snug">
+          <Link href={details} className="after:absolute after:inset-0">{p.name}</Link>
+          <span className="ml-1.5 inline-block align-[-3px]"><VerifiedSeal size={18} /></span>
         </h3>
         <ul className="mt-2 flex flex-wrap gap-2">
           {pkg.rating ? (
@@ -65,13 +65,22 @@ export function Location({ city, state }: { city: string | null; state: string |
 
 /** Reels, edited photos and delivery time. Values missing on older packages are not shown. */
 export function PackageFacts({ facts }: { facts: PackageFactsData }) {
-  const rows = [
-    facts.reels !== null && `${facts.reels} ${facts.reels === 1 ? "reel" : "reels"}`,
-    facts.editedPhotos !== null && `${facts.editedPhotos} edited ${facts.editedPhotos === 1 ? "photo" : "photos"}`,
-    facts.deliveryDays !== null && `Delivery in ${facts.deliveryDays} ${facts.deliveryDays === 1 ? "day" : "days"}`,
-  ].filter(Boolean);
+  const rows: [string, string][] = [];
+  if (facts.reels !== null) rows.push(["Reels", String(facts.reels)]);
+  if (facts.editedPhotos !== null) rows.push(["Edited photos", String(facts.editedPhotos)]);
+  if (facts.deliveryDays !== null) rows.push(["Delivery", `${facts.deliveryDays} ${facts.deliveryDays === 1 ? "day" : "days"}`]);
   if (!rows.length) return null;
-  return <ul className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-sm font-medium">{rows.map((t) => <li key={String(t)}>{t}</li>)}</ul>;
+  // Three equal cells: bold value on top, small label under it (dt stays first in the DOM, so it reads "Reels: 0").
+  return (
+    <dl className="@container mt-4 flex divide-x divide-line rounded-md border border-line text-center">
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex min-w-fit flex-auto flex-col-reverse items-center justify-end px-2.5 py-2.5">
+          <dt className="mt-0.5 whitespace-nowrap text-[clamp(0.65rem,3.4cqw,0.75rem)] text-muted">{label}</dt>
+          <dd className="whitespace-nowrap text-[clamp(0.85rem,5cqw,1rem)] font-bold leading-tight">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 // Lucide-style 24px outline icons, one per extra.

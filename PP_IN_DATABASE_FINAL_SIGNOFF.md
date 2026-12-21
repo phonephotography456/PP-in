@@ -237,3 +237,4 @@ It refuses the app's own bucket or public URL, writes two tiny objects under the
 **Required for production?** Not for correctness: 0056 to 0058 work without it, and the application code also works with the 0058 function (it reads `true` as one second to wait, then `false` as done). It is **recommended**: without it, sustained writes keep the database busy recalculating. Deploying the new code needs only 0058. Do not skip it and then rely on the 30 s behaviour or on the numbers in section 13.
 
 **Safety.** Applied only to the local database; not applied to production. Rollback: `supabase/rollback/0059_rollback.sql` (restores the 0058 function and the every-minute job; deploy the previous code first). The rollback was written but not rehearsed. Production prerequisites: pg_cron 1.5 or later for `'30 seconds'` (N22), and the function owner/grants as in 0058.
+    

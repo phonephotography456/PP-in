@@ -16,7 +16,6 @@ export async function QuickFacts({ service, place, filters }: { service: string;
     ["Service", `${service} phone photography`],
     ["Location", place ?? "India"],
     ["Price range", f.from === f.to ? inr(f.from) : `${inr(f.from)} – ${inr(f.to)}`],
-    ["Starting price", inr(f.from)],
     ["Packages", andList(f.levels.map((l) => LEVEL_LABEL[l]))],
     ...(f.reels ? [["Reels", span(f.reels, (n) => plural(n, "reel"))] as [string, string]] : []),
     ...(f.editedPhotos ? [["Edited photos", span(f.editedPhotos, (n) => plural(n, "edited photo"))] as [string, string]] : []),
@@ -34,7 +33,7 @@ export async function QuickFacts({ service, place, filters }: { service: string;
         {rows.map(([k, v]) => (
           <div key={k} className="border-t border-line py-3 first:border-t-0">
             <dt className="text-sm text-muted">{k}</dt>
-            <dd className={`mt-0.5 font-semibold ${k === "Starting price" ? "text-brand" : ""}`}>{v}</dd>
+            <dd className={`mt-0.5 font-semibold ${k === "Price range" ? "text-brand" : ""}`}>{v}</dd>
           </div>
         ))}
       </dl>
