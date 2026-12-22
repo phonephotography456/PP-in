@@ -2,7 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import ExcelJS from "exceljs";
 import { and, count, eq, sql } from "drizzle-orm";
-import { cities, packageImages, packages, photographerPhones, photographers, photographerServices, services, smartphoneBrands, smartphoneModels, states } from "@/db/schema";
+import { areas, cities, packageImages, packages, photographerPhones, photographers, photographerServices, services, smartphoneBrands, smartphoneModels, states } from "@/db/schema";
 import { withUser } from "@/db/with-user";
 import { approvePhotographer, dbMessage, slugify } from "@/lib/admin";
 import { DELIVERABLES, LEVELS, LEVEL_LABEL, MIN_PRICE, wholeNumber, youtubeId, youtubeWatchUrl, type Level } from "@/lib/format";
@@ -26,7 +26,7 @@ export const MAX_IMPORT_BYTES = 1024 * 1024; // Next's default Server Action bod
 export const MAX_IMPORT_MS = 40_000;
 const MAX_SHEET_ROWS = 5000;
 
-export const PHOTOGRAPHER_HEADERS = ["Email", "Business Name", "Phone", "WhatsApp", "State", "City", "Services", "Smartphones", "About", "Instagram URL", "YouTube URL", "Website URL"] as const;
+export const PHOTOGRAPHER_HEADERS = ["Email", "Business Name", "Phone", "WhatsApp", "State", "City", "Area", "Services", "Smartphones", "About", "Instagram URL", "YouTube URL", "Website URL"] as const;
 export const PACKAGE_HEADERS = ["Email", "Service", "Level", "Base Price", "Offer Price", "Inclusions", "Short Description", "Detailed Description", "YouTube URL", "Travel/Stay", "Location", "Makeup", "Costume", "Reels", "Edited Photos", "Delivery Days"] as const;
 const REQUIRED = {
   // Everything the photographer setup form makes mandatory that a spreadsheet can carry (images are added in the panel).
@@ -55,7 +55,7 @@ const stopped = (errors: ImportError[]): ImportReport => ({ imported: 0, skipped
 
 type Cells = Record<string, string>;
 type Row = { row: number; v: Cells };
-type PhotographerRow = { row: number; email: string; name: string; phone: string | null; whatsapp: string | null; stateId: string; cityId: string; about: string | null; instagramUrl: string | null; youtubeUrl: string | null; websiteUrl: string | null };
+type PhotographerRow = { row: number; email: string; name: string; phone: string | null; whatsapp: string | null; stateId: string; cityId: string; areaId: string | null; about: string | null; instagramUrl: string | null; youtubeUrl: string | null; websiteUrl: string | null };
 type PackageRow = { row: number; serviceId: string; level: Level; basePrice: string; offerPrice: string; inclusions: string; shortDescription: string | null; detailedDescription: string | null; youtubeUrl: string | null; extras: (boolean | null)[]; reelsCount: number; editedPhotosCount: number; deliveryDays: number };
 type Plan = { p: PhotographerRow; serviceIds: string[]; modelIds: string[]; packages: PackageRow[] };
 
@@ -168,6 +168,8 @@ export async function importWorkbook(adminId: string, file: Buffer, opts: { budg
       models: await tx.select({ id: smartphoneModels.id, name: smartphoneModels.name, brand: smartphoneBrands.name, active: sql<boolean>`${smartphoneModels.status} = 'active' and ${smartphoneBrands.status} = 'active'` })
         .from(smartphoneModels).innerJoin(smartphoneBrands, eq(smartphoneBrands.id, smartphoneModels.brandId)),
       cities: await tx.select({ id: cities.id, stateId: cities.stateId, slug: cities.slug }).from(cities),
+      // Only areas of enabled cities can be imported (the same rule as the forms).
+      areas: await tx.select({ id: areas.id, cityId: areas.cityId, slug: areas.slug }).from(areas).innerJoin(cities, eq(cities.id, areas.cityId)).where(eq(cities.isActive, true)),
       services: await tx.select({ id: services.id, slug: services.slug, name: services.name, status: services.status, travel: services.travelStayEnabled, location: services.locationEnabled, makeup: services.makeupEnabled, costume: services.costumeEnabled }).from(services),
       // Emails that already belong to any login (customer, photographer, ...): one email, one account.
       logins: new Set((mails.length ? await tx.execute<{ e: string }>(sql`select e from public.admin_existing_emails(array[${inList(mails)}]::text[]) as e`) : []).map((r) => r.e)),
@@ -177,6 +179,7 @@ export async function importWorkbook(adminId: string, file: Buffer, opts: { budg
   });
   const stateBySlug = new Map(ref.states.map((s) => [s.slug, s.id]));
   const cityBySlug = new Map(ref.cities.map((c) => [`${c.stateId}/${c.slug}`, c.id]));
+  const areaBySlug = new Map(ref.areas.map((a) => [`${a.cityId}/${a.slug}`, a.id]));
   const serviceBySlug = new Map<string, (typeof ref.services)[number]>();
   for (const s of ref.services) { serviceBySlug.set(slugify(s.name), s); serviceBySlug.set(s.slug, s); }
 
@@ -228,6 +231,9 @@ export async function importWorkbook(adminId: string, file: Buffer, opts: { budg
     if (!stateId) fail(() => bad("State", v.State ? `State "${v.State}" not found.` : "Required."));
     const cityId = stateId && v.City ? cityBySlug.get(`${stateId}/${slugify(v.City)}`) : undefined;
     if (stateId && !cityId) fail(() => bad("City", v.City ? `City "${v.City}" not found in ${v.State}.` : "Required."));
+    // Area is optional; when given it must be an area of that (enabled) city.
+    const areaId = cityId && v.Area ? areaBySlug.get(`${cityId}/${slugify(v.Area)}`) : undefined;
+    if (cityId && v.Area && !areaId) fail(() => bad("Area", `Area "${v.Area}" not found in ${v.City}.`));
     // Services: one comma-separated cell, one service per comma ("Wedding, Portrait").
     const serviceIds: string[] = [];
     for (const name of v.Services.split(",").map((x) => x.trim()).filter(Boolean)) {
@@ -254,7 +260,7 @@ export async function importWorkbook(adminId: string, file: Buffer, opts: { budg
     });
     const youtubeUrl = fail(() => httpUrl(v["YouTube URL"], "YouTube URL"));
     const websiteUrl = fail(() => httpUrl(v["Website URL"], "Website URL"));
-    plans.set(mail, { p: { row, email: mail, name: name ?? "", phone: phone ?? null, whatsapp: whatsapp ?? null, stateId: stateId ?? "", cityId: cityId ?? "", about: about ?? null, instagramUrl: instagramUrl ?? null, youtubeUrl: youtubeUrl ?? null, websiteUrl: websiteUrl ?? null }, serviceIds, modelIds, packages: [] });
+    plans.set(mail, { p: { row, email: mail, name: name ?? "", phone: phone ?? null, whatsapp: whatsapp ?? null, stateId: stateId ?? "", cityId: cityId ?? "", areaId: areaId ?? null, about: about ?? null, instagramUrl: instagramUrl ?? null, youtubeUrl: youtubeUrl ?? null, websiteUrl: websiteUrl ?? null }, serviceIds, modelIds, packages: [] });
   }
 
   /** Looks up the plan of a child row; rows of existing (skipped) or unknown photographers are not errors of their own. */
@@ -344,7 +350,7 @@ export async function importWorkbook(adminId: string, file: Buffer, opts: { budg
       await withUser(adminId, async (tx: Tx) => {
         const [created] = await tx.execute<{ id: string }>(sql`select public.admin_create_photographer(${p.email}, ${randomBytes(24).toString("base64url")}, ${p.name}) as id`);
         const id = created.id;
-        await tx.update(photographers).set({ isDraft: true, phone: p.phone, whatsapp: p.whatsapp, stateId: p.stateId, cityId: p.cityId, about: p.about, instagramUrl: p.instagramUrl, youtubeUrl: p.youtubeUrl, websiteUrl: p.websiteUrl }).where(eq(photographers.id, id));
+        await tx.update(photographers).set({ isDraft: true, phone: p.phone, whatsapp: p.whatsapp, stateId: p.stateId, cityId: p.cityId, areaId: p.areaId, about: p.about, instagramUrl: p.instagramUrl, youtubeUrl: p.youtubeUrl, websiteUrl: p.websiteUrl }).where(eq(photographers.id, id));
         if (modelIds.length) await tx.insert(photographerPhones).values(modelIds.map((modelId) => ({ photographerId: id, modelId })));
         if (serviceIds.length) await tx.insert(photographerServices).values(serviceIds.map((serviceId) => ({ photographerId: id, serviceId })));
         if (pkgs.length) {

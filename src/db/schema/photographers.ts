@@ -9,10 +9,12 @@ import {
   uniqueIndex,
   index,
   foreignKey,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { photographerCategoryEnum, photographerStatusEnum } from "./enums";
 import { states } from "./states";
 import { cities } from "./cities";
+import { areas } from "./areas";
 
 export const photographers = pgTable(
   "photographers",
@@ -33,6 +35,8 @@ export const photographers = pgTable(
     websiteUrl: text("website_url"),
     stateId: uuid("state_id").references(() => states.id, { onDelete: "set null" }),
     cityId: uuid("city_id").references(() => cities.id, { onDelete: "set null" }),
+    /** Locality inside the city (migration 0071); the DB checks it belongs to city_id. */
+    areaId: uuid("area_id").references((): AnyPgColumn => areas.id, { onDelete: "set null" }),
     /** Place typed by the photographer when their city is not listed (city_id stays null until an admin picks one). */
     otherCity: varchar("other_city", { length: 100 }),
     status: photographerStatusEnum("status").default("pending").notNull(),
@@ -56,5 +60,6 @@ export const photographers = pgTable(
     uniqueIndex("photographers_slug_unique").on(table.slug),
     index("photographers_state_id_idx").on(table.stateId),
     index("photographers_city_id_idx").on(table.cityId),
+    index("photographers_area_id_idx").on(table.areaId),
   ]
 );

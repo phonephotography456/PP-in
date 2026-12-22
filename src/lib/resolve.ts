@@ -57,6 +57,14 @@ export async function profileServices(tx: Tx, slug: string) {
   return rows.length ? rows.flatMap((r) => r.slug ?? []) : null;
 }
 
+/** Current slug of an enabled city whose slug was changed by a rename (city_slug_redirects, migration 0072), else null. */
+export async function renamedCitySlug(tx: Tx, stateSlug: string, oldSlug: string) {
+  const rows = await tx.execute<{ slug: string }>(sql`
+    select c.slug from city_slug_redirects r join states s on s.id = r.state_id join cities c on c.id = r.city_id
+    where s.slug = ${stateSlug} and r.old_slug = ${oldSlug} and c.is_active and s.is_active limit 1`);
+  return rows[0]?.slug ?? null;
+}
+
 /** Current slug of an approved photographer whose profile URL was renamed (photographer_slug_redirects, migration 0070), else null. */
 export async function renamedProfileSlug(tx: Tx, oldSlug: string) {
   const rows = await tx.execute<{ slug: string }>(sql`

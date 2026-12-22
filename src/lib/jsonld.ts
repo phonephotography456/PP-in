@@ -6,6 +6,12 @@ import type { getProfile, getProfileService } from "./public";
 // Structured data built only from public, visible page data. Nothing is invented: absent values are omitted
 // (no address, telephone, logo, price or rating unless it exists and is shown on the page).
 type Profile = NonNullable<Awaited<ReturnType<typeof getProfile>>>;
+
+/** The city, plus the locality when the photographer set one (the page shows both). */
+const areaServed = (p: Pick<Profile, "city" | "area">) => {
+  const places = [p.city ? { "@type": "City", name: p.city } : null, p.area ? { "@type": "Place", name: p.area } : null].filter((x) => x !== null);
+  return places.length > 1 ? places : places[0];
+};
 type ServiceData = NonNullable<Awaited<ReturnType<typeof getProfileService>>>;
 
 const strip = <T extends Record<string, unknown>>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && !v.length))) as T;
@@ -47,7 +53,7 @@ export function profileJsonLd(p: Profile, rating?: Rating) {
     url: canonicalUrl(`/phone-photographers/p/${p.slug}`),
     description: p.about,
     image: shareImage(p.banner, p.profilePhoto, p.logo),
-    areaServed: p.city ? { "@type": "City", name: p.city } : undefined,
+    areaServed: areaServed(p),
     // Only the city and state shown on the page. No street address or phone is published.
     address: p.city || p.state ? strip({ "@type": "PostalAddress", addressLocality: p.city, addressRegion: p.state, addressCountry: "IN" }) : undefined,
     sameAs: [p.instagram, p.youtube, p.website].filter((u): u is string => !!u && /^https:\/\//i.test(u)),
@@ -66,7 +72,7 @@ export function serviceJsonLd(p: Profile, data: ServiceData) {
     url,
     image: shareImage(data.packages.flatMap((k) => k.images.map((i) => i.url))[0], data.portfolio[0]?.url, p.banner, p.profilePhoto, p.logo),
     provider: strip({ "@type": "LocalBusiness", "@id": businessId(p.slug), name: p.name, url: canonicalUrl(`/phone-photographers/p/${p.slug}`) }),
-    areaServed: p.city ? { "@type": "City", name: p.city } : undefined,
+    areaServed: areaServed(p),
     offers: data.packages.map((k) => strip({
       "@type": "Offer", name: k.name === LEVEL_LABEL[k.level] ? k.name : `${LEVEL_LABEL[k.level]} – ${k.name}`, price: k.offerPrice, priceCurrency: "INR", url,
       deliveryLeadTime: k.facts.deliveryDays === null ? undefined : { "@type": "QuantitativeValue", value: k.facts.deliveryDays, unitCode: "DAY", unitText: "days" },

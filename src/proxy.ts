@@ -5,7 +5,7 @@ import { sameOrigin } from "@/lib/csrf";
 import { authFetch } from "@/lib/deadline";
 import { encodeVariant, variantOf } from "@/lib/query-variant";
 import { routeMemo } from "@/lib/route-memo";
-import { RESERVED_SLUGS, blogRouteExists, findListing, findService, landingRouteExists, profileServices, renamedProfileSlug } from "@/lib/resolve";
+import { RESERVED_SLUGS, blogRouteExists, findListing, findService, landingRouteExists, profileServices, renamedCitySlug, renamedProfileSlug } from "@/lib/resolve";
 
 /** Auth routes and the admin / photographer / reviewer areas depend on the session: no shared cache may keep them. */
 const noStore = (res: NextResponse) => {
@@ -85,6 +85,12 @@ export async function proxy(request: NextRequest) {
     if (to) return NextResponse.redirect(new URL(`/phone-photographers/p/${encodeURIComponent(to)}${request.nextUrl.search}`, request.url), 308);
   }
   if (!(await publicRouteExists(pathname))) {
+    // A renamed city (migration 0072): /phone-photographers/<state>/<old-city>[/<service>] redirects to the new slug.
+    const cityPath = pathname.match(/^\/phone-photographers\/([^/]+)\/([^/]+)(\/[^/]+)?\/?$/);
+    if (cityPath && cityPath[1] !== "p") {
+      const to = await withAnon((tx) => renamedCitySlug(tx, decodeURIComponent(cityPath[1]), decodeURIComponent(cityPath[2]))).catch(() => null);
+      if (to) return NextResponse.redirect(new URL(`/phone-photographers/${cityPath[1]}/${encodeURIComponent(to)}${cityPath[3] ?? ""}${request.nextUrl.search}`, request.url), 308);
+    }
     // A 404 must never be kept by a CDN (the page may exist a minute later): override any edge TTL a header rule matched.
     const notFound = NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });
     notFound.headers.set("Cloudflare-CDN-Cache-Control", "no-store");

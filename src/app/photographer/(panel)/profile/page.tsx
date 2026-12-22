@@ -12,7 +12,7 @@ import { removeProfileImage, saveProfile } from "../actions";
 export const metadata = { title: "My Profile" };
 
 export default async function ProfilePage() {
-  const { p, states, cities, models, selected } = await getProfileData();
+  const { p, areaName, states, cities, models, selected } = await getProfileData();
   // Active models, plus inactive ones the photographer already has (shown locked so history stays visible).
   const visible = models.filter((m) => (m.status === "active" && m.brandStatus === "active") || selected.has(m.id));
   const brands = [...new Map(visible.map((m) => [m.brandId, m.brand])).entries()];
@@ -48,7 +48,7 @@ export default async function ProfilePage() {
           <Field label="Phone"><input name="phone" {...PHONE_INPUT} className="input" defaultValue={p.phone ?? ""} /></Field>
           <Field label="WhatsApp"><input name="whatsapp" {...PHONE_INPUT} className="input" defaultValue={p.whatsapp ?? ""} /></Field>
           {/* Pickers only while no location is saved; once saved, read-only (only an admin can change it). */}
-          <PhotographerLocation states={states} cities={cities} stateId={p.stateId} cityId={p.cityId} otherCity={p.otherCity} />
+          <PhotographerLocation states={states} cities={cities} stateId={p.stateId} cityId={p.cityId} otherCity={p.otherCity} areaId={p.areaId} areaName={areaName} />
           <Field label="About" className="sm:col-span-2"><textarea name="about" maxLength={4000} className="input min-h-28" defaultValue={p.about ?? ""} /></Field>
         </section>
 

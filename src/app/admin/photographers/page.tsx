@@ -207,11 +207,11 @@ async function Detail({ id, tab, period }: { id: string; tab: DetailTab; period:
       <AdminForm action={updatePhotographer} submit="Save details" className="grid gap-4 sm:grid-cols-2">
         <input type="hidden" name="id" value={p.id} />
         <Field label="Business name"><input name="name" required maxLength={150} defaultValue={p.businessName} className="input" /></Field>
-        <Field label="Public page URL (changing it breaks old links)"><input name="slug" required maxLength={150} defaultValue={p.slug} className="input" /></Field>
+        <Field label="Public page URL (the old link redirects to the new one)"><input name="slug" required maxLength={150} defaultValue={p.slug} className="input" /></Field>
         <Field label="Email"><input name="email" type="email" maxLength={255} defaultValue={p.email ?? ""} className="input" /></Field>
         <Field label="Phone"><input name="phone" {...PHONE_INPUT} defaultValue={p.phone ?? ""} className="input" /></Field>
         <Field label="WhatsApp"><input name="whatsapp" {...PHONE_INPUT} defaultValue={p.whatsapp ?? ""} className="input" /></Field>
-        <StateCity states={d.states} cities={d.cities} stateId={p.stateId} cityId={p.cityId} otherCity={p.otherCity} />
+        <StateCity states={d.states} cities={d.cities} stateId={p.stateId} cityId={p.cityId} otherCity={p.otherCity} areaId={p.areaId} areaName={d.areaName} />
         <Field label="Instagram"><input name="instagramUrl" type="url" maxLength={500} defaultValue={p.instagramUrl ?? ""} className="input" placeholder="https://instagram.com/…" /></Field>
         <Field label="YouTube"><input name="youtubeUrl" type="url" maxLength={500} defaultValue={p.youtubeUrl ?? ""} className="input" placeholder="https://youtube.com/…" /></Field>
         <Field label="Website"><input name="websiteUrl" type="url" maxLength={500} defaultValue={p.websiteUrl ?? ""} className="input" placeholder="https://…" /></Field>

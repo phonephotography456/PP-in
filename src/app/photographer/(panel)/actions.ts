@@ -19,6 +19,7 @@ import { Invalidation } from "@/lib/cache-tags";
 import { flush, footprintOf } from "@/lib/invalidate";
 import { copyKey, deleteKey, keyFromUrl, objectKey, publicUrl, purgeUrls, r2Configured } from "@/lib/r2";
 import { createClient } from "@/lib/supabase/server";
+import { checkArea } from "@/lib/areas";
 import { OTHER_CITY, email as emailOf, passwordOk, phone10, str } from "@/lib/validate";
 
 /** `field` = name of the input the error belongs to; the form shows it under that box. */
@@ -147,6 +148,15 @@ async function checkLocation(tx: PanelTx, cur: { stateId: string | null; cityId:
   return { stateId, cityId, otherCity: null };
 }
 
+/**
+ * Optional area of the photographer's city (the saved one, or the one chosen in this form). Allowed after the location is
+ * locked: only state and city are. Wrong choice => an error under the area box.
+ */
+const areaFor = (tx: PanelTx, cur: { cityId: string | null; areaId: string | null }, fd: FormData) => {
+  const chosen = isUuid(fd.get("cityId")) ? (fd.get("cityId") as string) : null;
+  return checkArea(tx, cur.cityId ?? chosen, fd.get("areaId"), cur.areaId).catch((e: Error) => reject(e.message, "areaId"));
+};
+
 /** Saves the selected smartphone models. Only ACTIVE ones are added/removed; deactivated links stay as history. Returns the new count. */
 async function syncModels(tx: PanelTx, me: { id: string }, fd: FormData) {
   const wanted = [...new Set(fd.getAll("modelId").filter(isUuid))] as string[];
@@ -173,13 +183,14 @@ export async function saveProfile(_: Result, fd: FormData) {
   return run(async (tx, me) => {
     const [cur] = await tx.select().from(photographers).where(eq(photographers.id, me.id));
     if (!cur) reject("Profile not found.");
-    const { values: { models, location, ...next }, error } = await collect({
+    const { values: { models, location, areaId, ...next }, error } = await collect({
       businessName: () => str(fd.get("businessName"), 150) || reject("Name is required.", "businessName"),
       phone: () => phone(fd, "phone", "Phone"),
       whatsapp: () => phone(fd, "whatsapp", "WhatsApp"),
       email: () => emailOf(fd.get("email")) || null,
       about: () => str(fd.get("about"), 4000) || null,
       location: () => lockedOr(cur, () => checkLocation(tx, cur, fd)),
+      areaId: () => areaFor(tx, cur, fd),
       models: () => syncModels(tx, me, fd),
       instagramUrl: () => instagramUrl(fd),
       youtubeUrl: () => socialUrl(fd, "youtubeUrl", "YouTube"),
@@ -192,7 +203,7 @@ export async function saveProfile(_: Result, fd: FormData) {
     ]);
     const done = completion({ ...cur, ...next, ...location }, { models: ph.n, services: svc.n, packages: pk.n });
     // status / user_id are not touched here; guard_photographer_privileged_columns also blocks them in the DB.
-    await tx.update(photographers).set({ ...next, ...location, isProfileComplete: done.core }).where(eq(photographers.id, me.id));
+    await tx.update(photographers).set({ ...next, ...location, ...(areaId !== undefined && { areaId }), isProfileComplete: done.core }).where(eq(photographers.id, me.id));
     return error ? failed(error) : "Profile saved.";
   });
 }
@@ -207,13 +218,14 @@ const nextStep = async (r: Result, step: number) => (r?.ok ? redirect(`${await s
 export async function saveSetupBasics(_: Result, fd: FormData) {
   const r = await run(async (tx, me) => {
     const [cur] = await tx.select().from(photographers).where(eq(photographers.id, me.id));
-    const { values: { location, ...rest }, error } = await collect({
+    const { values: { location, areaId, ...rest }, error } = await collect({
       businessName: () => str(fd.get("businessName"), 150) || reject("Name is required.", "businessName"),
       phone: () => phone(fd, "phone", "Phone", true),
       whatsapp: () => phone(fd, "whatsapp", "WhatsApp", true),
       location: () => lockedOr(cur, () => checkLocation(tx, cur, fd, true)),
+      areaId: () => areaFor(tx, cur, fd),
     });
-    const next = { ...rest, ...location };
+    const next = { ...rest, ...location, ...(areaId !== undefined && { areaId }) };
     if (Object.keys(next).length) await tx.update(photographers).set(next).where(eq(photographers.id, me.id));
     return error ? failed(error) : "Saved.";
   });

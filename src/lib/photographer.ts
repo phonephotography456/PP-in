@@ -2,7 +2,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { and, asc, count, eq, inArray, ne, sql } from "drizzle-orm";
 import {
-  cities, packageImages, packages, photographerCategoryLimits, photographerPhones, photographers, photographerServices,
+  areas, cities, packageImages, packages, photographerCategoryLimits, photographerPhones, photographers, photographerServices,
   portfolioImages, portfolioSegments, services, smartphoneBrands, smartphoneModels, states,
 } from "@/db/schema";
 import { withUser } from "@/db/with-user";
@@ -153,7 +153,8 @@ export const getProfileData = (only: { locations?: boolean; models?: boolean } =
         .orderBy(asc(smartphoneBrands.sortOrder), asc(smartphoneBrands.name), asc(smartphoneModels.sortOrder), asc(smartphoneModels.name)) : [],
       tx.select({ modelId: photographerPhones.modelId }).from(photographerPhones).where(eq(photographerPhones.photographerId, me.id)), // always: decides which setup step is open
     ]);
-    return { p, states: stateRows, cities: cityRows, models, selected: new Set(mine.map((m) => m.modelId)) };
+    const [area] = p?.areaId ? await tx.select({ name: areas.name }).from(areas).where(eq(areas.id, p.areaId)) : [];
+    return { p, areaName: area?.name ?? null, states: stateRows, cities: cityRows, models, selected: new Set(mine.map((m) => m.modelId)) };
   });
 
 export const getServicesData = () =>

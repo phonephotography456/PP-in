@@ -49,7 +49,7 @@ export function PhotographerCard({ p, service, viewServices = false, priority = 
         )}
         {/* mt-auto pins location + action to the card bottom so cards in a row line up */}
         <div className="mt-auto">
-          <Location city={p.city} state={p.state} />
+          <Location area={p.area} city={p.city} state={p.state} />
           {viewServices
             ? <Link href={href} className="btn-primary relative mt-4 w-full">View services</Link>
             : <Contact tel={telHref(p.phone)} wa={whatsappHref(p.whatsapp, `Hi ${p.name}, I found you on PhonePhotography.in.`)} lead={{ slug: p.slug }} />}

@@ -41,7 +41,7 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
           {p.phoneModel && <li className="badge">{p.phoneModel}</li>}
         </ul>
         <div className="mt-3"><Price base={pkg.basePrice} offer={pkg.offerPrice} /></div>
-        <Location city={p.city} state={p.state} />
+        <Location area={p.area} city={p.city} state={p.state} />
         <PackageFacts facts={pkg.facts} />
         <PackageExtras extras={pkg.extras} />
         <div className="relative z-10 mt-auto grid grid-cols-2 gap-3 pt-4">
@@ -53,12 +53,12 @@ export function PackageCard({ pkg }: { pkg: PackageCardData }) {
   );
 }
 
-export function Location({ city, state }: { city: string | null; state: string | null }) {
-  if (!city && !state) return null;
+export function Location({ area = null, city, state }: { area?: string | null; city: string | null; state: string | null }) {
+  if (!area && !city && !state) return null;
   return (
     <p className="mt-3 flex items-center gap-1.5 text-sm text-muted">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z" /><circle cx="12" cy="10" r="2.5" /></svg>
-      {[city, state].filter(Boolean).join(", ")}
+      {[area, city, state].filter(Boolean).join(", ")}
     </p>
   );
 }

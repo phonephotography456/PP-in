@@ -3,9 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, ne, sql } from "drizzle-orm";
 import {
-  blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packages, photographerPhones, photographers,
+  areas, blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packages, photographerPhones, photographers,
   photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages, services, siteSettings, smartphoneBrands, teamMembers, smartphoneModels, states, photographerCategoryLimits, rankingRules, sponsoredPlacements,
 } from "@/db/schema";
 import { approvePhotographer, asAdmin, dbMessage, requireAdmin, slugify } from "@/lib/admin";
@@ -22,6 +22,7 @@ import { Invalidation } from "@/lib/cache-tags";
 import { flush, footprintOf } from "@/lib/invalidate";
 import { CONTENT_KEY, EDITABLE_PAGES, PAGE_KEY, hasContent, parseEdits } from "@/lib/page-seo";
 import { findListing } from "@/lib/resolve";
+import { checkArea } from "@/lib/areas";
 import { ACTING_COOKIE, ACTING_COOKIE_OPTIONS } from "@/lib/photographer";
 import { OTHER_CITY, email, passwordOk, phone10, str } from "@/lib/validate";
 
@@ -222,6 +223,8 @@ export async function updatePhotographer(_: Result, fd: FormData) {
       if (!c || c.stateId !== stateId) reject("That city is not in the chosen state.");
     }
     const photographerId = id(fd);
+    const [curArea] = await tx.select({ areaId: photographers.areaId }).from(photographers).where(eq(photographers.id, photographerId));
+    const areaId = await checkArea(tx, cityId, fd.get("areaId"), curArea?.areaId ?? null).catch((e: Error) => reject(e.message));
     const slug = slugify(str(fd.get("slug"), 150)) || reject("The public page URL cannot be empty.");
     must(await tx.update(photographers).set({
       businessName: name(fd, 150),
@@ -233,7 +236,7 @@ export async function updatePhotographer(_: Result, fd: FormData) {
       instagramUrl: httpUrl(fd.get("instagramUrl")),
       youtubeUrl: httpUrl(fd.get("youtubeUrl")),
       websiteUrl: httpUrl(fd.get("websiteUrl")),
-      stateId, cityId, otherCity,
+      stateId, cityId, areaId, otherCity,
     }).where(eq(photographers.id, photographerId)).returning({ id: photographers.id }));
     // Smartphones: the ticked set replaces the saved one (admins are not held to the photographer's limit of 2).
     const wanted = [...new Set(fd.getAll("modelId").filter(isUuid))] as string[];
@@ -423,16 +426,25 @@ export async function saveState(_: Result, fd: FormData) {
   });
 }
 
+/**
+ * Edits a city (cities come from the seeded list, none are added by hand). A new name gives the city a new URL slug; a
+ * database trigger (0072) records the old slug, so the old URL redirects, and moves the city page's Page Details text.
+ */
 export async function saveCity(_: Result, fd: FormData) {
   return runAndPurge(async (tx, stale) => {
     const n = name(fd, 100);
     const base = { name: n, sortOrder: sortOrder(fd), ...heroFields(fd), description: str(fd.get("description"), 1000) || null };
-    if (isUuid(fd.get("id"))) {
-      const [old] = await tx.select({ url: cities.bannerImageUrl }).from(cities).where(eq(cities.id, id(fd)));
-      must(await tx.update(cities).set(base).where(eq(cities.id, id(fd))).returning({ id: cities.id }));
-      stale.push(...(await unused(tx, [old?.url])));
-    } else await tx.insert(cities).values({ ...base, stateId: uuidField(fd, "stateId"), slug: slugify(n) || reject("Name must contain letters or numbers.") });
-    return "City saved.";
+    const [old] = await tx.select({ url: cities.bannerImageUrl, slug: cities.slug, stateId: cities.stateId, name: cities.name }).from(cities).where(eq(cities.id, id(fd)));
+    if (!old) reject("City not found.");
+    let slug = old.slug;
+    if (n !== old.name) {
+      slug = slugify(n) || reject("Name must contain letters or numbers.");
+      const [taken] = await tx.select({ id: cities.id }).from(cities).where(and(eq(cities.stateId, old.stateId), eq(cities.slug, slug), ne(cities.id, id(fd))));
+      if (taken) reject(`Another city in this state already uses the URL "${slug}". Rename or merge it first.`);
+    }
+    must(await tx.update(cities).set({ ...base, slug }).where(eq(cities.id, id(fd))).returning({ id: cities.id }));
+    stale.push(...(await unused(tx, [old.url])));
+    return slug === old.slug ? "City saved." : `City saved. Its URL is now /${slug}; the old URL redirects.`;
   });
 }
 
@@ -442,6 +454,69 @@ export async function setLocationActive(_: Result, fd: FormData) {
     const kind = fd.get("kind") === "state" ? states : cities;
     must(await tx.update(kind).set({ isActive }).where(eq(kind.id, id(fd))).returning({ id: kind.id }));
     return isActive ? "Activated." : "Deactivated.";
+  });
+}
+
+/**
+ * Admin > Locations tick list of one state: the ticked cities become enabled (with all their areas), the others disabled.
+ * A city that photographers use stays enabled here: deactivate it with its own button, which is a deliberate step.
+ * Enabling any city enables its state.
+ */
+export async function setStateCities(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    const stateId = isUuid(fd.get("stateId")) ? (fd.get("stateId") as string) : reject("Invalid state.");
+    const ticked = new Set(fd.getAll("cityId").filter(isUuid) as string[]);
+    const rows = await tx.select({ id: cities.id, isActive: cities.isActive, uses: sql<number>`(select count(*) from ${photographers} p where p.city_id = ${cities.id})::int` }).from(cities).where(eq(cities.stateId, stateId));
+    const want = (c: (typeof rows)[number]) => ticked.has(c.id) || (c.isActive && c.uses > 0);
+    const on = rows.filter((c) => want(c) && !c.isActive).map((c) => c.id);
+    const off = rows.filter((c) => !want(c) && c.isActive).map((c) => c.id);
+    if (on.length) await tx.update(cities).set({ isActive: true }).where(inArray(cities.id, on));
+    if (off.length) await tx.update(cities).set({ isActive: false }).where(inArray(cities.id, off));
+    if (rows.some(want)) await tx.update(states).set({ isActive: true }).where(eq(states.id, stateId));
+    return `Saved: ${on.length} enabled, ${off.length} disabled.`;
+  });
+}
+
+// ---------- Areas (localities of a city) ----------
+// No page of their own, so a rename or a delete needs no redirect: cards and profiles read the current name.
+const areaFields = (fd: FormData) => {
+  const n = name(fd, 120);
+  const pin = str(fd.get("pincode"), 6);
+  if (pin && !/^\d{6}$/.test(pin)) reject("Pincode must be 6 digits.");
+  return { name: n, slug: (slugify(n) || reject("Name must contain letters or numbers.")).slice(0, 120), pincode: pin || null };
+};
+
+export async function saveArea(_: Result, fd: FormData) {
+  return run(async (tx, inv) => {
+    const f = areaFields(fd);
+    const [cur] = await tx.select({ cityId: areas.cityId }).from(areas).where(eq(areas.id, id(fd)));
+    if (!cur) reject("Area not found.");
+    const [taken] = await tx.select({ id: areas.id }).from(areas).where(and(eq(areas.cityId, cur.cityId), eq(areas.slug, f.slug), ne(areas.id, id(fd))));
+    if (taken) reject("This city already has an area with that name.");
+    must(await tx.update(areas).set(f).where(eq(areas.id, id(fd))).returning({ id: areas.id }));
+    inv.all(); // cards and profiles show the area name
+    return "Area saved.";
+  });
+}
+
+export async function addArea(_: Result, fd: FormData) {
+  return run(async (tx, inv) => {
+    const f = areaFields(fd);
+    const cityId = uuidField(fd, "cityId");
+    const [taken] = await tx.select({ id: areas.id }).from(areas).where(and(eq(areas.cityId, cityId), eq(areas.slug, f.slug)));
+    if (taken) reject("This city already has an area with that name.");
+    await tx.insert(areas).values({ ...f, cityId });
+    inv.none();
+    return "Area added.";
+  });
+}
+
+/** Photographers who chose the area keep their city; their area is cleared (FK set null). */
+export async function deleteArea(_: Result, fd: FormData) {
+  return run(async (tx, inv) => {
+    must(await tx.delete(areas).where(eq(areas.id, id(fd))).returning({ id: areas.id }));
+    inv.all();
+    return "Area deleted.";
   });
 }
 

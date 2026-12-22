@@ -21,7 +21,7 @@ export function ProfileHeader({ p, subtitle, intro }: { p: Profile; subtitle?: R
   const avatar = p.profilePhoto ?? p.logo;
   const { tel, wa } = profileContactLinks(p);
   const brands = [...new Set(p.models.map((m) => m.brand))].map((b) => ({ brand: b, models: p.models.filter((m) => m.brand === b).map((m) => m.model) }));
-  const place = [p.city, p.state].filter(Boolean).join(", ");
+  const place = [p.area, p.city, p.state].filter(Boolean).join(", ");
 
   return (
     <>

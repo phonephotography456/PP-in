@@ -3,7 +3,7 @@ import { DEFAULT_COPYRIGHT, parseSocial } from "@/lib/footer";
 import { and, asc, count, desc, eq, gte, ilike, inArray, like, lt, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
-  blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones,
+  areas, blogPosts, cities, homepageBanners, landingPages, homepageFeaturedItems, homepageSections, packageImages, packages, photographerPhones,
   photographers, photographerServices, portfolioImages, portfolioSegments, serviceReviews, contactMessages,
   services, siteSettings, teamMembers, smartphoneBrands, smartphoneModels, states, photographerCategoryLimits, contactLeads, photographerImpressions,
 } from "@/db/schema";
@@ -135,6 +135,7 @@ export const getPhotographerDetail = (id: string) =>
   asAdmin(async (tx) => {
     const [p] = await tx.select().from(photographers).where(eq(photographers.id, id)).limit(1);
     if (!p) return null;
+    const [area] = p.areaId ? await tx.select({ name: areas.name }).from(areas).where(eq(areas.id, p.areaId)) : [];
     const [svc, phones, pkgs, pkgImgs, segs, images, stateRows, cityRows, allModels] = await Promise.all([
       tx.select({ name: services.name }).from(photographerServices).innerJoin(services, eq(services.id, photographerServices.serviceId)).where(eq(photographerServices.photographerId, id)),
       tx.select({ modelId: smartphoneModels.id, model: smartphoneModels.name, brand: smartphoneBrands.name }).from(photographerPhones)
@@ -174,7 +175,7 @@ export const getPhotographerDetail = (id: string) =>
       portfolio.set(r.segmentId, seg);
     }
     return {
-      p, services: svc.map((s) => s.name), phones: phones.map((x) => `${x.brand} ${x.model}`),
+      p, areaName: area?.name ?? null, services: svc.map((s) => s.name), phones: phones.map((x) => `${x.brand} ${x.model}`),
       packages: pkgs.map((k) => ({ ...k, images: pkgImgs.filter((i) => i.packageId === k.id) })),
       portfolio: [...portfolio.values()], images, states: stateRows, cities: cityRows,
       models: allModels, selectedModelIds: new Set(phones.map((x) => x.modelId)),
@@ -280,12 +281,30 @@ export const getLocations = () =>
         id: cities.id, stateId: cities.stateId, name: cities.name, isActive: cities.isActive, sortOrder: cities.sortOrder,
         bannerImageUrl: cities.bannerImageUrl, heading: cities.heading, description: cities.description,
         uses: sql<number>`coalesce(${cityUses.n}, 0)::int`,
+        areaCount: sql<number>`(select count(*) from ${areas} a where a.city_id = ${cities.id})::int`,
       }).from(cities).leftJoin(cityUses, eq(cityUses.key, cities.id)).orderBy(asc(cities.sortOrder), asc(cities.name)),
       tx.select({ id: photographers.stateId, n: count() }).from(photographers).groupBy(photographers.stateId),
     ]);
     const usesOf = new Map(stateUses.map((u) => [u.id, u.n]));
     const citiesOf = Map.groupBy(ct, (c) => c.stateId);
     return st.map((s) => ({ ...s, uses: usesOf.get(s.id) ?? 0, cities: citiesOf.get(s.id) ?? [] }));
+  });
+
+// ---------- Areas of one city (Admin > Locations > Areas) ----------
+export const AREA_PAGE = 100;
+export const getCityAreas = (cityId: string, q?: string) =>
+  asAdmin(async (tx) => {
+    const [city] = await tx.select({ id: cities.id, name: cities.name, stateName: states.name, isActive: cities.isActive }).from(cities).innerJoin(states, eq(states.id, cities.stateId)).where(eq(cities.id, cityId));
+    if (!city) return null;
+    const term = q?.trim().slice(0, 80);
+    const like = term ? `%${term.replace(/[\\%_]/g, "\\$&")}%` : null;
+    const where = and(eq(areas.cityId, cityId), like ? or(ilike(areas.name, like), ilike(areas.pincode, like)) : undefined);
+    const [rows, [total]] = await Promise.all([
+      tx.select({ id: areas.id, name: areas.name, pincode: areas.pincode, uses: sql<number>`(select count(*) from ${photographers} p where p.area_id = ${areas.id})::int` })
+        .from(areas).where(where).orderBy(asc(areas.name)).limit(AREA_PAGE),
+      tx.select({ n: count() }).from(areas).where(where),
+    ]);
+    return { city, rows, total: total.n };
   });
 
 // ---------- Packages ----------

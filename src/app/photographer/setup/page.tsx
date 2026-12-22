@@ -64,7 +64,7 @@ export default async function SetupPage({ searchParams }: PageProps<"/photograph
     getProfileData({ locations: !n || n === 1, models: !n || n === 3 }),
     !n || n === 5 ? getServicesData() : null,
   ]);
-  let [{ p, states, cities, models, selected }, services] = await load(asked);
+  let [{ p, areaName, states, cities, models, selected }, services] = await load(asked);
   if (p.onboardingCompleted) redirect((await actingTarget()) ? `/admin/photographers?view=${p.id}` : "/photographer/dashboard");
 
   const s1 = !!(p.businessName && p.phone && p.whatsapp && p.stateId && (p.cityId || p.otherCity));
@@ -74,14 +74,14 @@ export default async function SetupPage({ searchParams }: PageProps<"/photograph
   const firstOpen = !s1 ? 1 : !s2 ? 2 : !s3 ? 3 : !s4 ? 4 : 5;
   // Steps can be revisited, never skipped past an unfinished required one.
   const step = Math.min(Math.max(asked || firstOpen, 1), firstOpen);
-  if (asked && asked !== step) [{ p, states, cities, models, selected }, services] = await load(0); // step was clamped: fetch what it needs
+  if (asked && asked !== step) [{ p, areaName, states, cities, models, selected }, services] = await load(0); // step was clamped: fetch what it needs
   const level = typeof sp.level === "string" ? sp.level : "";
 
   return (
     <>
       <p className="mb-3 text-center text-sm font-semibold text-muted">Step {step} of 5 · Set up your photographer profile</p>
       <Stepper step={step} done={[s1, s2, s3, s4, false]} />
-      {step === 1 && <StepBasics p={p} states={states} cities={cities} />}
+      {step === 1 && <StepBasics p={p} areaName={areaName} states={states} cities={cities} />}
       {step === 2 && <StepPhotos p={p} />}
       {step === 3 && <StepAbout p={p} models={models} selected={selected} />}
       {step === 4 && <StepSocial p={p} />}
@@ -90,7 +90,7 @@ export default async function SetupPage({ searchParams }: PageProps<"/photograph
   );
 }
 
-function StepBasics({ p, states, cities }: Pick<Profile, "p" | "states" | "cities">) {
+function StepBasics({ p, areaName, states, cities }: Pick<Profile, "p" | "areaName" | "states" | "cities">) {
   return (
     <Card title="Your basic details" sub="How customers find and contact you.">
       <PanelForm action={saveSetupBasics} submit="Save and continue" submitClass={SUBMIT} className="grid gap-4 sm:grid-cols-2">
@@ -100,7 +100,7 @@ function StepBasics({ p, states, cities }: Pick<Profile, "p" | "states" | "citie
         </Field>
         <Field label="Phone"><input name="phone" {...PHONE_INPUT} required className="input" defaultValue={p.phone ?? ""} /></Field>
         <Field label="WhatsApp"><input name="whatsapp" {...PHONE_INPUT} required className="input" defaultValue={p.whatsapp ?? ""} /></Field>
-        <PhotographerLocation states={states} cities={cities} stateId={p.stateId} cityId={p.cityId} otherCity={p.otherCity} required />
+        <PhotographerLocation states={states} cities={cities} stateId={p.stateId} cityId={p.cityId} otherCity={p.otherCity} areaId={p.areaId} areaName={areaName} required />
       </PanelForm>
     </Card>
   );

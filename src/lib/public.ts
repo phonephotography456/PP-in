@@ -168,6 +168,8 @@ export type PackageCardData = {
 export type PhotographerLite = {
   slug: string; name: string; logo: string | null; city: string | null; state: string | null;
   phone: string | null; whatsapp: string | null; phoneModel: string | null; category: Category;
+  /** Locality inside the city (areas), shown before the city on cards; null when not set. */
+  area: string | null;
 };
 
 const phoneMatch = (phone: string): SQL => {
@@ -225,6 +227,7 @@ const packageFrom = <T extends Tx>(tx: T) => {
         serviceSlug: services.slug, serviceName: services.name,
         pSlug: photographers.slug, pName: photographers.businessName, pLogo: sql<string | null>`coalesce(${photographers.logoUrl}, ${photographers.profilePhotoUrl})`,
         phone: photographers.phone, whatsapp: photographers.whatsapp, city: cities.name, state: states.name, category: effectiveCategory,
+        area: sql<string | null>`(select a.name from areas a where a.id = ${photographers.areaId})`,
         phoneModel: sql<string | null>`${firstPhone.model}`,
         ratingAvg: sql<string | null>`${rating.avg}`, ratingCount: sql<number>`${rating.n}::int`,
       })
@@ -244,7 +247,7 @@ const toCard = (r: PkgRow): PackageCardData => ({
   id: r.id, level: r.level, name: r.name, basePrice: num(r.base), offerPrice: num(r.offer), shortDescription: r.short, extras: toExtras(r), facts: toFacts(r), image: r.image,
   serviceSlug: r.serviceSlug, serviceName: r.serviceName,
   rating: r.ratingCount > 0 && r.ratingAvg !== null ? { average: Number(r.ratingAvg), count: r.ratingCount } : null,
-  photographer: { slug: r.pSlug, name: r.pName, logo: r.pLogo, city: r.city, state: r.state, phone: r.phone, whatsapp: r.whatsapp, phoneModel: r.phoneModel, category: r.category },
+  photographer: { slug: r.pSlug, name: r.pName, logo: r.pLogo, city: r.city, state: r.state, area: r.area, phone: r.phone, whatsapp: r.whatsapp, phoneModel: r.phoneModel, category: r.category },
 });
 
 const searchQuery = (f: Filters, limit: number, page: number) => async (tx: Tx) => {
@@ -340,6 +343,7 @@ const photographerCols = {
   id: photographers.id, slug: photographers.slug, name: photographers.businessName,
   logo: sql<string | null>`coalesce(${photographers.logoUrl}, ${photographers.profilePhotoUrl})`,
   cover: photographers.bannerUrl, phone: photographers.phone, whatsapp: photographers.whatsapp, city: cities.name, state: states.name, category: effectiveCategory,
+  area: sql<string | null>`(select a.name from areas a where a.id = ${photographers.areaId})`,
   phoneModel: sql<string | null>`(select m.name from ${photographerPhones} pp join ${smartphoneModels} m on m.id = pp.model_id where pp.photographer_id = ${photographers.id} and m.status = 'active' order by pp.created_at limit 1)`,
 };
 
@@ -718,6 +722,7 @@ export async function getProfile(slug: string) {
         phone: photographers.phone, whatsapp: photographers.whatsapp, instagram: photographers.instagramUrl,
         youtube: photographers.youtubeUrl, website: photographers.websiteUrl, city: cities.name, state: states.name, stateSlug: states.slug, citySlug: cities.slug,
         category: effectiveCategory,
+        area: sql<string | null>`(select a.name from areas a where a.id = ${photographers.areaId})`,
       })
       .from(photographers)
       .leftJoin(cities, and(eq(cities.id, photographers.cityId), eq(cities.isActive, true)))

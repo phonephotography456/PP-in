@@ -1,8 +1,9 @@
+import Link from "next/link";
 import { Act, AdminForm, Disclose, PageHeroFields } from "@/components/AdminForm";
 import { Field, PageTitle } from "@/components/PanelUI";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getLocations } from "@/lib/admin-data";
-import { deleteLocation, saveCity, saveState, setLocationActive } from "../actions";
+import { deleteLocation, saveCity, saveState, setLocationActive, setStateCities } from "../actions";
 
 export const metadata = { title: "Locations" };
 
@@ -30,11 +31,32 @@ function Row({ kind, id, active, uses, children }: { kind: "state" | "city"; id:
   );
 }
 
+/** Tick list of a state's cities: ticked = enabled (with all their areas), unticked = disabled. */
+function CityTicks({ state }: { state: Awaited<ReturnType<typeof getLocations>>[number] }) {
+  return (
+    <AdminForm action={setStateCities} submit="Save enabled cities" className="grid gap-3">
+      <input type="hidden" name="stateId" value={state.id} />
+      <ul className="grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-2">
+        {state.cities.map((c) => (
+          <li key={c.id}>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" name="cityId" value={c.id} defaultChecked={c.isActive} disabled={c.isActive && c.uses > 0} />
+              <span>{c.name}</span>
+              <span className="text-xs text-muted">{c.areaCount ? `${c.areaCount} areas` : "no areas"}{c.uses > 0 ? ` · ${c.uses} photographer${c.uses === 1 ? "" : "s"}` : ""}</span>
+            </label>
+            {c.isActive && c.uses > 0 && <input type="hidden" name="cityId" value={c.id} />}
+          </li>
+        ))}
+      </ul>
+    </AdminForm>
+  );
+}
+
 export default async function Locations() {
   const states = await getLocations();
   return (
     <>
-      <PageTitle title="Locations" sub="Cities belong to a state. Locations used by photographers can be deactivated but not deleted." />
+      <PageTitle title="Locations" sub="Tick the cities you want live. A city's areas (localities) become available to photographers as soon as the city is ticked. Cities used by photographers cannot be unticked here." />
       <Disclose label="Add state" className="mb-6">
         <NameForm action={saveState} hidden={{}} submit="Add state" />
       </Disclose>
@@ -48,20 +70,22 @@ export default async function Locations() {
                 <NameForm action={saveState} hidden={{ id: s.id }} row={s} submit="Save" />
               </Row>
             </div>
-            <ul className="mt-4 divide-y divide-line text-sm">
+            <p className="mt-2 text-sm text-muted">{s.cities.filter((c) => c.isActive).length} of {s.cities.length} cities enabled</p>
+            {s.cities.length > 0 && <Disclose label="Choose enabled cities" className="mt-3"><CityTicks state={s} /></Disclose>}
+            <details className="mt-3" open={s.cities.length <= 6}>
+            <summary className="cursor-pointer text-sm font-semibold">Rename cities and edit areas</summary>
+            <ul className="mt-2 divide-y divide-line text-sm">
               {s.cities.length === 0 && <li className="py-2.5 text-muted">No cities.</li>}
               {s.cities.map((c) => (
                 <li key={c.id} className="flex flex-wrap items-start justify-between gap-2 py-2.5">
-                  <span className="flex items-center gap-2">{c.name}{!c.isActive && <StatusBadge status="Inactive" />}</span>
+                  <span className="flex flex-wrap items-center gap-2">{c.name}{!c.isActive && <StatusBadge status="Inactive" />}{c.areaCount > 0 && <Link href={`/admin/locations/areas?city=${c.id}`} className="text-xs font-semibold underline">{c.areaCount} areas</Link>}</span>
                   <Row kind="city" id={c.id} active={c.isActive} uses={c.uses}>
                     <NameForm action={saveCity} hidden={{ id: c.id }} row={c} submit="Save" />
                   </Row>
                 </li>
               ))}
             </ul>
-            <Disclose label="Add city" className="mt-4">
-              <NameForm action={saveCity} hidden={{ stateId: s.id }} submit="Add city" />
-            </Disclose>
+            </details>
           </section>
         ))}
       </div>
