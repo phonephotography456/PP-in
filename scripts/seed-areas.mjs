@@ -15,7 +15,7 @@ const onlyState = process.argv.includes("--state") ? process.argv[process.argv.i
 if (!file) { console.error("Usage: node scripts/seed-areas.mjs <pincode.csv> [--state <slug>] [--apply]"); process.exit(1); }
 
 const slugify = (s) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 100);
-const title = (s) => s.toLowerCase().replace(/(^|[\s(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\bAnd\b/g, "and").replace(/\bOf\b/g, "of");
+const title = (s) => s.toLowerCase().replace(/(^|[\s(-])([a-z])/g, (_, a, b) => a + b.toUpperCase()).replace(/\bAnd\b/g, "and").replace(/\bOf\b/g, "of").replace(/^The /, "");
 // India Post district -> the city people use, first one that already exists wins (Bangalore is "bangalore" on the live
 // site, "bengaluru" elsewhere). A district with no match becomes its own inactive city, which the dry run lists for review.
 const CITY_ALIAS = {

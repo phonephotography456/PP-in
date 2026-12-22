@@ -20,7 +20,7 @@ import { createClient } from "@/lib/supabase/server";
 import { SOCIAL_MAX } from "@/lib/footer";
 import { Invalidation } from "@/lib/cache-tags";
 import { flush, footprintOf } from "@/lib/invalidate";
-import { CONTENT_KEY, EDITABLE_PAGES, PAGE_KEY, hasContent, parseEdits } from "@/lib/page-seo";
+import { CONTENT_KEY, EDITABLE_PAGES, FAQ_A_MAX, FAQ_KEY, FAQ_MAX, FAQ_Q_MAX, PAGE_KEY, hasContent, parseEdits, type PageFaq } from "@/lib/page-seo";
 import { findListing } from "@/lib/resolve";
 import { checkArea } from "@/lib/areas";
 import { ACTING_COOKIE, ACTING_COOKIE_OPTIONS } from "@/lib/photographer";
@@ -744,6 +744,31 @@ export async function savePageContent(_: Result, fd: FormData) {
     }
     if (old) stale.push(...(await unused(tx, docImages(sanitizeDoc(old.value)))));
     return "Content saved.";
+  });
+}
+
+/** FAQs of a service, state or city page (shown with FAQPage markup). No pairs = nothing shown. */
+export async function savePageFaqs(_: Result, fd: FormData) {
+  return run(async (tx) => {
+    const path = str(fd.get("path"), 200);
+    if (!hasContent(path)) reject("Unknown page.");
+    await knownPage(tx, path);
+    const qs = fd.getAll("q"), as = fd.getAll("a");
+    if (qs.length > FAQ_MAX || as.length !== qs.length) reject(`At most ${FAQ_MAX} FAQs.`);
+    const faqs: PageFaq[] = [];
+    qs.forEach((q, i) => {
+      const pair = { q: str(q, FAQ_Q_MAX), a: str(as[i], FAQ_A_MAX) };
+      if (!pair.q && !pair.a) return;
+      if (!pair.q || !pair.a) reject(`FAQ ${i + 1}: add both the question and the answer.`);
+      faqs.push(pair);
+    });
+    const key = FAQ_KEY + path;
+    if (!faqs.length) await tx.delete(siteSettings).where(eq(siteSettings.key, key));
+    else {
+      const value = JSON.stringify(faqs);
+      await tx.insert(siteSettings).values({ key, value }).onConflictDoUpdate({ target: siteSettings.key, set: { value } });
+    }
+    return faqs.length ? "FAQs saved." : "FAQs removed.";
   });
 }
 

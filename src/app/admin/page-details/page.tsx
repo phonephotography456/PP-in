@@ -20,7 +20,7 @@ type Row = { path: string; label: string };
 /** Every page with listings (from the sitemap data), including those not yet indexable: writing their copy is what qualifies them. */
 export default async function PageDetailsAdmin({ searchParams }: PageProps<"/admin/page-details">) {
   const sp = await searchParams;
-  const [{ edits, written, serviceList, stateList, cityList }, live] = await Promise.all([getPageDetails(), getSitemapData()]);
+  const [{ edits, written, faqs, serviceList, stateList, cityList }, live] = await Promise.all([getPageDetails(), getSitemapData()]);
 
   const serviceBy = new Map(serviceList.map((x) => [x.slug, x]));
   const stateBy = new Map(stateList.map((x) => [x.slug, x]));
@@ -64,7 +64,7 @@ export default async function PageDetailsAdmin({ searchParams }: PageProps<"/adm
       </form>
       {found.length === 0 ? <p className="card mt-4 p-4 text-sm text-muted">No page found.</p> : (
         <ul className="mt-4 space-y-2">
-          {found.slice((page - 1) * PER_PAGE, page * PER_PAGE).map((r) => <PageDetailsRow key={r.path} {...r} edits={edits.get(r.path)} written={hasContent(r.path) ? written.has(r.path) : undefined} />)}
+          {found.slice((page - 1) * PER_PAGE, page * PER_PAGE).map((r) => <PageDetailsRow key={r.path} {...r} edits={edits.get(r.path)} written={hasContent(r.path) ? written.has(r.path) : undefined} hasFaqs={hasContent(r.path) ? faqs.has(r.path) : undefined} />)}
         </ul>
       )}
       <Pager path="/admin/page-details" sp={sp} page={page} hasNext={found.length > page * PER_PAGE} />

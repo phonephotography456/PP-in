@@ -11,7 +11,7 @@ import { effectiveCategory } from "@/lib/category";
 import { CATEGORIES } from "@/lib/format";
 import { asAdmin } from "@/lib/admin";
 import { findBlogPost, findLandingPage } from "@/lib/cms";
-import { CONTENT_KEY, PAGE_KEY, parseEdits } from "@/lib/page-seo";
+import { CONTENT_KEY, FAQ_KEY, PAGE_KEY, parseEdits, parseFaqs } from "@/lib/page-seo";
 import { sanitizeDoc } from "@/lib/rich-text";
 
 type PhotographerStatus = (typeof photographers.status.enumValues)[number];
@@ -272,22 +272,39 @@ const serviceCols = () => ({ id: services.id, name: services.name, description: 
   bannerImageUrl: services.bannerImageUrl, heading: services.heading });
 
 // ---------- Locations ----------
-export const getLocations = () =>
+/**
+ * Admin > Locations. Loads only what is shown: active states with their active cities. `inactive` adds the inactive states,
+ * `openState` adds all (inactive) cities of that one state. Counts of the rest come from one grouped query.
+ */
+export const getLocations = ({ inactive = false, openState }: { inactive?: boolean; openState?: string } = {}) =>
   asAdmin(async (tx) => {
     const cityUses = countBy(tx, photographers.cityId, "city_uses");
-    const [st, ct, stateUses] = await Promise.all([
-      tx.select().from(states).orderBy(asc(states.sortOrder), asc(states.name)),
+    const st = await tx.select().from(states).where(inactive ? undefined : eq(states.isActive, true)).orderBy(asc(states.sortOrder), asc(states.name));
+    const stateIds = st.map((s) => s.id);
+    const [ct, stateUses, totals, [hidden]] = await Promise.all([
       tx.select({
         id: cities.id, stateId: cities.stateId, name: cities.name, isActive: cities.isActive, sortOrder: cities.sortOrder,
         bannerImageUrl: cities.bannerImageUrl, heading: cities.heading, description: cities.description,
         uses: sql<number>`coalesce(${cityUses.n}, 0)::int`,
         areaCount: sql<number>`(select count(*) from ${areas} a where a.city_id = ${cities.id})::int`,
-      }).from(cities).leftJoin(cityUses, eq(cityUses.key, cities.id)).orderBy(asc(cities.sortOrder), asc(cities.name)),
+      }).from(cities).leftJoin(cityUses, eq(cityUses.key, cities.id))
+        .where(and(stateIds.length ? inArray(cities.stateId, stateIds) : sql`false`, or(eq(cities.isActive, true), openState ? eq(cities.stateId, openState) : undefined)))
+        .orderBy(asc(cities.sortOrder), asc(cities.name)),
       tx.select({ id: photographers.stateId, n: count() }).from(photographers).groupBy(photographers.stateId),
+      tx.select({ stateId: cities.stateId, total: count(), enabled: sql<number>`(count(*) filter (where ${cities.isActive}))::int` }).from(cities).groupBy(cities.stateId),
+      tx.select({ n: count() }).from(states).where(eq(states.isActive, false)),
     ]);
     const usesOf = new Map(stateUses.map((u) => [u.id, u.n]));
+    const totalOf = new Map(totals.map((t) => [t.stateId, t]));
     const citiesOf = Map.groupBy(ct, (c) => c.stateId);
-    return st.map((s) => ({ ...s, uses: usesOf.get(s.id) ?? 0, cities: citiesOf.get(s.id) ?? [] }));
+    return {
+      inactiveStates: hidden.n,
+      states: st.map((s) => {
+        const loaded = citiesOf.get(s.id) ?? [];
+        const t = totalOf.get(s.id);
+        return { ...s, uses: usesOf.get(s.id) ?? 0, cities: loaded, cityTotal: t?.total ?? 0, cityEnabled: t?.enabled ?? 0, hiddenCities: (t?.total ?? 0) - loaded.length };
+      }),
+    };
   });
 
 // ---------- Areas of one city (Admin > Locations > Areas) ----------
@@ -389,14 +406,15 @@ export const getHomepage = () =>
 // ---------- Page Details ----------
 export const getPageDetails = () =>
   asAdmin(async (tx) => {
-    const [rows, serviceList, stateList, cityList, contentRows] = await Promise.all([
+    const [rows, serviceList, stateList, cityList, contentRows, faqRows] = await Promise.all([
       tx.select({ key: siteSettings.key, value: siteSettings.value }).from(siteSettings).where(like(siteSettings.key, `${PAGE_KEY}%`)),
       tx.select({ slug: services.slug, name: services.name }).from(services).where(eq(services.status, "active")),
       tx.select({ slug: states.slug, name: states.name }).from(states),
       tx.select({ slug: cities.slug, state: states.slug, name: cities.name }).from(cities).innerJoin(states, eq(states.id, cities.stateId)),
       tx.select({ key: siteSettings.key }).from(siteSettings).where(like(siteSettings.key, `${CONTENT_KEY}%`)),
+      tx.select({ key: siteSettings.key }).from(siteSettings).where(like(siteSettings.key, `${FAQ_KEY}%`)),
     ]);
-    return { written: new Set(contentRows.map((r) => r.key.slice(CONTENT_KEY.length))), edits: new Map(rows.map((r) => [r.key.slice(PAGE_KEY.length), parseEdits(r.value)])), serviceList, stateList, cityList };
+    return { written: new Set(contentRows.map((r) => r.key.slice(CONTENT_KEY.length))), faqs: new Set(faqRows.map((r) => r.key.slice(FAQ_KEY.length))), edits: new Map(rows.map((r) => [r.key.slice(PAGE_KEY.length), parseEdits(r.value)])), serviceList, stateList, cityList };
   });
 
 /** The stored written content of one page, or null. */
@@ -404,6 +422,13 @@ export const getPageContent = (path: string) =>
   asAdmin(async (tx) => {
     const [row] = await tx.select({ value: siteSettings.value }).from(siteSettings).where(eq(siteSettings.key, CONTENT_KEY + path));
     return row ? sanitizeDoc(row.value) : null;
+  });
+
+/** The stored FAQs of one page. */
+export const getPageFaqs = (path: string) =>
+  asAdmin(async (tx) => {
+    const [row] = await tx.select({ value: siteSettings.value }).from(siteSettings).where(eq(siteSettings.key, FAQ_KEY + path));
+    return parseFaqs(row?.value);
   });
 
 // ---------- Content (CMS) ----------

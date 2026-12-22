@@ -18,7 +18,7 @@ async function readPage(path: string): Promise<Required<Omit<PageEdits, "banner"
   return { h1: text("h1"), text: text("[data-under-h1]"), title: text("title"), description: doc.querySelector('meta[name="description"]')?.getAttribute("content") ?? "" };
 }
 
-export function PageDetailsRow({ path, label, edits, written }: { path: string; label: string; edits?: PageEdits; /** Has written content; undefined = the page takes none. */ written?: boolean }) {
+export function PageDetailsRow({ path, label, edits, written, hasFaqs }: { path: string; label: string; edits?: PageEdits; /** Has written content; undefined = the page takes none. */ written?: boolean; /** Has FAQs; undefined = the page takes none. */ hasFaqs?: boolean }) {
   const [open, setOpen] = useState(false);
   const [live, setLive] = useState<Awaited<ReturnType<typeof readPage>> | "failed">();
   const saved = JSON.stringify(edits ?? {});
@@ -64,7 +64,10 @@ export function PageDetailsRow({ path, label, edits, written }: { path: string; 
         )}
       </details>
       {written !== undefined && (
-        <Link href={`/admin/page-details/content?path=${encodeURIComponent(path)}`} className="btn-outline btn-sm mt-3 inline-block">{written ? "Edit content" : "Write content"}</Link>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Link href={`/admin/page-details/content?path=${encodeURIComponent(path)}`} className="btn-outline btn-sm inline-block">{written ? "Edit content" : "Write content"}</Link>
+          <Link href={`/admin/page-details/faq?path=${encodeURIComponent(path)}`} className="btn-outline btn-sm inline-block">{hasFaqs ? "Edit FAQs" : "Add FAQs"}</Link>
+        </div>
       )}
     </li>
   );

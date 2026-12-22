@@ -1,6 +1,7 @@
-import { JsonLd } from "./JsonLd";
+import { FaqSection } from "./FaqSection";
 import { CATEGORIES, CATEGORY_LABEL, LEVEL_LABEL, inr } from "@/lib/format";
 import { andList, plural } from "@/lib/seo";
+import type { PageFaq } from "@/lib/page-seo";
 import type { getCoverage, getFactSheet } from "@/lib/public";
 
 type Facts = Awaited<ReturnType<typeof getFactSheet>>;
@@ -8,10 +9,10 @@ type Coverage = Awaited<ReturnType<typeof getCoverage>>;
 
 /**
  * Visible FAQ of a state / city page, with the same text as FAQPage JSON-LD. Answers use only the live listings
- * (price range, services, phone models), so they stay true as photographers join. Renders nothing without listings.
+ * (price range, services, phone models), so they stay true as photographers join. Without listings only the admin FAQs show.
  */
-export function LocationFaq({ place, facts, cov }: { place: string; facts: Facts; cov: Coverage }) {
-  if (!facts.photographers || facts.from === null || facts.to === null) return null;
+export function LocationFaq({ place, facts, cov, extra = [] }: { place: string; facts: Facts; cov: Coverage; /** Admin FAQs of the page: one list and one FAQPage with the generated ones. */ extra?: PageFaq[] }) {
+  if (!facts.photographers || facts.from === null || facts.to === null) return extra.length ? <FaqSection id="page-faq" title="Frequently asked questions" faqs={extra} /> : null;
   const price = facts.from === facts.to ? inr(facts.from) : `${inr(facts.from)} to ${inr(facts.to)}`;
   const faqs: { q: string; a: string }[] = [
     {
@@ -35,21 +36,5 @@ export function LocationFaq({ place, facts, cov }: { place: string; facts: Facts
       a: `Each photographer carries a level badge (${andList(CATEGORIES.map((c) => CATEGORY_LABEL[c]))}). Their packages come as ${andList(facts.levels.map((l) => LEVEL_LABEL[l]))}.`,
     },
   ];
-  return (
-    <section aria-labelledby="location-faq" className="mt-12">
-      <JsonLd data={{ "@type": "FAQPage", mainEntity: faqs.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) }} />
-      <h2 id="location-faq" className="text-2xl font-extrabold tracking-tight">Phone photography in {place}: FAQs</h2>
-      <div className="mt-4 divide-y divide-line border-y border-line">
-        {faqs.map((f) => (
-          <details key={f.q} className="group">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-6 py-4 text-left font-bold [&::-webkit-details-marker]:hidden">
-              {f.q}
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0 transition-transform group-open:rotate-180"><path d="m6 9 6 6 6-6" /></svg>
-            </summary>
-            <p className="pb-5 pr-10 leading-relaxed text-muted">{f.a}</p>
-          </details>
-        ))}
-      </div>
-    </section>
-  );
+  return <FaqSection id="location-faq" title={`Phone photography in ${place}: FAQs`} faqs={[...faqs, ...extra]} />;
 }

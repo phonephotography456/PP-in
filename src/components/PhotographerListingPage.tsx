@@ -8,6 +8,7 @@ import { LocationStrip } from "./CityStrip";
 import { PageHero } from "./PageHero";
 import { PageContent } from "./PageContent";
 import { HowBookingWorks } from "./HowBookingWorks";
+import { PageFaqs } from "./FaqSection";
 import { LocationFaq } from "./LocationFaq";
 import { QuickFacts } from "./QuickFacts";
 import { breadcrumbJsonLd, pageNode, placeServiceJsonLd } from "@/lib/jsonld";
@@ -15,7 +16,7 @@ import { DefaultResults } from "./DefaultResults";
 import { CardGridSkeleton } from "./Skeletons";
 import { NO_PARAMS, PackageResults, PhotographerResults, itemListId, type SP } from "./Listing";
 import { ServiceFilters } from "./ServiceFilters";
-import { PAGE_SIZE, countPhotographers, getCoverage, getFactSheet, getPageContent, getPageEdits, resolveListing, searchPackages, } from "@/lib/public";
+import { PAGE_SIZE, countPhotographers, getCoverage, getFactSheet, getPageContent, getPageEdits, getPageFaqs, resolveListing, searchPackages, } from "@/lib/public";
 import { shootSeo } from "@/lib/shoot-seo";
 import { filteredFor, type Variant } from "@/lib/query-variant";
 import { comboRule, pageInRange, pageMetadata, pagePath, withPage } from "@/lib/seo";
@@ -175,7 +176,7 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
         {written && <p className="mt-8 whitespace-pre-line text-muted">{written}</p>}
         <PageContent path={here} aside={<QuickFacts service={service?.name} place={place} filters={where} />} />
 
-        {!service && <LocationFaq place={placeName} facts={facts} cov={cov} />}
+        {service ? <PageFaqs path={here} /> : <LocationFaq place={placeName} facts={facts} cov={cov} extra={await getPageFaqs(here)} />}
 
         {browse}
 

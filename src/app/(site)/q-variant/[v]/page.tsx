@@ -2,7 +2,7 @@
 // so canonical, robots and title are prerendered into <head> (a streamed canonical in <body> is ignored by Google).
 // Direct hits are redirected back by proxy.ts. Params are known to Next.js through generateStaticParams; any other value renders
 // on its first request and is cached like the rest (lifetime: lib/variant-life.ts).
-import Home from "@/app/(site)/page";
+import { Home } from "@/app/(site)/page";
 import { homeMetadata } from "@/lib/route-metadata";
 import { variantOrNotFound } from "@/lib/variant-route";
 
@@ -15,5 +15,5 @@ export async function generateMetadata({ params }: PageProps<"/q-variant/[v]">) 
 
 export default async function Page(props: PageProps<"/q-variant/[v]">) {
   await variantOrNotFound((await props.params).v);
-  return <Home {...props} />;
+  return <Home searchParams={props.searchParams} />;
 }

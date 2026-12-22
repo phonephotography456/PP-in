@@ -10,7 +10,7 @@ import { FiltersBar, FiltersFallback } from "@/components/FiltersBar";
 import { PackageCard } from "@/components/PackageCard";
 import { PageHero } from "@/components/PageHero";
 import { PhotographerCard } from "@/components/PhotographerCard";
-import { readFilters, type SP } from "@/components/Listing";
+import { NO_PARAMS, readFilters, type SP } from "@/components/Listing";
 import { getBanner, getBranding, getFeaturedPhotographers, getFilterOptions, getHiddenSections, getLinkableServices, getPageEdits, getServiceShowcase, getStatesWithCounts, type Filters } from "@/lib/public";
 import type { HomeSectionKey } from "@/lib/home-sections";
 import { CLEAN } from "@/lib/query-variant";
@@ -30,7 +30,14 @@ async function SiteJsonLd() {
 
 // Order: header, banner, filters, one section per service, Browse States,
 // Become a Photographer, Browse Services, footer (header/footer come from the site layout).
-export default async function Home({ searchParams }: PageProps<"/">) {
+// The public `/` never reads searchParams: it only receives clean URLs and keys that change nothing (utm_*), because proxy.ts
+// rewrites a filtered URL to /q-variant/<v>, which passes its searchParams in. Reading them here made the page request-time, so
+// the unfiltered fallback and the streamed copy both landed in the HTML and every card appeared twice to crawlers.
+export default function Page() {
+  return <Home />;
+}
+
+export async function Home({ searchParams }: { searchParams?: SP }) {
   const { h1, text, banner } = await getPageEdits("/");
   // No <Suspense> around the sections: everything they read is cached, so they render straight into the prerendered
   // shell. (Boundaries here were outlined into script-revealed segments that appeared one by one and shifted the page.)
@@ -44,7 +51,7 @@ export default async function Home({ searchParams }: PageProps<"/">) {
       <Show k="filters">
         <section id="filters" className="container-page relative z-10 -mt-8 px-4 sm:px-10">
           <Suspense fallback={<FiltersFallback action="/#filters" />}>
-            <FiltersBar action="/#filters" searchParams={searchParams} />
+            <FiltersBar action="/#filters" searchParams={searchParams ?? NO_PARAMS} />
           </Suspense>
         </section>
       </Show>
@@ -53,7 +60,9 @@ export default async function Home({ searchParams }: PageProps<"/">) {
 
       {/* Fallback = the unfiltered sections (fully cached, so prerendered). A visit without filters sees no swap and
           the sections below never shift; a filtered visit swaps in the filtered packages. */}
-      <Show k="packages"><Suspense fallback={<ServiceSectionList filters={{}} />}><ServiceSections searchParams={searchParams} /></Suspense></Show>
+      <Show k="packages">{searchParams
+        ? <Suspense fallback={<ServiceSectionList filters={{}} />}><ServiceSections searchParams={searchParams} /></Suspense>
+        : <ServiceSectionList filters={{}} />}</Show>
 
       <Show k="featured"><Featured /></Show>
 

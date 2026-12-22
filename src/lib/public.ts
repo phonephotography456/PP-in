@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, lt, lte, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { connection } from "next/server";
 import { cacheLife, cacheTag } from "next/cache";
-import { CONTENT_KEY, PAGE_KEY, parseEdits } from "./page-seo";
+import { CONTENT_KEY, FAQ_KEY, PAGE_KEY, parseEdits, parseFaqs } from "./page-seo";
 import { sanitizeDoc } from "./rich-text";
 import { CACHE_LIFE, type CacheLifeName } from "@/lib/cache-life";
 import { BLOG_TAG, HOME_TAG, INDEX_TAG, PUBLIC_TAG, blogPostTag, landingTag, locationTags, photographerTag } from "@/lib/cache-tags";
@@ -471,6 +471,16 @@ export async function getPageContent(path: string) {
   return withAnon(async (tx) => {
     const [row] = await tx.select({ value: siteSettings.value }).from(siteSettings).where(eq(siteSettings.key, CONTENT_KEY + path));
     return row ? sanitizeDoc(row.value) : null;
+  });
+}
+
+/** Admin FAQs of a page (Admin > Page Details > FAQs); empty list when none. */
+export async function getPageFaqs(path: string) {
+  "use cache";
+  pub("public");
+  return withAnon(async (tx) => {
+    const [row] = await tx.select({ value: siteSettings.value }).from(siteSettings).where(eq(siteSettings.key, FAQ_KEY + path));
+    return parseFaqs(row?.value);
   });
 }
 
