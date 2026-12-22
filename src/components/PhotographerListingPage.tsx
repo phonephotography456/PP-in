@@ -7,11 +7,13 @@ import { JoinCta } from "./JoinCta";
 import { LocationStrip } from "./CityStrip";
 import { PageHero } from "./PageHero";
 import { PageContent } from "./PageContent";
+import { HowBookingWorks } from "./HowBookingWorks";
+import { LocationFaq } from "./LocationFaq";
 import { QuickFacts } from "./QuickFacts";
 import { breadcrumbJsonLd, pageNode, placeServiceJsonLd } from "@/lib/jsonld";
 import { DefaultResults } from "./DefaultResults";
 import { CardGridSkeleton } from "./Skeletons";
-import { NO_PARAMS, PackageResults, PhotographerResults, type SP } from "./Listing";
+import { NO_PARAMS, PackageResults, PhotographerResults, itemListId, type SP } from "./Listing";
 import { ServiceFilters } from "./ServiceFilters";
 import { PAGE_SIZE, countPhotographers, getCoverage, getFactSheet, getPageContent, getPageEdits, resolveListing, searchPackages, } from "@/lib/public";
 import { shootSeo } from "@/lib/shoot-seo";
@@ -81,7 +83,7 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
   const [cov, placeCov, facts] = await Promise.all([
     getCoverage({ state: loc.state.slug, city: citySlug, service: service?.slug }),
     service ? getCoverage({ state: loc.state.slug, city: citySlug }) : null,
-    service ? getFactSheet({ state: loc.state.slug, city: citySlug, service: service.slug }) : null,
+    getFactSheet({ state: loc.state.slug, city: citySlug, service: service?.slug }),
   ]);
 
   const base = `/phone-photographers/${loc.state.slug}`;
@@ -140,12 +142,10 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
     <>
       {banner && <PageHero imageUrl={banner} alt={h1} title={h1} text={text} />}
       <div className={`container-page ${banner ? "pb-8 pt-2" : "py-8"}`}>
-        <JsonLd data={{ "@graph": [breadcrumbJsonLd(crumbs), ...(service && facts ? [placeServiceJsonLd({ name: h1, serviceType: service.name, path: here, city: loc.city?.name, state: loc.state.name, from: facts.from, to: facts.to, packages: facts.packages })] : [pageNode({ type: "CollectionPage", name: h1, description: text, path: here })])] }} />
+        <JsonLd data={{ "@graph": [breadcrumbJsonLd(crumbs), ...(service && facts ? [placeServiceJsonLd({ name: h1, serviceType: service.name, path: here, city: loc.city?.name, state: loc.state.name, from: facts.from, to: facts.to, packages: facts.packages })] : [{ ...pageNode({ type: "CollectionPage", name: h1, description: text, path: here }), mainEntity: { "@id": itemListId(here) } }])] }} />
         {!banner && <h1 className="heading-page">{h1}</h1>}
         {!banner && <p data-under-h1 className="mt-2 text-muted">{text}</p>}
         <LocationStrip className="mt-6" />
-
-        {!service && browse}
 
         {service ? (
           <div className="mt-8 grid gap-8 lg:grid-cols-[260px_1fr]">
@@ -158,20 +158,26 @@ async function Body({ params, searchParams }: { params: Params; searchParams: SP
             </section>
           </div>
         ) : (
-          <section className="mt-8">
+          <div className="mt-8 grid gap-8 lg:grid-cols-[260px_1fr]">
+            <ServiceFilters byCategory path={here} page={{ service: "", state: loc.state.slug, city: citySlug ?? "" }} searchParams={searchParams} />
+            <section className="min-w-0">
             <h2 className="sr-only">Photographers in {place}</h2>
-            {/* Own boundary: ?page= is request data, so only the grid streams; the heading and intro stay in the prerendered shell. */}
-            {/* Fallback reserves about one card row, so the footer does not jump when the grid streams in (CLS). */}
-            <Suspense fallback={<DefaultResults skeleton={<CardGridSkeleton />}><PhotographerResults byLevel filters={where} searchParams={NO_PARAMS} basePath={here} /></DefaultResults>}>
-              <PhotographerResults byLevel filters={where} searchParams={searchParams} basePath={here} />
+            {/* Own boundary: ?page= is request data, so only the grid streams. Skeleton fallback, not a prerendered copy of the grid: the cards then appear once in the HTML (no duplicate cards/images for crawlers). */}
+            <Suspense fallback={<CardGridSkeleton />}>
+              <PhotographerResults filters={where} searchParams={searchParams} basePath={here} />
             </Suspense>
-          </section>
+            </section>
+          </div>
         )}
 
-        {written && <p className="mt-8 whitespace-pre-line text-muted">{written}</p>}
-        <PageContent path={here} aside={service && <QuickFacts service={service.name} place={place} filters={{ ...where, service: service.slug }} />} />
+        <HowBookingWorks delivery={facts.deliveryDays} />
 
-        {service && browse}
+        {written && <p className="mt-8 whitespace-pre-line text-muted">{written}</p>}
+        <PageContent path={here} aside={<QuickFacts service={service?.name} place={place} filters={where} />} />
+
+        {!service && <LocationFaq place={placeName} facts={facts} cov={cov} />}
+
+        {browse}
 
         {(service || loc.city) && (
           <p className="mt-8 text-sm text-muted">

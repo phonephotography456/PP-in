@@ -24,3 +24,4 @@ export * from "./contact_messages";
 export * from "./contact_leads";
 export * from "./photographer_impressions";
 export * from "./ranking";
+export * from "./photographer_slug_redirects";

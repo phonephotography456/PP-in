@@ -57,6 +57,14 @@ export async function profileServices(tx: Tx, slug: string) {
   return rows.length ? rows.flatMap((r) => r.slug ?? []) : null;
 }
 
+/** Current slug of an approved photographer whose profile URL was renamed (photographer_slug_redirects, migration 0070), else null. */
+export async function renamedProfileSlug(tx: Tx, oldSlug: string) {
+  const rows = await tx.execute<{ slug: string }>(sql`
+    select p.slug from photographer_slug_redirects r join photographers p on p.id = r.photographer_id
+    where r.old_slug = ${oldSlug} and p.status = 'approved' limit 1`);
+  return rows[0]?.slug ?? null;
+}
+
 /**
  * Top-level paths the app itself owns. A landing page (/<slug>) may not use one: the app route would always win and
  * the page could never be reached. scripts/test-cms.mjs checks this list against the folders in src/app.

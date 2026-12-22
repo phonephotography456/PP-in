@@ -4,6 +4,7 @@ import Link from "next/link";
 import { JsonLd } from "@/components/JsonLd";
 import { breadcrumbJsonLd, profileJsonLd, serviceJsonLd } from "@/lib/jsonld";
 import { PortfolioGrid, ProfileHeader, profileContactLinks } from "@/components/ProfileHeader";
+import { HowBookingWorks, deliveryRange } from "@/components/HowBookingWorks";
 import { Impression } from "@/components/Impression";
 import { StickyContact } from "@/components/ContactGate";
 import { Reviews } from "@/components/Reviews";
@@ -86,6 +87,7 @@ export async function ProfileView({ slug, service }: { slug: string; service?: s
         ) : (
           <p className="mt-10 text-sm text-muted">No packages published yet.</p>
         )}
+        {offer && <HowBookingWorks delivery={deliveryRange(offer.packages.map((k) => k.facts.deliveryDays))} className="mt-10" />}
         {offer && <PortfolioGrid videos={offer.videos} images={offer.portfolio} title={`${offer.service.name} portfolio`} empty={`No ${offer.service.name.toLowerCase()} portfolio images yet.`} />}
         {offer && <div className="pb-4"><Reviews photographerId={p.id} serviceId={offer.service.id} targets={offer.reviewTargets} path={serviceHref(p.slug, offer.service.slug)} reviews={offer.reviews} /></div>}
         {cityPath && (

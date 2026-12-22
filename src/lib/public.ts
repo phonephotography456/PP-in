@@ -311,10 +311,17 @@ export async function getServiceShowcase(f: Filters & { service: string }) {
 }
 
 // ---------- Photographer cards (listings, homepage) ----------
-export type PhotographerCardData = PhotographerLite & { cover: string | null; services: string[] };
+/** `priceFrom`/`priceTo`: lowest and highest offer price over all published packages; `rating`: all approved service reviews combined. */
+export type PhotographerCardData = PhotographerLite & {
+  cover: string | null; services: string[];
+  priceFrom: number | null; priceTo: number | null; rating: { average: number; count: number } | null;
+};
 
-const photographerWhere = (f: { state?: string; city?: string; service?: string; category?: Category }) =>
-  and(
+type PhotographerFilters = { state?: string; city?: string; service?: string; category?: Category; phone?: string; price?: string };
+
+const photographerWhere = (f: PhotographerFilters) => {
+  const range = PRICE_RANGES.find((r) => r.id === f.price);
+  return and(
     eq(photographers.status, "approved"),
     f.state ? eq(states.slug, f.state) : undefined,
     f.city ? eq(cities.slug, f.city) : undefined,
@@ -322,7 +329,12 @@ const photographerWhere = (f: { state?: string; city?: string; service?: string;
     f.service
       ? sql`exists (select 1 from ${packages} pk join ${services} s on s.id = pk.service_id where pk.photographer_id = ${photographers.id} and pk.status = 'published' and s.status = 'active' and s.slug = ${f.service})`
       : undefined,
+    f.phone ? phoneMatch(f.phone) : undefined,
+    range
+      ? sql`exists (select 1 from ${packages} pk where pk.photographer_id = ${photographers.id} and pk.status = 'published' and pk.offer_price >= ${String(range.min)} and pk.offer_price < ${String(range.max)})`
+      : undefined,
   )!;
+};
 
 const photographerCols = {
   id: photographers.id, slug: photographers.slug, name: photographers.businessName,
@@ -332,18 +344,37 @@ const photographerCols = {
 };
 
 /** Attaches each photographer's active service names with one batched query (no N+1). */
-async function withServices(tx: Tx, rows: (Omit<PhotographerCardData, "services"> & { id: string })[]): Promise<PhotographerCardData[]> {
+async function withServices(tx: Tx, rows: (Omit<PhotographerCardData, "services" | "priceFrom" | "priceTo" | "rating"> & { id: string })[]): Promise<PhotographerCardData[]> {
   if (!rows.length) return [];
-  const svc = await tx
-    .select({ photographerId: photographerServices.photographerId, name: services.name })
-    .from(photographerServices)
-    .innerJoin(services, eq(services.id, photographerServices.serviceId))
-    .where(and(inArray(photographerServices.photographerId, rows.map((r) => r.id)), eq(services.status, "active")))
-    .orderBy(asc(services.sortOrder), asc(services.name));
-  return rows.map(({ id, ...r }) => ({ ...r, services: svc.filter((s) => s.photographerId === id).map((s) => s.name) }));
+  const ids = rows.map((r) => r.id);
+  const [svc, prices, reviews] = await Promise.all([
+    tx.select({ photographerId: photographerServices.photographerId, name: services.name })
+      .from(photographerServices)
+      .innerJoin(services, eq(services.id, photographerServices.serviceId))
+      .where(and(inArray(photographerServices.photographerId, ids), eq(services.status, "active")))
+      .orderBy(asc(services.sortOrder), asc(services.name)),
+    tx.select({ photographerId: packages.photographerId, from: sql<string>`min(${packages.offerPrice})`, to: sql<string>`max(${packages.offerPrice})` })
+      .from(packages).innerJoin(services, eq(services.id, packages.serviceId))
+      .where(and(inArray(packages.photographerId, ids), eq(packages.status, "published"), eq(services.status, "active")))
+      .groupBy(packages.photographerId),
+    tx.select({ photographerId: serviceReviews.photographerId, avg: sql<string>`avg(${serviceReviews.rating})`, n: count() })
+      .from(serviceReviews)
+      .where(and(inArray(serviceReviews.photographerId, ids), eq(serviceReviews.status, "approved")))
+      .groupBy(serviceReviews.photographerId),
+  ]);
+  return rows.map(({ id, ...r }) => {
+    const price = prices.find((x) => x.photographerId === id);
+    const review = reviews.find((x) => x.photographerId === id);
+    return {
+      ...r,
+      services: svc.filter((s) => s.photographerId === id).map((s) => s.name),
+      priceFrom: price ? num(price.from) : null, priceTo: price ? num(price.to) : null,
+      rating: review && review.n > 0 ? { average: Number(review.avg), count: review.n } : null,
+    };
+  });
 }
 
-export async function listPhotographers(f: { state?: string; city?: string; service?: string; category?: Category }, page = 1) {
+export async function listPhotographers(f: PhotographerFilters, page = 1) {
   "use cache";
   pub(lifeOf(f), ...locationTags(f));
   return withAnon(async (tx) => {

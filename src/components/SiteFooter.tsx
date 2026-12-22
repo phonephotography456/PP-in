@@ -71,7 +71,7 @@ export function SiteFooter({ services, logoUrl, copyright, social }: { services:
 
         {columns(services).map((c) => (
           <nav key={c.title} aria-label={c.title}>
-            <h2 className="text-sm font-bold uppercase tracking-wider">{c.title}</h2>
+            <p className="text-sm font-bold uppercase tracking-wider">{c.title}</p>
             <ul className="mt-4 space-y-2.5 text-sm text-on-brand/70">
               {c.links.map(([label, href]) => (
                 <li key={label}><Link href={href} className="hover:text-on-brand">{label}</Link></li>

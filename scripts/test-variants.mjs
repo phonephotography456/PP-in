@@ -16,7 +16,7 @@ const legacy = {
   landing: (sp) => isFiltered(legacyFilters(sp)),
   service: (sp) => isFiltered({ ...legacyFilters(sp), service: undefined }),
   combo: (sp) => isFiltered({ ...legacyFilters(sp), service: undefined, state: undefined, city: undefined }),
-  location: (sp) => !!one(sp.category),
+  location: (sp) => !!(one(sp.category) || one(sp.phone) || one(sp.price)),
 };
 
 // ---- an input grid: every key x awkward values (the URLSearchParams view and the Next.js object view must agree) ----

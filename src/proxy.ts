@@ -5,7 +5,7 @@ import { sameOrigin } from "@/lib/csrf";
 import { authFetch } from "@/lib/deadline";
 import { encodeVariant, variantOf } from "@/lib/query-variant";
 import { routeMemo } from "@/lib/route-memo";
-import { RESERVED_SLUGS, blogRouteExists, findListing, findService, landingRouteExists, profileServices } from "@/lib/resolve";
+import { RESERVED_SLUGS, blogRouteExists, findListing, findService, landingRouteExists, profileServices, renamedProfileSlug } from "@/lib/resolve";
 
 /** Auth routes and the admin / photographer / reviewer areas depend on the session: no shared cache may keep them. */
 const noStore = (res: NextResponse) => {
@@ -77,6 +77,13 @@ export async function proxy(request: NextRequest) {
   // A photographer has a single page. Old per-service URLs (/phone-photographers/p/<slug>/<service>) redirect to it.
   const old = pathname.match(/^\/phone-photographers\/p\/([^/]+)\/([^/]+)\/?$/);
   if (old) return NextResponse.redirect(new URL(`/phone-photographers/p/${old[1]}?service=${old[2]}`, request.url), 308);
+  // A renamed profile (migration 0070): the old slug redirects permanently to the current one, query string kept. Done here,
+  // before any response starts, so crawlers get a real 308 (a redirect thrown inside the streamed page would not be one).
+  const renamed = pathname.match(/^\/phone-photographers\/p\/([^/]+)\/?$/);
+  if (renamed && (await profileLookup(decodeURIComponent(renamed[1])).catch(() => undefined)) === null) {
+    const to = await withAnon((tx) => renamedProfileSlug(tx, decodeURIComponent(renamed[1]))).catch(() => null);
+    if (to) return NextResponse.redirect(new URL(`/phone-photographers/p/${encodeURIComponent(to)}${request.nextUrl.search}`, request.url), 308);
+  }
   if (!(await publicRouteExists(pathname))) {
     // A 404 must never be kept by a CDN (the page may exist a minute later): override any edge TTL a header rule matched.
     const notFound = NextResponse.rewrite(new URL("/_not-found", request.url), { status: 404 });

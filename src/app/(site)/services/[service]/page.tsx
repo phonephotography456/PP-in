@@ -16,6 +16,7 @@ import { breadcrumbJsonLd, placeServiceJsonLd } from "@/lib/jsonld";
 import { getCoverage, getFactSheet, getPageEdits, resolveService } from "@/lib/public";
 import { CLEAN } from "@/lib/query-variant";
 import { serviceMetadata } from "@/lib/route-metadata";
+import { HowBookingWorks } from "@/components/HowBookingWorks";
 import { shootSeo } from "@/lib/shoot-seo";
 import { staticParams } from "@/lib/sitemap-data";
 
@@ -69,6 +70,8 @@ async function Body({ params, searchParams }: Pick<PageProps<"/services/[service
             </Suspense>
           </div>
         </div>
+
+        <HowBookingWorks delivery={facts.deliveryDays} />
 
         {s.introText && <p className="mt-8 whitespace-pre-line text-muted">{s.introText}</p>}
         <PageContent path={path} aside={<QuickFacts service={s.name} filters={{ service: s.slug }} />} />

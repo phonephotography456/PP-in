@@ -14,6 +14,7 @@ export const T = 2; // state
 export const C = 4; // city
 export const O = 8; // phone, price, level, q, sort=price
 export const G = 16; // category (location pages)
+export const P = 32; // phone, price (location pages: the sidebar filters)
 
 export type Variant = { page: number; mask: number };
 export const CLEAN: Variant = { page: 1, mask: 0 };
@@ -25,7 +26,7 @@ export const parsePage = (raw: string | null | undefined) => Math.max(1, Math.fl
 export function queryMask(get: (key: string) => string | null | undefined): number {
   const has = (k: string) => !!get(k);
   return (
-    (has("service") ? S : 0) | (has("state") ? T : 0) | (has("city") ? C : 0) | (has("category") ? G : 0) |
+    (has("service") ? S : 0) | (has("state") ? T : 0) | (has("city") ? C : 0) | (has("category") ? G : 0) | (has("phone") || has("price") ? P : 0) |
     (has("phone") || has("price") || has("level") || has("q") || get("sort") === "price" ? O : 0)
   );
 }
@@ -36,7 +37,7 @@ const COUNTS: Record<Kind, number> = {
   home: S | T | C | O, // isFiltered(filters)
   landing: S | T | C | O, // isFiltered(filters)
   service: T | C | O, // /services/<s>: everything but its own service
-  location: G, // /phone-photographers/<state>[/<city>]: only ?category=
+  location: G | P, // /phone-photographers/<state>[/<city>]: ?category=, ?phone=, ?price=
   combo: O, // location + service pages: everything but service, state and city
 };
 export const filteredFor = (kind: Kind, mask: number) => (mask & COUNTS[kind]) !== 0;
@@ -70,8 +71,8 @@ export function variantOf(pathname: string, params: URLSearchParams, reserved: R
   else if (root === "blog" && seg.length === 1) keep = 0;
   else if (root === "services" && seg.length === 2) keep = COUNTS.service;
   else if (root === "phone-photographers" && seg.length === 1) keep = 0;
-  else if (root === "phone-photographers" && a !== "p" && seg.length === 2) keep = G;
-  else if (root === "phone-photographers" && a !== "p" && seg.length === 3) keep = O | G; // city or service: told apart by the page
+  else if (root === "phone-photographers" && a !== "p" && seg.length === 2) keep = G | P;
+  else if (root === "phone-photographers" && a !== "p" && seg.length === 3) keep = O | G | P; // city or service: told apart by the page
   else if (root === "phone-photographers" && a !== "p" && seg.length === 4) keep = O;
   else if (seg.length === 1 && !reserved.has(root) && !root.includes(".")) keep = COUNTS.landing;
   else return null;

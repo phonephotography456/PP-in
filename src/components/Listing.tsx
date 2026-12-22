@@ -1,10 +1,12 @@
 import Link from "next/link";
+import { JsonLd } from "./JsonLd";
 import { PackageCard } from "./PackageCard";
 import { PhotographerCard } from "./PhotographerCard";
-import { CATEGORIES, CATEGORY_LABEL } from "@/lib/format";
+import { CATEGORIES, PRICE_RANGES } from "@/lib/format";
 import { PAGE_SIZE, listPhotographers, searchPackages, type Filters } from "@/lib/public";
 import { isFiltered } from "@/lib/seo";
 import { pageWindow } from "@/lib/page-window";
+import { canonicalUrl } from "@/lib/site";
 import { parsePage } from "@/lib/query-variant";
 
 export type SP = Promise<Record<string, string | string[] | undefined>>;
@@ -46,15 +48,16 @@ function pageHref(basePath: string, query: Record<string, string | undefined>, n
 export function Pagination({ basePath, query, page, total }: { basePath: string; query: Record<string, string | undefined>; page: number; total: number }) {
   const pages = Math.ceil(total / PAGE_SIZE);
   if (pages <= 1) return null;
+  const rel = Object.entries(query).some(([k, v]) => v && k !== "page") ? "nofollow" : undefined; // faceted pages keep crawl equity on the canonical URL
   const cls = (on: boolean) => `grid h-9 min-w-9 place-items-center rounded-md border px-3 text-sm font-semibold ${on ? "border-ink bg-ink text-on-brand" : "border-line hover:border-ink"}`;
   return (
     <nav aria-label="Pagination" className="mt-8 flex flex-wrap items-center justify-center gap-2">
-      {page > 1 && <Link href={pageHref(basePath, query, page - 1)} className={cls(false)}>Previous</Link>}
+      {page > 1 && <Link rel={rel} href={pageHref(basePath, query, page - 1)} className={cls(false)}>Previous</Link>}
       {pageWindow(page, pages).map((n, i) => n === null
         ? <span key={`gap${i}`} aria-hidden className="px-1 text-muted">…</span>
-        : <Link key={n} href={pageHref(basePath, query, n)} aria-label={`Page ${n}`} aria-current={n === page ? "page" : undefined} className={cls(n === page)}>{n}</Link>
+        : <Link key={n} rel={rel} href={pageHref(basePath, query, n)} aria-label={`Page ${n}`} aria-current={n === page ? "page" : undefined} className={cls(n === page)}>{n}</Link>
       )}
-      {page < pages && <Link href={pageHref(basePath, query, page + 1)} className={cls(false)}>Next</Link>}
+      {page < pages && <Link rel={rel} href={pageHref(basePath, query, page + 1)} className={cls(false)}>Next</Link>}
     </nav>
   );
 }
@@ -102,27 +105,24 @@ export async function PackageResults({ searchParams, basePath = "/search", force
   );
 }
 
-/** Paginated photographer grid for the /phone-photographers/... listing pages. `byLevel` adds the level filter. */
-export async function PhotographerResults({ filters, searchParams, basePath, byLevel = false }: { filters: { state?: string; city?: string; service?: string }; searchParams: SP; basePath: string; byLevel?: boolean }) {
-  const [{ page }, sp] = await Promise.all([readFilters(searchParams), searchParams]);
-  // Only known levels reach the query, so junk in the URL cannot fill the cache.
-  const category = byLevel ? CATEGORIES.find((c) => c === one(sp.category)) : undefined;
-  const { items, total } = await listPhotographers({ ...filters, category }, page);
+/** @id of a location page's photographer list; the page's CollectionPage points at it as mainEntity. */
+export const itemListId = (path: string) => `${canonicalUrl(path)}#itemlist`;
+
+/** Paginated photographer grid for the /phone-photographers/... listing pages. Level, phone and price filters come from the URL (sidebar form). */
+export async function PhotographerResults({ filters, searchParams, basePath }: { filters: { state?: string; city?: string; service?: string }; searchParams: SP; basePath: string }) {
+  const [{ page, phone, price }, sp] = await Promise.all([readFilters(searchParams), searchParams]);
+  // Only known levels and price ranges reach the query, so junk in the URL cannot fill the cache.
+  const category = CATEGORIES.find((c) => c === one(sp.category));
+  const priceId = PRICE_RANGES.find((r) => r.id === price)?.id;
+  const { items, total } = await listPhotographers({ ...filters, category, phone, price: priceId }, page);
   return (
     <>
-      {byLevel && (
-        <nav aria-label="Photographer level" className="mb-4 flex flex-wrap gap-2 text-sm">
-          {[undefined, ...CATEGORIES].map((c) => (
-            <Link key={c ?? "all"} href={pageHref(basePath, { category: c }, 1)} rel="nofollow" scroll={false} aria-current={c === category ? "true" : undefined}
-              className={`rounded-md border px-3 py-1.5 font-medium ${c === category ? "border-ink bg-ink text-on-brand" : "border-line hover:border-ink"}`}>{c ? CATEGORY_LABEL[c] : "All levels"}</Link>
-          ))}
-        </nav>
-      )}
       {items.length ? (
         <>
+          <JsonLd data={{ "@type": "ItemList", "@id": itemListId(basePath), numberOfItems: total, itemListElement: items.map((p, i) => ({ "@type": "ListItem", position: (page - 1) * PAGE_SIZE + i + 1, name: p.name, url: canonicalUrl(`/phone-photographers/p/${p.slug}`) })) }} />
           <p className="text-sm text-muted">{total} {total === 1 ? "photographer" : "photographers"}</p>
-          <div className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{items.map((p, i) => <PhotographerCard key={p.slug} p={p} service={filters.service} priority={i === 0} />)}</div>
-          <Pagination basePath={basePath} query={{ category }} page={page} total={total} />
+          <div className="mt-4 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{items.map((p, i) => <PhotographerCard key={p.slug} p={p} service={filters.service} priority={i === 0} />)}</div>
+          <Pagination basePath={basePath} query={{ category, phone, price: priceId }} page={page} total={total} />
         </>
       ) : <Empty title="No photographers found here yet" hint="Check back soon, or browse another location or service." />}
     </>

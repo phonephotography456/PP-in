@@ -2,20 +2,20 @@
 import Form from "next/form";
 import { useRouter } from "next/navigation";
 import { useState, type ChangeEvent } from "react";
-import { LEVELS, PRICE_RANGES } from "@/lib/format";
+import { CATEGORIES, CATEGORY_LABEL, LEVELS, PRICE_RANGES } from "@/lib/format";
 import { priceMatches, type Offer } from "@/lib/offers";
 import type { FilterOptions } from "@/lib/public";
 
-export type Values = Partial<Record<"service" | "state" | "city" | "phone" | "price" | "level", string>>;
+export type Values = Partial<Record<"service" | "state" | "city" | "phone" | "price" | "level" | "category", string>>;
 export type Budget = { label: string; min?: number; max?: number };
 
 // Order: Service → State → City → Smartphone brand/model → Price. City options depend on state.
 // `phone` is a model id, or "b:<brand-slug>" for any model of a brand.
 // `budget`: a landing page's own price range, offered as price "lp" (see PAGE_BUDGET in Listing.tsx).
 // Every dropdown lists only options that return results together with the other selections (options.offers).
-export function SearchFilters({ action, options, values = {}, vertical = false, fixedService, budget, toPages }: { action: string; options: FilterOptions; values?: Values; vertical?: boolean; fixedService?: string; budget?: Budget | null; /** A service / state / city choice opens that page. */ toPages?: boolean }) {
+export function SearchFilters({ action, options, values = {}, vertical = false, fixedService, budget, toPages, byCategory }: { action: string; options: FilterOptions; values?: Values; vertical?: boolean; fixedService?: string; budget?: Budget | null; /** A service / state / city choice opens that page. */ toPages?: boolean; /** Photographer listings: the level dropdown is the photographer category (New … Pro), not the package level. */ byCategory?: boolean }) {
   const router = useRouter();
-  const [sel, setSel] = useState({ service: values.service ?? "", state: values.state ?? "", city: values.city ?? "", phone: values.phone ?? "", price: values.price ?? "", level: values.level ?? "" });
+  const [sel, setSel] = useState({ service: values.service ?? "", state: values.state ?? "", city: values.city ?? "", phone: values.phone ?? "", price: values.price ?? "", level: values.level ?? "", category: values.category ?? "" });
   type Key = keyof typeof sel;
   const gi = vertical ? "" : " glass-input"; // glossy controls in the horizontal (hero) variant
 
@@ -26,6 +26,7 @@ export function SearchFilters({ action, options, values = {}, vertical = false, 
     state: (o, v) => options.cities[o[1]]?.stateSlug === v,
     city: (o, v) => options.cities[o[1]]?.slug === v,
     level: (o, v) => LEVELS[o[2]] === v,
+    category: () => true, // offers carry no photographer category: always listed
     phone: (o, v) => o[4].some((i) => (v.startsWith("b:") ? models[i]?.brand === v.slice(2) : models[i]?.id === v)),
     price: (o, v) => priceMatches(o[3], v, !!budget),
   };
@@ -120,7 +121,16 @@ export function SearchFilters({ action, options, values = {}, vertical = false, 
           </select>
         </div>
       )}
-      {vertical && levelOpts.length > 0 && (
+      {byCategory && (
+        <div>
+          <label className="label" htmlFor="category">Level</label>
+          <select {...bind("category")} className={`input${gi}`}>
+            <option value="">All levels</option>
+            {CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+          </select>
+        </div>
+      )}
+      {vertical && !byCategory && levelOpts.length > 0 && (
         <div>
           <label className="label" htmlFor="level">Package</label>
           <select {...bind("level")} className={`input${gi}`}>

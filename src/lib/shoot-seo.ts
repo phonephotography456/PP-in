@@ -20,6 +20,9 @@ export function shootSeo({ service, place, inCity = false, page = 1, facts }: { 
   const long = whole ?? `${name ? `${name} ` : ""}Phone Photography & Reels in ${where}`;
   const short = whole ?? `${name ? `${name} ` : ""}Phone Photography in ${where}`;
 
+  // Prefer the long form with a search hook, then without it; the shortest form is the last resort.
+  const titles = [`${long} – Prices & Packages`, `${short} – Prices & Packages`, long, short];
+
   const { photographers: n, from, places, services } = facts;
   // Cities are named only where they add something: the national page, and a state covered by more than one.
   const cities = !inCity && places.length > (place ? 1 : 0) ? andList(places.map((p) => p.cityName)) : "";
@@ -28,11 +31,11 @@ export function shootSeo({ service, place, inCity = false, page = 1, facts }: { 
     ? ` ${n === 1 ? "offers" : "offer"} ${service.toLowerCase()} packages`
     : services.length ? ` ${n === 1 ? "lists" : "list"} packages for ${andList(services.slice(0, 3).map((s) => s.name.toLowerCase()))}` : "";
   const description = n
-    ? `${plural(n, "approved smartphone photographer")} in ${whereText}${what}${from ? `, starting from ${inr(from)}` : ""}. Compare packages and contact them directly.`
+    ? `${plural(n, "smartphone photographer")} in ${whereText}${what}${from ? `, starting from ${inr(from)}` : ""}. Compare prices, then call or WhatsApp directly.`
     : `No ${service ? `${service.toLowerCase()} ` : ""}packages are published in ${where} yet.`;
 
   return {
-    title: long.length + suffix.length <= TITLE_MAX ? long : short,
+    title: titles.find((t) => t.length + suffix.length <= TITLE_MAX) ?? short,
     description,
     h1: whole ?? `Phone Photography & Reels ${name ? `for ${name} ` : ""}in ${where}`,
   };
