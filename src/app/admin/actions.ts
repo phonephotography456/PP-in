@@ -236,6 +236,9 @@ export async function updatePhotographer(_: Result, fd: FormData) {
       instagramUrl: httpUrl(fd.get("instagramUrl")),
       youtubeUrl: httpUrl(fd.get("youtubeUrl")),
       websiteUrl: httpUrl(fd.get("websiteUrl")),
+      logoUrl: httpUrl(fd.get("logoUrl")),
+      profilePhotoUrl: httpUrl(fd.get("profilePhotoUrl")),
+      bannerUrl: httpUrl(fd.get("bannerUrl")),
       stateId, cityId, areaId, otherCity,
     }).where(eq(photographers.id, photographerId)).returning({ id: photographers.id }));
     // Smartphones: the ticked set replaces the saved one (admins are not held to the photographer's limit of 2).

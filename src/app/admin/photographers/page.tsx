@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Act, AdminForm } from "@/components/AdminForm";
+import { Act, AdminForm, AdminImageField } from "@/components/AdminForm";
 import { DataTable, Field, PageTitle } from "@/components/PanelUI";
 import { PanelPrice } from "@/components/PanelPrice";
 import { Photo } from "@/components/Photo";
@@ -215,6 +215,9 @@ async function Detail({ id, tab, period }: { id: string; tab: DetailTab; period:
         <Field label="Instagram"><input name="instagramUrl" type="url" maxLength={500} defaultValue={p.instagramUrl ?? ""} className="input" placeholder="https://instagram.com/…" /></Field>
         <Field label="YouTube"><input name="youtubeUrl" type="url" maxLength={500} defaultValue={p.youtubeUrl ?? ""} className="input" placeholder="https://youtube.com/…" /></Field>
         <Field label="Website"><input name="websiteUrl" type="url" maxLength={500} defaultValue={p.websiteUrl ?? ""} className="input" placeholder="https://…" /></Field>
+        <Field label="Logo"><AdminImageField name="logoUrl" defaultUrl={p.logoUrl ?? undefined} optional /></Field>
+        <Field label="Profile photo"><AdminImageField name="profilePhotoUrl" defaultUrl={p.profilePhotoUrl ?? undefined} optional round /></Field>
+        <Field label="Banner" className="sm:col-span-2"><AdminImageField name="bannerUrl" defaultUrl={p.bannerUrl ?? undefined} /></Field>
         <Field label="About" className="sm:col-span-2"><textarea name="about" maxLength={5000} defaultValue={p.about ?? ""} className="input min-h-24" /></Field>
         <div className="sm:col-span-2">
           <p className="label">Smartphones</p>

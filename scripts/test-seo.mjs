@@ -139,7 +139,7 @@ async function httpTests() {
   check("all titles unique", new Set(titles).size === titles.length, titles.join(" | "));
   check("all descriptions unique", new Set(descs).size === descs.length);
   check("descriptions <= 160 chars", descs.every((d) => d.length <= 160));
-  check("dynamic metadata uses DB content", m.profile.title.includes(`ZZS A ${T}`) && m.state.title.includes(`ZZS State ${T}`) && m.cityService.title.includes(`ZZS Wedding ${T}`) && m.service.desc.startsWith("16 approved smartphone photographers") /* A, F, G + 13 bulk */, JSON.stringify([m.profile.title, m.service.desc]));
+  check("dynamic metadata uses DB content", m.profile.title.includes(`ZZS A ${T}`) && m.state.title.includes(`ZZS State ${T}`) && m.cityService.title.includes(`ZZS Wedding ${T}`) && m.service.desc.startsWith("16 smartphone photographers") /* A, F, G + 13 bulk */, JSON.stringify([m.profile.title, m.service.desc]));
   // Profiles share a generated card (app/og/p/[slug]) built from the photographer's images.
   check("OG image: profile uses its generated share card", m.profile.ogImage === `${ORIGIN}/og/p/${ids.A}` && m.profile.twCard === "summary_large_image", String(m.profile.ogImage));
   check("OG image: brand card for pages without a real image", m.about.ogImage === ORIGIN + "/og-default.png" && m.about.twCard === "summary_large_image", JSON.stringify(m.about));
@@ -186,7 +186,7 @@ async function httpTests() {
   // ---- internal links: only to canonical pages that have listings
   const stHtml = (await get(st, "Mozilla/5.0")).html;
   check("state page links its non-empty city and state+service page, not the empty city", stHtml.includes(`href="${ci}"`) && stHtml.includes(`href="${st}/${wed}"`) && !stHtml.includes(`href="${st}/${T}-empty"`) && !stHtml.includes(`href="${st}/${T}-draftonly"`));
-  check("state page intro is factual (live count + lowest price)", /approved smartphone photographers? in ZZS State/.test(stHtml) && stHtml.includes("₹4,500"));
+  check("state page intro is factual (live count + lowest price)", /\d+ smartphone photographers? in ZZS State/.test(stHtml) && stHtml.includes("₹4,500"));
   check("no fixed price or delivery promise in location page text", !/₹1,999|delivered in|2 days/.test(stHtml));
   const svcHtml = (await get(`/services/${wed}`, "Mozilla/5.0")).html;
   // The service page shows the admin's location strip (state/city pages); city+service pages are linked from profiles and the sitemap.
@@ -324,13 +324,16 @@ async function jsonLdTests() {
   ];
   for (const [label, path, want] of crumbCases) {
     r = await page(path);
-    // One block: @graph = the breadcrumb + the page itself: a CollectionPage (part of the WebSite) for a state or city page,
-    // a Service (priced from the listed packages) for a location + service page.
+    // One @graph block = the breadcrumb + the page itself: a CollectionPage (part of the WebSite) for a state or city page,
+    // a Service (priced from the listed packages) for a location + service page. A state or city page also carries two
+    // separate blocks that are not part of that graph: a FAQPage (its visible FAQs) and an ItemList (the listed items).
+    const SEPARATE = new Set(["FAQPage", "ItemList"]);
+    const own = r.blocks.filter((b) => !SEPARATE.has(b["@type"]));
     const bc = ofType(r, "BreadcrumbList")[0];
     const isCombo = label.includes("service");
     const self = ofType(r, isCombo ? "Service" : "CollectionPage");
     const visible = (r.html.match(/<nav aria-label="Breadcrumb"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ \/ /g, "/").trim();
-    const ok = r.blocks.length === 1 && r.nodes.length === 2 && !!bc && bc.itemListElement.length === want.length
+    const ok = own.length === 1 && flat(own).length === 2 && r.blocks.length - own.length <= SEPARATE.size && !!bc && bc.itemListElement.length === want.length
       && want.every(([name, pth], i) => bc.itemListElement[i].position === i + 1 && bc.itemListElement[i].name === name && bc.itemListElement[i].item === ORIGIN + pth)
       && self.length === 1 && self[0].url === ORIGIN + path
       && (isCombo ? self[0].offers?.["@type"] === "AggregateOffer" && !!self[0].areaServed : self[0]["@id"] === ORIGIN + path + "#webpage" && self[0].isPartOf?.["@id"] === ORIGIN + "#website")

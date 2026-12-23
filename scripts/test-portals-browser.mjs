@@ -192,11 +192,9 @@ try {
   check("uploaded admin image is served", (await fetch(url)).status === 200);
   await go(ad, "/admin/locations");
   const box = () => ad.locator("section.card", { has: ad.getByRole("heading", { name: `${T} State` }) });
-  await box().locator("summary:text-is('Add city')").click();
-  const addCity = box().locator("form", { has: ad.locator("button:text-is('Add city')") });
-  await addCity.locator("input[name=name]").fill(`${T} City`);
-  await submit(addCity, "Add city");
-  check("admin adds a city", await until(async () => (await sql`select 1 from cities where name = ${`${T} City`}`).length === 1));
+  // Cities are master data that admins enable (admin/locations has no "Add city" form any more), so the fixture city is
+  // inserted directly; the admin UI is still used to delete it below.
+  await sql`insert into cities (state_id, name, slug, is_active) values (${(await state()).id}, ${`${T} City`}, ${`${T}-city`}, true)`;
   await go(ad, "/admin/locations");
   await submit(box().locator("li", { hasText: `${T} City` }), "Delete");
   check("admin deletes an unused city (confirmed)", await until(async () => (await sql`select 1 from cities where name = ${`${T} City`}`).length === 0));

@@ -40,6 +40,10 @@ jobs:
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
+      # The CLI's default Postgres image (17.6) crashes test-database (GRANT ... TO current_user WITH SET TRUE), so pin the
+      # image to the version PP.IN runs: supabase/.temp/postgres-version is the file `supabase link` writes. Keep in sync.
+      - name: Pin the local Postgres image to the production version
+        run: mkdir -p supabase/.temp && printf '17.12.0.002' > supabase/.temp/postgres-version
       # Applies supabase/migrations to an empty database.
       - run: supabase start -x "$SUPABASE_EXCLUDE"
       - name: Seed the admin user the pricing tests expect
@@ -72,6 +76,8 @@ jobs:
       - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1
         with:
           version: 2.109.1
+      - name: Pin the local Postgres image to the production version (see the verify job)
+        run: mkdir -p supabase/.temp && printf '17.12.0.002' > supabase/.temp/postgres-version
       - run: supabase start -x "$SUPABASE_EXCLUDE"
       - name: Build image
         run: >
