@@ -46,7 +46,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                 __html: `window.dataLayer = window.dataLayer || []; window.dataLayer.push({ "gtm.start": new Date().getTime(), event: "gtm.js" });`,
               }}
             ></script>
-            <script async src={`https://www.googletagmanager.com/gtm.js?id=${GTM_ID}`}></script>
+            {/* gtm.js loads after the page has finished loading and the browser is idle (at most 3 s later), so its 180 KB of
+                script no longer competes with the page's own. Events pushed to dataLayer before then are kept and replayed. */}
+            <script
+              dangerouslySetInnerHTML={{
+                __html: `(function(){var load=function(){var s=document.createElement("script");s.async=true;s.src="https://www.googletagmanager.com/gtm.js?id=${GTM_ID}";document.head.appendChild(s)};var idle=function(){"requestIdleCallback" in window?requestIdleCallback(load,{timeout:3000}):setTimeout(load,2000)};document.readyState==="complete"?idle():window.addEventListener("load",idle)})();`,
+              }}
+            ></script>
           </>
         )}
         {children}
