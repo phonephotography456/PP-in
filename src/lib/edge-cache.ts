@@ -18,7 +18,7 @@
  * do not change the page and a cached copy is safe for everyone.
  */
 
-export type EdgeCategory = "home" | "state" | "city" | "profile" | "service" | "blog";
+export type EdgeCategory = "home" | "state" | "city" | "profile" | "service" | "blog" | "index";
 
 /** Edge TTL in seconds. Targets agreed for launch; targeted invalidation (lib/invalidate.ts) refreshes sooner. */
 export const EDGE_TTL: Record<EdgeCategory, number> = {
@@ -28,6 +28,7 @@ export const EDGE_TTL: Record<EdgeCategory, number> = {
   profile: 20 * 60,
   service: 30 * 60,
   blog: 24 * 60 * 60,
+  index: 15 * 60,
 };
 
 /** Request headers that mark a Next.js router / RSC / prefetch / action request, or an authenticated one. */
@@ -47,6 +48,8 @@ export const EDGE_SOURCES: Record<EdgeCategory, string[]> = {
   profile: ["/phone-photographers/p/:slug", "/phone-photographers/p/:slug/:service"],
   service: ["/services", "/services/:service"],
   blog: ["/blog/:slug"],
+  // Top-level listing / info pages. Short TTL: no targeted purge covers them, so they refresh when it ends.
+  index: ["/locations", "/blog", "/contact-us", "/about-us"],
 };
 
 /** next.config.ts `headers()` entries. */

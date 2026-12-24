@@ -30,7 +30,7 @@ for (const path of ["/phone-photographers", "/phone-photographers/p", "/blog", "
   "/reviewer/login", "/reviewer/account", "/api/auth/me", "/api/auth/login", "/api/health", "/some-landing-page", "/phone-photographers/p/a/b/c", "/phone-photographers/a/b/c/d", "/contact-us"]) {
   check(`no edge TTL for ${path}`, ttlOf(path) === null, String(ttlOf(path)));
 }
-check("TTL table matches the agreed targets (30m/60m/25m/20m/30m/24h)", JSON.stringify(EDGE_TTL) === JSON.stringify({ home: 1800, state: 3600, city: 1500, profile: 1200, service: 1800, blog: 86400 }));
+check("TTL table matches the agreed targets (30m/60m/25m/20m/30m/24h)", JSON.stringify(EDGE_TTL) === JSON.stringify({ home: 1800, state: 3600, city: 1500, profile: 1200, service: 1800, blog: 86400, index: 900 }));
 check("every edge rule excludes RSC / prefetch / action / authorization requests", rules.every((r) => NON_HTML_REQUEST_HEADERS.every((h) => r.missing.some((m) => m.type === "header" && m.key === h))));
 check("every edge rule excludes search / filter / pagination / _rsc query keys", rules.every((r) => BYPASS_QUERY.every((k) => r.missing.some((m) => m.type === "query" && m.key === k))));
 check("RSC header and _rsc key are in the exclusion lists", NON_HTML_REQUEST_HEADERS.includes("rsc") && BYPASS_QUERY.includes("_rsc"));
