@@ -21,7 +21,7 @@ const cspReportOnly = [
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data: blob: ${r2Origin} https://lh3.googleusercontent.com https://www.googletagmanager.com https://*.google-analytics.com`,
   "font-src 'self'",
-  "connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com" + (sentryOrigin && ` ${sentryOrigin}`),
+  "connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com" + (sentryOrigin && ` ${sentryOrigin}`),
   "frame-src https://www.youtube-nocookie.com https://www.googletagmanager.com",
   ...cspEnforced,
   "report-uri /api/csp-report",
@@ -58,6 +58,8 @@ const nextConfig: NextConfig = {
       ...edgeHeaderRules(),
       // Session-dependent areas and auth routes: no shared cache may ever keep them (also covers their static login pages).
       ...PRIVATE_SOURCES.map((source) => ({ source, headers: [{ key: "Cache-Control", value: "private, no-store" }] })),
+      // Crawlers must never index these, whatever the page or route handler renders (a header also covers JSON and redirects).
+      ...[...PRIVATE_SOURCES, "/api/:path*"].map((source) => ({ source, headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] })),
       {
       source: "/:path*",
       headers: [
