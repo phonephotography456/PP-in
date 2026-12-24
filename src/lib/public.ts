@@ -751,14 +751,14 @@ export async function getProfile(slug: string) {
         .orderBy(asc(smartphoneBrands.name), asc(smartphoneModels.name)),
       // Only services that have at least one published package are public (the inner join).
       tx
-        .select({ slug: services.slug, name: services.name, from: sql<string>`min(${packages.offerPrice})` })
+        .select({ slug: services.slug, name: services.name, from: sql<string>`min(${packages.offerPrice})`, to: sql<string>`max(${packages.offerPrice})` })
         .from(services)
         .innerJoin(packages, and(eq(packages.serviceId, services.id), eq(packages.photographerId, p.id), eq(packages.status, "published")))
         .where(eq(services.status, "active"))
         .groupBy(services.id)
         .orderBy(asc(services.sortOrder), asc(services.name)),
     ]);
-    return { ...p, models, services: svcRows.map((s) => ({ ...s, from: num(s.from) })) };
+    return { ...p, models, services: svcRows.map((s) => ({ ...s, from: num(s.from), to: num(s.to) })) };
   });
 }
 

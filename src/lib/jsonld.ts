@@ -40,9 +40,24 @@ export const homeJsonLd = (b: { logoUrl: string | null; social: { url: string }[
   };
 };
 
-type Rating = { count: number; average: number | null };
+type ReviewItem = { rating: number; title: string | null; text: string | null; name: string | null; date: Date | string };
+type Rating = { count: number; average: number | null; /** The approved reviews the page shows, newest first. */ items?: ReviewItem[] };
 const aggregateRating = (r: Rating | undefined) =>
   r && r.count > 0 && r.average !== null ? { "@type": "AggregateRating", ratingValue: Number(r.average.toFixed(1)), reviewCount: r.count, bestRating: 5, worstRating: 1 } : undefined;
+
+const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+/** Reviewer's first name only (the page shows the full name; the markup does not need it). "Customer" is what the page shows without a name. */
+const firstName = (name: string | null) => name?.trim().split(/\s+/)[0] || "Customer";
+/** One approved review. Nested in the business's `review`, which is what ties it to that LocalBusiness. No verified flag exists, so none is claimed. */
+const reviewJsonLd = (r: ReviewItem) => strip({
+  "@type": "Review",
+  author: { "@type": "Person", name: firstName(r.name) },
+  datePublished: new Date(r.date).toISOString().slice(0, 10),
+  name: r.title?.trim() || undefined,
+  reviewBody: r.text?.trim() || undefined,
+  reviewRating: { "@type": "Rating", ratingValue: r.rating, bestRating: 5, worstRating: 1 },
+});
+const serviceId = (slug: string, serviceSlug: string) => `${canonicalUrl(`/phone-photographers/p/${slug}`)}?service=${serviceSlug}#service`;
 
 /** `rating`: the approved reviews the page shows. Google shows review stars for a LocalBusiness (not for a Service). */
 export function profileJsonLd(p: Profile, rating?: Rating) {
@@ -58,6 +73,19 @@ export function profileJsonLd(p: Profile, rating?: Rating) {
     address: p.city || p.state ? strip({ "@type": "PostalAddress", addressLocality: p.city, addressRegion: p.state, addressCountry: "IN" }) : undefined,
     sameAs: [p.instagram, p.youtube, p.website].filter((u): u is string => !!u && /^https:\/\//i.test(u)),
     aggregateRating: aggregateRating(rating),
+    review: aggregateRating(rating) && rating?.items?.length ? rating.items.map(reviewJsonLd) : undefined,
+    // Only what the page itself lists: the services that have a published package, their real package prices, and the phones shown in the header.
+    knowsAbout: [...new Set(p.services.map((s) => s.name))],
+    priceRange: p.services.length ? (() => {
+      const low = Math.min(...p.services.map((s) => s.from)), high = Math.max(...p.services.map((s) => s.to));
+      return low === high ? rupees(low) : `${rupees(low)}–${rupees(high)}`;
+    })() : undefined,
+    makesOffer: p.services.map((s) => ({
+      "@type": "Offer",
+      itemOffered: { "@type": "Service", "@id": serviceId(p.slug, s.slug), name: `${s.name} by ${p.name}`, serviceType: s.name },
+      priceSpecification: { "@type": "PriceSpecification", minPrice: s.from, maxPrice: s.to, priceCurrency: "INR" },
+    })),
+    additionalProperty: p.models.length ? [{ "@type": "PropertyValue", name: "Smartphones used", value: p.models.map((m) => `${m.brand} ${m.model}`).join(", ") }] : undefined,
   });
 }
 
@@ -66,6 +94,7 @@ export function serviceJsonLd(p: Profile, data: ServiceData) {
   const url = `${canonicalUrl(`/phone-photographers/p/${p.slug}`)}?service=${s.slug}`; // one page per photographer; ?service= selects the service
   return strip({
     "@type": "Service",
+    "@id": serviceId(p.slug, s.slug),
     name: `${s.name} by ${p.name}`,
     serviceType: s.name,
     description: s.description,
@@ -137,6 +166,18 @@ export const pageJsonLd = (a: Parameters<typeof pageNode>[0]) => ({
 });
 
 /** Mirrors the visible breadcrumb trail. Each crumb is { name, path }; the last one is the current page. */
+type ListedPhotographer = { slug: string; name: string; city: string | null; state: string | null; priceFrom: number | null; priceTo: number | null; rating: { average: number; count: number } | null };
+/** A photographer inside a listing's ItemList: the name, URL, price and rating the card shows. No @id: the profile page describes the same business on its own terms (its rating covers one service). */
+export const listItemJsonLd = (p: ListedPhotographer) => strip({
+  "@type": "LocalBusiness",
+  name: p.name,
+  url: canonicalUrl(`/phone-photographers/p/${p.slug}`),
+  address: p.city || p.state ? strip({ "@type": "PostalAddress", addressLocality: p.city ?? undefined, addressRegion: p.state ?? undefined, addressCountry: "IN" }) : undefined,
+  priceRange: p.priceFrom === null ? undefined : p.priceTo === null || p.priceTo === p.priceFrom ? rupees(p.priceFrom) : `${rupees(p.priceFrom)}–${rupees(p.priceTo)}`,
+  makesOffer: p.priceFrom === null ? undefined : { "@type": "AggregateOffer", priceCurrency: "INR", lowPrice: p.priceFrom, highPrice: p.priceTo ?? p.priceFrom },
+  aggregateRating: aggregateRating(p.rating ?? undefined),
+});
+
 export const breadcrumbJsonLd = (crumbs: { name: string; path: string }[]) => ({
   "@type": "BreadcrumbList",
   itemListElement: crumbs.map((c, i) => ({ "@type": "ListItem", position: i + 1, name: c.name, item: canonicalUrl(c.path) })),

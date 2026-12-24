@@ -279,7 +279,8 @@ async function jsonLdTests() {
   check("JSON-LD profile: one block, single LocalBusiness with DB values", r.blocks.length === 1 && ofType(r, "LocalBusiness").length === 1 && b["@id"] === url + "#business" && b.url === url && b.name === `ZZS A ${T}` && b.description === `About A ${T}` && b.areaServed?.name === `ZZS City ${T}`, JSON.stringify(b));
   check("JSON-LD profile: real https image, sameAs from visible social link", b.image === img("A-banner") && b.sameAs?.join() === `https://instagram.com/zzs${T}`, JSON.stringify(b));
   check("JSON-LD profile: address is only the visible city/state", JSON.stringify(b.address) === JSON.stringify({ "@type": "PostalAddress", addressLocality: `ZZS City ${T}`, addressRegion: `ZZS State ${T}`, addressCountry: "IN" }), JSON.stringify(b.address));
-  check("JSON-LD profile: no phone, street address or review text", !/telephone|streetAddress|postalCode|reviewBody|Tester|Review (pending|rejected|approved)/i.test(JSON.stringify(b)));
+  check("JSON-LD profile: no phone or street address, and no pending or rejected review", !/telephone|streetAddress|postalCode|Review (pending|rejected)/i.test(JSON.stringify(b)));
+  check("JSON-LD profile: approved review is nested in the business (author as the page shows it, no verified claim)", Array.isArray(b.review) && b.review.length === 1 && b.review[0]["@type"] === "Review" && b.review[0].author?.name === "Customer" && b.review[0].name === "Review approved" && b.review[0].reviewRating?.bestRating === 5 && !/verified/i.test(JSON.stringify(b.review)), JSON.stringify(b.review));
   // The rating sits on the business (Google shows stars there, not on a Service) and counts approved reviews only.
   check("JSON-LD profile: aggregateRating counts approved reviews only (4 / 1)", b.aggregateRating?.ratingValue === 4 && b.aggregateRating.reviewCount === 1 && b.aggregateRating.bestRating === 5, JSON.stringify(b.aggregateRating));
   const crumb = ofType(r, "BreadcrumbList")[0];

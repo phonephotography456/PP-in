@@ -4,6 +4,7 @@ import { PackageCard } from "./PackageCard";
 import { PhotographerCard } from "./PhotographerCard";
 import { CATEGORIES, PRICE_RANGES } from "@/lib/format";
 import { PAGE_SIZE, listPhotographers, searchPackages, type Filters } from "@/lib/public";
+import { listItemJsonLd } from "@/lib/jsonld";
 import { isFiltered } from "@/lib/seo";
 import { pageWindow } from "@/lib/page-window";
 import { canonicalUrl } from "@/lib/site";
@@ -119,7 +120,7 @@ export async function PhotographerResults({ filters, searchParams, basePath }: {
     <>
       {items.length ? (
         <>
-          <JsonLd data={{ "@type": "ItemList", "@id": itemListId(basePath), numberOfItems: total, itemListElement: items.map((p, i) => ({ "@type": "ListItem", position: (page - 1) * PAGE_SIZE + i + 1, name: p.name, url: canonicalUrl(`/phone-photographers/p/${p.slug}`) })) }} />
+          <JsonLd data={{ "@type": "ItemList", "@id": itemListId(basePath), numberOfItems: total, itemListElement: items.map((p, i) => ({ "@type": "ListItem", position: (page - 1) * PAGE_SIZE + i + 1, name: p.name, url: canonicalUrl(`/phone-photographers/p/${p.slug}`), item: listItemJsonLd(p) })) }} />
           <p className="text-sm text-muted">{total} {total === 1 ? "photographer" : "photographers"}</p>
           <div className="mt-4 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{items.map((p, i) => <PhotographerCard key={p.slug} p={p} service={filters.service} priority={i === 0} />)}</div>
           <Pagination basePath={basePath} query={{ category, phone, price: priceId }} page={page} total={total} />
