@@ -20,12 +20,24 @@ export function scrubEvent<T extends object>(event: T): T {
   return clean(e) as T;
 }
 
+/** Span attributes that carry a person, headers, a body or a query: dropped. Everything else goes through clean(). */
+const SPAN_DROP = /^(user\.|enduser\.|client\.address|http\.(request|response)\.(header\.|body)|url\.query|http\.query|db\.query\.parameter)/;
+
+/**
+ * Spans are sent one by one (traceLifecycle "stream", the default): beforeSendTransaction is never called for them, so
+ * this is what keeps URLs, query strings and user details out of traces. Same rules as scrubEvent.
+ */
+export function scrubSpan<T extends { name: string; attributes: Record<string, unknown> }>(span: T): T {
+  const attributes = Object.fromEntries(Object.entries(span.attributes).filter(([key]) => !SPAN_DROP.test(key)));
+  return { ...span, name: clean(span.name) as string, attributes: clean(attributes) as T["attributes"] };
+}
+
 export const sentryOptions = {
   dataCollection: {
     userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false,
     databaseQueryData: false, stackFrameVariables: false, queues: false,
   },
   beforeSend: <T extends object>(event: T) => scrubEvent(event),
-  beforeSendTransaction: <T extends object>(event: T) => scrubEvent(event),
+  beforeSendSpan: scrubSpan,
   beforeBreadcrumb: <T extends object>(crumb: T) => clean(crumb) as T,
 };

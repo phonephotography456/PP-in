@@ -11,7 +11,7 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export function withUser<T>(userId: string, fn: (tx: Tx) => Promise<T>) {
   return db.transaction(async (tx) => {
     // One round trip. set_config('role', …, true) is the same as SET LOCAL ROLE.
-    await tx.execute(sql`select set_config('request.jwt.claims', ${JSON.stringify({ sub: userId, role: "authenticated" })}, true), set_config('role', 'authenticated', true)`);
+    await tx.execute(sql`select set_config('request.jwt.claims', ${JSON.stringify({ sub: userId, role: "authenticated" })}, true), set_config('role', 'authenticated', true), set_config('statement_timeout', '25000', true)`);
     return fn(tx);
   });
 }

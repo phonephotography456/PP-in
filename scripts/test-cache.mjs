@@ -24,10 +24,12 @@ const ttlOf = (path) => {
 const TARGETS = [
   ["/", 1800], ["/phone-photographers/delhi", 3600], ["/phone-photographers/delhi/new-delhi", 1500], ["/phone-photographers/delhi/new-delhi/wedding", 1500],
   ["/phone-photographers/p/some-studio", 1200], ["/phone-photographers/p/some-studio/wedding", 1200], ["/services/wedding", 1800], ["/services", 1800], ["/blog/my-article", 86400],
+  ["/locations", 900], ["/blog", 900], ["/contact-us", 900], ["/about-us", 900],
 ];
+check("every edge header allows stale-while-revalidate and stale-if-error", rules.every((r) => /stale-while-revalidate=\d+/.test(r.headers[0].value) && /stale-if-error=\d+/.test(r.headers[0].value)));
 for (const [path, ttl] of TARGETS) check(`policy ${path} -> ${ttl}s`, ttlOf(path) === ttl, String(ttlOf(path)));
-for (const path of ["/phone-photographers", "/phone-photographers/p", "/blog", "/search", "/locations", "/login", "/admin/dashboard", "/admin/photographers", "/photographer/dashboard", "/photographer/login",
-  "/reviewer/login", "/reviewer/account", "/api/auth/me", "/api/auth/login", "/api/health", "/some-landing-page", "/phone-photographers/p/a/b/c", "/phone-photographers/a/b/c/d", "/contact-us"]) {
+for (const path of ["/phone-photographers", "/phone-photographers/p", "/search", "/login", "/admin/dashboard", "/admin/photographers", "/photographer/dashboard", "/photographer/login",
+  "/reviewer/login", "/reviewer/account", "/api/auth/me", "/api/auth/login", "/api/health", "/some-landing-page", "/phone-photographers/p/a/b/c", "/phone-photographers/a/b/c/d"]) {
   check(`no edge TTL for ${path}`, ttlOf(path) === null, String(ttlOf(path)));
 }
 check("TTL table matches the agreed targets (30m/60m/25m/20m/30m/24h)", JSON.stringify(EDGE_TTL) === JSON.stringify({ home: 1800, state: 3600, city: 1500, profile: 1200, service: 1800, blog: 86400, index: 900 }));
@@ -106,10 +108,11 @@ if (!APP) {
   const pages = [
     ["/", 1800], [`/phone-photographers/${ph.state}`, 3600], [`/phone-photographers/${ph.state}/${ph.city}`, 1500],
     [`/phone-photographers/p/${ph.slug}`, 1200], ...(svc ? [[`/services/${svc.slug}`, 1800]] : []), ...(post ? [[`/blog/${post.slug}`, 86400]] : []),
+    ["/locations", 900], ["/about-us", 900], ["/contact-us", 900],
   ];
   for (const [path, ttl] of pages) {
     const r = await get(path);
-    check(`live ${path}: 200 + Cloudflare-CDN-Cache-Control: public, max-age=${ttl}`, r.status === 200 && edge(r) === `public, max-age=${ttl}`, `${r.status} ${edge(r)}`);
+    check(`live ${path}: 200 + Cloudflare-CDN-Cache-Control: public, max-age=${ttl}`, r.status === 200 && edge(r) === `public, max-age=${ttl}, stale-while-revalidate=3600, stale-if-error=86400`, `${r.status} ${edge(r)}`);
     check(`live ${path}: no Set-Cookie, no shared-cache leak via Cache-Control`, !r.headers.get("set-cookie") && !/\bpublic\b/.test(r.headers.get("cache-control") ?? ""), r.headers.get("cache-control") ?? "");
     check(`live ${path}: content-type is HTML`, (r.headers.get("content-type") ?? "").startsWith("text/html"));
   }

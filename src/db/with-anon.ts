@@ -17,8 +17,9 @@ export function withAnon<T>(fn: (tx: Tx) => Promise<T>) {
   // Read only, so giving up early can never leave a half-reported write behind.
   return deadline(db.transaction(
     async (tx) => {
-      // One round trip. set_config('role', …, true) is the same as SET LOCAL ROLE.
-      await tx.execute(sql`select set_config('request.jwt.claims', '', true), set_config('role', 'anon', true)`);
+      // One round trip. set_config('role', …, true) is the same as SET LOCAL ROLE. statement_timeout makes Postgres cancel a
+      // stuck query (deadline() above only stops waiting for it), so it cannot hold a pooled connection.
+      await tx.execute(sql`select set_config('request.jwt.claims', '', true), set_config('role', 'anon', true), set_config('statement_timeout', '10000', true)`);
       return fn(tx);
     },
     { accessMode: "read only" },

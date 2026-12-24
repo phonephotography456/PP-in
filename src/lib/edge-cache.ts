@@ -31,6 +31,13 @@ export const EDGE_TTL: Record<EdgeCategory, number> = {
   index: 15 * 60,
 };
 
+/**
+ * After the TTL the edge serves the old copy once and refreshes it in the background (a cold serverless instance needs
+ * 5-8 s for its first render, so no visitor or crawler should wait for it), and keeps serving it for up to a day while
+ * the origin is failing (stale-if-error) instead of passing a 5xx / timeout on. Purge (lib/invalidate.ts) still removes a copy at once.
+ */
+export const EDGE_STALE = "stale-while-revalidate=3600, stale-if-error=86400";
+
 /** Request headers that mark a Next.js router / RSC / prefetch / action request, or an authenticated one. */
 export const NON_HTML_REQUEST_HEADERS = ["rsc", "next-router-state-tree", "next-router-prefetch", "next-router-segment-prefetch", "next-action", "authorization"] as const;
 
@@ -62,7 +69,7 @@ export function edgeHeaderRules() {
     EDGE_SOURCES[category].map((source) => ({
       source,
       missing,
-      headers: [{ key: "Cloudflare-CDN-Cache-Control", value: `public, max-age=${EDGE_TTL[category]}` }],
+      headers: [{ key: "Cloudflare-CDN-Cache-Control", value: `public, max-age=${EDGE_TTL[category]}, ${EDGE_STALE}` }],
     })));
 }
 
